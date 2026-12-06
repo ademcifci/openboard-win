@@ -334,6 +334,22 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    /// <summary>Close button: Closed never fires while the app lives in the tray, so save the placement now.</summary>
+    internal void HideToTray()
+    {
+        if (!NavigationSelfTestEnabled && _normalWindowPlacement is { } placement)
+            AppPreferences.SavedWindowPlacement = placement;
+        AppWindow.Hide();
+    }
+
+    /// <summary>The app can stay in the tray for days, so the once-a-day backup also runs when the window comes back.</summary>
+    internal void OnShownFromTray()
+    {
+        var path = _storePath;
+        if (string.IsNullOrEmpty(path)) return;
+        _ = Task.Run(() => { try { Backups.CreateIfDue(path); } catch { /* the startup path reports backup failures */ } });
+    }
+
     /// <summary>The presenter takes physical pixels; 800x600 effective pixels is that times the DPI scale.</summary>
     private void ApplyMinimumSize()
     {
@@ -590,6 +606,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnStorePollTick(object? sender, object e)
     {
+        if (!AppWindow.IsVisible) return; // idle in the tray: the first tick after showing catches up
         if (_activeProject is null || string.IsNullOrEmpty(_storePath) || _storePollBusy)
         {
             return;
@@ -700,7 +717,8 @@ public sealed partial class MainWindow : Window
             SetSpacesChromeVisible(home: true);
             if (!await LoadProjectsOrExplainAsync())
             {
-                Application.Current.Exit();
+                App.Quitting = true;
+                Close(); // not Application.Exit, so the tray icon is removed
                 return;
             }
 
@@ -810,6 +828,7 @@ public sealed partial class MainWindow : Window
     {
         while (!await ReloadProjectsAsync())
         {
+            AppWindow.Show(); // a tray start has the window hidden, and this dialog must be seen
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
             {

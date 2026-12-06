@@ -44,6 +44,14 @@
       </Component>
     </StandardDirectory>
 
+    <!-- "Start with Windows" writes HKCU\...\Run\OpenBoard. Uninstall (not an upgrade) removes it so sign-in does not
+         launch a missing exe. reg.exe is used because RemoveRegistryValue only runs at install time. -->
+    <CustomAction Id="RemoveRunEntry" Directory="TempFolder" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v OpenBoard /f" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveRunEntry" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="OpenBoard" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />

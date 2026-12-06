@@ -57,6 +57,10 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autoprograms}\OpenBoard"; Filename: "{app}\OpenBoard.Win.exe"
 Name: "{autodesktop}\OpenBoard"; Filename: "{app}\OpenBoard.Win.exe"; Tasks: desktopicon
 
+; The "Start with Windows" setting writes this value; uninstalling removes it so nothing launches a missing exe.
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "OpenBoard"; ValueType: none; Flags: uninsdeletevalue
+
 [Run]
 Filename: "{app}\OpenBoard.Win.exe"; Description: "Start OpenBoard"; Flags: nowait postinstall skipifsilent
 

@@ -44,7 +44,8 @@ internal sealed class TrayIcon : IDisposable
     private const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10;
     private const uint TPM_RIGHTBUTTON = 0x2, TPM_RETURNCMD = 0x100;
     private const int OpenCommand = 1, QuitCommand = 2;
-    private static readonly nint MessageOnlyParent = -3;
+    private const uint WM_QUERYENDSESSION = 0x11, WM_ENDSESSION = 0x16, WM_CONTEXTMENU = 0x7B, WM_NULL = 0;
+    private const int SM_CXSMICON = 49;
 
     private delegate nint WndProc(nint hwnd, uint message, nint wParam, nint lParam);
 
@@ -69,8 +70,8 @@ internal sealed class TrayIcon : IDisposable
             lpszClassName = className,
         };
         RegisterClassW(ref wndClass);
-        _hwnd = CreateWindowExW(0, className, string.Empty, 0, 0, 0, 0, 0, MessageOnlyParent, 0, instance, 0);
-        _icon = LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+        _hwnd = CreateWindowExW(0, className, string.Empty, 0, 0, 0, 0, 0, 0, 0, instance, 0); // a hidden top-level window, not message-only: only those get TaskbarCreated and session-end messages
+        _icon = LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CXSMICON), LR_LOADFROMFILE);
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         Add();
     }
@@ -115,6 +116,23 @@ internal sealed class TrayIcon : IDisposable
             return 0;
         }
 
+        if (message == WM_QUERYENDSESSION)
+        {
+            return 1; // agree: Windows Update, installers and sign-out should be able to close us
+        }
+
+        if (message == WM_ENDSESSION)
+        {
+            if (wParam != 0) _quit();
+            return 0;
+        }
+
+        if (message == WM_CONTEXTMENU)
+        {
+            ShowMenu();
+            return 0;
+        }
+
         if (message == _taskbarCreated)
         {
             Add(); // Explorer restarted and dropped every tray icon
@@ -133,6 +151,7 @@ internal sealed class TrayIcon : IDisposable
         SetForegroundWindow(_hwnd); // without this the menu will not close when you click elsewhere
         var command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.X, point.Y, 0, _hwnd, 0);
         DestroyMenu(menu);
+        PostMessageW(_hwnd, WM_NULL, 0, 0); // lets the menu close when you click elsewhere
         if (command == OpenCommand) _open();
         else if (command == QuitCommand) _quit();
     }
@@ -190,6 +209,12 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string name);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(nint hwnd, uint message, nint wParam, nint lParam);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(nint hwnd);

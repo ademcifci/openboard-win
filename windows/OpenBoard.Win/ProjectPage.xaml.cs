@@ -294,6 +294,8 @@ public sealed partial class ProjectPage : Page, IContentPage
         BuildTabActions(args.Tab);
         if (App.MainWindowInstance is MainWindow shell)
         {
+            // A project switch without a new ProjectPage must retarget the session, or the task panel saves into the old project.
+            if (shell.Session.Project?.Project.Id != args.Project.Id) shell.Session.SetProject(args);
             shell.NotifyProjectChanged(args.Project, args.Tab);
         }
 

@@ -95,15 +95,23 @@ public partial class App : Application
         var guarded = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST") is null
             && Environment.GetEnvironmentVariable("OPENBOARD_UI_CAPTURE_DIR") is null
             && Environment.GetEnvironmentVariable("OPENBOARD_PREFERENCES_DIR") is null;
-        var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\OpenBoardWinShow");
-        _instance = new Mutex(true, @"Local\OpenBoardWinInstance", out var first);
-        if (guarded && !first)
+        if (guarded)
         {
-            showSignal.Set(); // the running instance brings its window forward
-            Environment.Exit(0);
+            // Per install folder, so a fresh dev build (build.ps1 -Run) is not swallowed by the installed copy running in the tray.
+            var folder = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(AppContext.BaseDirectory.ToLowerInvariant())))[..12];
+            _instance = new Mutex(true, $@"Local\OpenBoardWinInstance-{folder}", out var first);
+            var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\OpenBoardWinShow-{folder}");
+            if (!first)
+            {
+                showSignal.Set(); // the running instance brings its window forward
+                Environment.Exit(0);
+            }
+
+            _showSignal = showSignal;
         }
 
-        var minimized = Environment.GetCommandLineArgs().Contains(StartWithWindows.MinimizedArg);
+        var minimized = guarded && Environment.GetCommandLineArgs().Contains(StartWithWindows.MinimizedArg);
         var shell = new MainWindow();
         _window = shell;
         WindowAppearance.ApplyFromPreferences(shell);
@@ -114,19 +122,24 @@ public partial class App : Application
         }
 
         shell.Activate();
-        var tray = new TrayIcon(() => ShowWindow(shell), () => { _quitting = true; shell.Close(); });
+        if (!guarded)
+        {
+            return; // test runs: no tray, no shared instance, plain close
+        }
+
+        var tray = new TrayIcon(() => ShowWindow(shell), () => { Quitting = true; shell.Close(); });
         _tray = tray;
         shell.AppWindow.Closing += (_, closing) =>
         {
-            if (!_quitting && tray.Added)
+            if (!Quitting && tray.Added)
             {
                 closing.Cancel = true;
-                shell.AppWindow.Hide(); // the close button sends it to the tray; tray "Quit" really exits
+                shell.HideToTray(); // the close button sends it to the tray; tray "Quit" really exits
             }
         };
         shell.Closed += (_, _) => tray.Dispose();
         ThreadPool.RegisterWaitForSingleObject(
-            showSignal,
+            _showSignal!,
             (_, _) => shell.DispatcherQueue.TryEnqueue(() => ShowWindow(shell)),
             null,
             Timeout.Infinite,
@@ -139,7 +152,10 @@ public partial class App : Application
 
     private TrayIcon? _tray;
     private Mutex? _instance;
-    private bool _quitting;
+    private EventWaitHandle? _showSignal;
+
+    /// <summary>True once the app really means to exit; until then the close button only hides the window to the tray.</summary>
+    internal static bool Quitting { get; set; }
 
     private static void ShowWindow(MainWindow shell)
     {
@@ -150,5 +166,6 @@ public partial class App : Application
         }
 
         shell.Activate();
+        shell.OnShownFromTray();
     }
 }

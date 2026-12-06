@@ -328,6 +328,7 @@ public sealed partial class TaskPanelPage : Page
 
     private async Task<bool> AutoSaveAsync()
     {
+        var hadFocus = false;
         await _saveGate.WaitAsync();
         try
         {
@@ -338,6 +339,7 @@ public sealed partial class TaskPanelPage : Page
                 return false;
 
             SetSaveStatus("Saving…", saving: true);
+            hadFocus = SaveButton.FocusState != FocusState.Unfocused;
             SaveButton.IsEnabled = false;
             var revision = _editRevision;
             var request = BuildSaveRequest(task);
@@ -378,6 +380,8 @@ public sealed partial class TaskPanelPage : Page
         finally
         {
             SaveButton.IsEnabled = true;
+            // Disabling a focused button drops keyboard focus; give it back so Save from the keyboard keeps working.
+            if (hadFocus && SaveButton.Visibility == Visibility.Visible) SaveButton.Focus(FocusState.Programmatic);
             _saveGate.Release();
         }
     }
@@ -675,9 +679,10 @@ public sealed partial class TaskPanelPage : Page
     /// <summary>Assigned labels as chips plus a "+" button whose flyout checks labels on or off and can create one.</summary>
     private void RebuildLabelChoices(ProjectNavigationArgs project, IReadOnlyList<LabelSummary> labels, IReadOnlyList<string> selected)
     {
-        _checklist = new LabelChecklist(project.StorePath, project.Project.Id, labels, selected);
-        _checklist.Changed += edited =>
+        var checklist = _checklist = new LabelChecklist(project.StorePath, project.Project.Id, labels, selected);
+        checklist.Changed += edited =>
         {
+            if (!ReferenceEquals(checklist, _checklist)) return; // a late result for a task we have left
             RefreshLabelChips();
             if (edited) MarkDirty();
         };
@@ -691,7 +696,7 @@ public sealed partial class TaskPanelPage : Page
             Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            Content = new FontIcon { Glyph = "", FontSize = 12 },
             Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
             Flyout = _checklist.CreateFlyout(),
         };
