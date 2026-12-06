@@ -134,6 +134,7 @@ public sealed partial class TaskPanelPage : Page
         SelectComboTag(TypeBox, task.Kind);
         DueDateBox.Text = task.DueDate ?? string.Empty;
 
+        _checklist = null; // a failed load must not leave the previous task's labels to be saved
         try
         {
             var context = await Task.Run(() =>
@@ -149,7 +150,7 @@ public sealed partial class TaskPanelPage : Page
             ModuleBox.PlaceholderText = string.IsNullOrEmpty(task.ModuleId)
                 ? "None"
                 : context.Modules.FirstOrDefault(module => module.Id == task.ModuleId)?.Name ?? "None";
-            RebuildLabelChoices(context.Labels, task.LabelIds);
+            RebuildLabelChoices(project, context.Labels, task.LabelIds);
         }
         catch (Exception error)
         {
@@ -337,6 +338,7 @@ public sealed partial class TaskPanelPage : Page
                 return false;
 
             SetSaveStatus("Saving…", saving: true);
+            SaveButton.IsEnabled = false;
             var revision = _editRevision;
             var request = BuildSaveRequest(task);
 
@@ -373,7 +375,11 @@ public sealed partial class TaskPanelPage : Page
             SetSaveStatus(error.Message, error: true);
             return false;
         }
-        finally { _saveGate.Release(); }
+        finally
+        {
+            SaveButton.IsEnabled = true;
+            _saveGate.Release();
+        }
     }
 
     private void OnCopyIdClick(object sender, RoutedEventArgs e)
@@ -524,7 +530,7 @@ public sealed partial class TaskPanelPage : Page
             Kind = SelectedComboTag(TypeBox) ?? task.Kind,
             ModuleId = string.IsNullOrEmpty(moduleTag) ? null : moduleTag,
             DueDate = string.IsNullOrWhiteSpace(DueDateBox.Text) ? null : DueDateBox.Text.Trim(),
-            LabelIds = SelectedLabelIds(),
+            LabelIds = [.. _checklist?.SelectedIds ?? task.LabelIds],
             MoveToLaneId = moveLane is not null && moveLane != task.LaneId ? moveLane : null,
             Expected = _baseline,
         };
@@ -663,45 +669,18 @@ public sealed partial class TaskPanelPage : Page
             Foreground = (Brush)Application.Current.Resources["OpenBoardPageTextBrush"],
         };
 
-    private readonly List<string> _selectedLabels = [];
-    private IReadOnlyList<LabelSummary> _allLabels = [];
+    private LabelChecklist? _checklist;
     private WrapFlowPanel? _chipHost;
 
-    /// <summary>Assigned labels as chips plus a "+" button whose flyout checks labels on or off.</summary>
-    private void RebuildLabelChoices(IReadOnlyList<LabelSummary> labels, IReadOnlyList<string> selected)
+    /// <summary>Assigned labels as chips plus a "+" button whose flyout checks labels on or off and can create one.</summary>
+    private void RebuildLabelChoices(ProjectNavigationArgs project, IReadOnlyList<LabelSummary> labels, IReadOnlyList<string> selected)
     {
-        _allLabels = labels.OrderBy(label => label.Name).ToList();
-        _selectedLabels.Clear();
-        _selectedLabels.AddRange(selected);
-        var checklist = new StackPanel { Spacing = 4, MinWidth = 180 };
-        if (_allLabels.Count == 0)
+        _checklist = new LabelChecklist(project.StorePath, project.Project.Id, labels, selected);
+        _checklist.Changed += edited =>
         {
-            checklist.Children.Add(new TextBlock { Text = "No labels in this project.", FontSize = 14 });
-        }
-
-        foreach (var label in _allLabels)
-        {
-            var box = new CheckBox { Content = label.Name, IsChecked = selected.Contains(label.Id) };
-            void Toggle()
-            {
-                if (box.IsChecked == true)
-                {
-                    if (!_selectedLabels.Contains(label.Id)) _selectedLabels.Add(label.Id);
-                }
-                else
-                {
-                    _selectedLabels.Remove(label.Id);
-                }
-
-                RefreshLabelChips();
-                MarkDirty();
-            }
-
-            box.Checked += (_, _) => Toggle();
-            box.Unchecked += (_, _) => Toggle();
-            checklist.Children.Add(box);
-        }
-
+            RefreshLabelChips();
+            if (edited) MarkDirty();
+        };
         var add = new Button
         {
             // The style's MinHeight is 36, which beats Height = 28 and made this button 28 wide and 36 tall.
@@ -712,9 +691,9 @@ public sealed partial class TaskPanelPage : Page
             Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            Content = new FontIcon { Glyph = "", FontSize = 12 },
             Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
-            Flyout = new Flyout { Content = new ScrollViewer { MaxHeight = 280, Content = checklist } },
+            Flyout = _checklist.CreateFlyout(),
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add or remove labels");
         ToolTipService.SetToolTip(add, "Add or remove labels");
@@ -727,10 +706,10 @@ public sealed partial class TaskPanelPage : Page
 
     private void RefreshLabelChips()
     {
-        if (_chipHost is null) return;
+        if (_chipHost is null || _checklist is null) return;
         while (_chipHost.Children.Count > 1) _chipHost.Children.RemoveAt(0);
-        var names = _selectedLabels
-            .Select(id => _allLabels.FirstOrDefault(label => label.Id == id)?.Name)
+        var names = _checklist.SelectedIds
+            .Select(id => _checklist.Labels.FirstOrDefault(label => label.Id == id)?.Name)
             .Where(name => !string.IsNullOrEmpty(name))
             .Cast<string>()
             .ToList();
@@ -750,8 +729,6 @@ public sealed partial class TaskPanelPage : Page
             _chipHost.Children.Insert(i, TaskChrome.CreateLabelChip(names[i]));
         }
     }
-
-    private List<string> SelectedLabelIds() => [.. _selectedLabels];
 
     internal void SyncChromeFromShell(ElementTheme windowTheme)
     {

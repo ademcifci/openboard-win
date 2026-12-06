@@ -82,7 +82,7 @@ script prints the installer's SHA256 for it.
 (WiX 5, restored from NuGet, so nothing to install; the project is `installer/msi`). Like the `.exe` it is
 per user: no administrator rights, installs to `%LOCALAPPDATA%\Programs\OpenBoard`, adds a Start menu
 shortcut, appears in Settings › Apps, and keeps your projects when uninstalled. Silent install:
-`msiexec /i OpenBoard-0.2.0-win-x64.msi /qn`. A newer MSI upgrades an older one, and an older one is
+`msiexec /i OpenBoard-0.3.0-win-x64.msi /qn`. A newer MSI upgrades an older one, and an older one is
 refused. It has no wizard, only a progress bar. Install the `.exe` or the MSI on an account, not both: they
 use the same folder.
 

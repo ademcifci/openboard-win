@@ -21,8 +21,7 @@ public sealed class NewTaskDialog : ContentDialog
     private readonly PropertyPicker _modulePicker;
     private readonly PropertyPicker _labelsPicker;
     private readonly CheckBox _createMore;
-    private readonly StackPanel _labelsPanel;
-    private readonly IReadOnlyList<LabelSummary> _labels;
+    private readonly LabelChecklist _labels;
 
     public TaskSummary? SavedTask { get; private set; }
 
@@ -157,28 +156,12 @@ public sealed class NewTaskDialog : ContentDialog
                 .Concat(modules.Select(module => (module.Name, module.Id, (Func<FrameworkElement?>)(() => new FontIcon { Glyph = "\uE8F1", FontSize = 14 })))),
             editing?.ModuleId ?? string.Empty);
 
-        _labels = context.Labels;
-        var selectedLabels = editing?.LabelIds ?? [];
-        _labelsPanel = new StackPanel { Spacing = 6, MinWidth = 180 };
-        if (_labels.Count == 0)
-        {
-            _labelsPanel.Children.Add(new TextBlock { Text = "No labels in this project.", FontSize = 14 });
-        }
-        else
-        {
-            foreach (var label in _labels.OrderBy(label => label.Name))
-            {
-                var box = new CheckBox { Content = label.Name, Tag = label.Id, IsChecked = selectedLabels.Contains(label.Id) };
-                box.Checked += (_, _) => UpdateLabelsText();
-                box.Unchecked += (_, _) => UpdateLabelsText();
-                _labelsPanel.Children.Add(box);
-            }
-        }
-
+        _labels = new LabelChecklist(storePath, projectId, context.Labels, editing?.LabelIds ?? []);
+        _labels.Changed += _ => UpdateLabelsText();
         _labelsPicker = PropertyPicker.Custom(
             "Labels",
             new FontIcon { Glyph = "\uE8EC", FontSize = 14 },
-            new Flyout { Content = new ScrollViewer { MaxHeight = 280, Content = _labelsPanel } });
+            _labels.CreateFlyout());
         UpdateLabelsText();
 
         var pickers = new WrapFlowPanel { Gap = 8 };
@@ -311,17 +294,5 @@ public sealed class NewTaskDialog : ContentDialog
         };
     }
 
-    private List<string> SelectedLabelIds()
-    {
-        var ids = new List<string>();
-        foreach (var child in _labelsPanel.Children)
-        {
-            if (child is CheckBox { IsChecked: true, Tag: string id })
-            {
-                ids.Add(id);
-            }
-        }
-
-        return ids;
-    }
+    private List<string> SelectedLabelIds() => [.. _labels.SelectedIds];
 }

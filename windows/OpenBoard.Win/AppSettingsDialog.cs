@@ -53,6 +53,7 @@ public sealed class AppSettingsDialog : ContentDialog
             IsOn = AppPreferences.ShowSidebarModulesAndLabels,
             Name = "SidebarPlanningToggle",
         };
+        var startWithWindows = new ToggleSwitch { Header = "Start with Windows (minimised to the tray)", IsOn = StartWithWindows.IsEnabled };
         var autoBackup = new ToggleSwitch { Header = "Back up automatically every day", IsOn = AppPreferences.AutomaticBackups };
         var backupStatus = DialogChrome.Hint("Backups are saved next to the store. The 14 newest backups per store are kept; older backups from before this update are left untouched.");
         var latestBackup = Backups.LastBackup(storePath);
@@ -115,6 +116,12 @@ public sealed class AppSettingsDialog : ContentDialog
             AppPreferences.ConfirmDeletes = confirmDeletes.IsOn == true;
             AppPreferences.NewTasksAtTop = newTaskPosition.IsOn;
             AppPreferences.AutomaticBackups = autoBackup.IsOn;
+            if (startWithWindows.IsOn != StartWithWindows.IsEnabled)
+            {
+                try { StartWithWindows.Set(startWithWindows.IsOn); }
+                catch { /* policy can block the Run key; the toggle reads the real state next time */ }
+            }
+
             AppPreferences.ShowSidebarModulesAndLabels = sidebarPlanning.IsOn;
             var appearance = WindowAppearance.SelectedAppearance(appearanceBox);
             if (appearance is not null && !WindowAppearance.EnvironmentOverrides)
@@ -149,6 +156,7 @@ public sealed class AppSettingsDialog : ContentDialog
                 addToPath,
                 pathStatus,
                 DialogChrome.Section("Launch"),
+                DialogChrome.EnsureLabeled(startWithWindows),
                 DialogChrome.EnsureLabeled(launchBox),
                 DialogChrome.EnsureLabeled(defaultLayout),
                 DialogChrome.EnsureLabeled(newTaskPosition),

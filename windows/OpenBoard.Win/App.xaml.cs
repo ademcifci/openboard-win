@@ -91,9 +91,64 @@ public partial class App : Application
     /// <param name="args">Details about the launch request and process.</param>
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        // Test harnesses start many instances with their own data; only real launches share one window.
+        var guarded = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST") is null
+            && Environment.GetEnvironmentVariable("OPENBOARD_UI_CAPTURE_DIR") is null
+            && Environment.GetEnvironmentVariable("OPENBOARD_PREFERENCES_DIR") is null;
+        var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\OpenBoardWinShow");
+        _instance = new Mutex(true, @"Local\OpenBoardWinInstance", out var first);
+        if (guarded && !first)
+        {
+            showSignal.Set(); // the running instance brings its window forward
+            Environment.Exit(0);
+        }
+
+        var minimized = Environment.GetCommandLineArgs().Contains(StartWithWindows.MinimizedArg);
         var shell = new MainWindow();
         _window = shell;
         WindowAppearance.ApplyFromPreferences(shell);
+        // Minimise first so a tray start never shows the window on screen; it is hidden right after.
+        if (minimized && shell.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter minimizer)
+        {
+            minimizer.Minimize();
+        }
+
+        shell.Activate();
+        var tray = new TrayIcon(() => ShowWindow(shell), () => { _quitting = true; shell.Close(); });
+        _tray = tray;
+        shell.AppWindow.Closing += (_, closing) =>
+        {
+            if (!_quitting && tray.Added)
+            {
+                closing.Cancel = true;
+                shell.AppWindow.Hide(); // the close button sends it to the tray; tray "Quit" really exits
+            }
+        };
+        shell.Closed += (_, _) => tray.Dispose();
+        ThreadPool.RegisterWaitForSingleObject(
+            showSignal,
+            (_, _) => shell.DispatcherQueue.TryEnqueue(() => ShowWindow(shell)),
+            null,
+            Timeout.Infinite,
+            executeOnlyOnce: false);
+        if (minimized && tray.Added)
+        {
+            shell.AppWindow.Hide();
+        }
+    }
+
+    private TrayIcon? _tray;
+    private Mutex? _instance;
+    private bool _quitting;
+
+    private static void ShowWindow(MainWindow shell)
+    {
+        shell.AppWindow.Show();
+        if (shell.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
+        {
+            presenter.Restore();
+        }
+
         shell.Activate();
     }
 }

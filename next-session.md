@@ -1,6 +1,6 @@
 # Next session
 
-OpenBoard for Windows (release version in `windows/VERSION`, now 0.2.0) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
+OpenBoard for Windows (release version in `windows/VERSION`, now 0.3.0) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
 
 ## Done since the last handoff
 
