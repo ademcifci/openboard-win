@@ -37,6 +37,12 @@ public sealed class AppSettingsDialog : ContentDialog
         defaultLayout.Items.Add(new ComboBoxItem { Content = "List", Tag = "list" });
         SelectTag(defaultLayout, AppPreferences.DefaultBoardListView ? "list" : "kanban");
 
+        var openTaskIn = new ComboBox { Header = "Opening a work item shows" };
+        DialogChrome.StyleCombo(openTaskIn);
+        openTaskIn.Items.Add(new ComboBoxItem { Content = "Side panel", Tag = "panel" });
+        openTaskIn.Items.Add(new ComboBoxItem { Content = "Dialog", Tag = "dialog" });
+        SelectTag(openTaskIn, AppPreferences.OpenTaskInDialog ? "dialog" : "panel");
+
         var confirmDeletes = new ToggleSwitch
         {
             Header = "Confirm before deleting tasks",
@@ -113,6 +119,7 @@ public sealed class AppSettingsDialog : ContentDialog
             AppPreferences.PageFrameInset = insetSlider.Value;
             AppPreferences.LaunchPage = SelectedTag(launchBox) ?? AppPreferences.LaunchLastProject;
             AppPreferences.DefaultBoardListView = SelectedTag(defaultLayout) == "list";
+            AppPreferences.OpenTaskInDialog = SelectedTag(openTaskIn) == "dialog";
             AppPreferences.ConfirmDeletes = confirmDeletes.IsOn == true;
             AppPreferences.NewTasksAtTop = newTaskPosition.IsOn;
             AppPreferences.AutomaticBackups = autoBackup.IsOn;
@@ -160,6 +167,7 @@ public sealed class AppSettingsDialog : ContentDialog
                 DialogChrome.EnsureLabeled(launchBox),
                 DialogChrome.EnsureLabeled(defaultLayout),
                 DialogChrome.EnsureLabeled(newTaskPosition),
+                DialogChrome.EnsureLabeled(openTaskIn),
                 DialogChrome.Section("Appearance"),
                 DialogChrome.EnsureLabeled(appearanceBox),
                 WindowAppearance.EnvironmentOverrides

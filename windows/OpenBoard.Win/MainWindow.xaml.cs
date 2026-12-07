@@ -1958,7 +1958,9 @@ public sealed partial class MainWindow : Window
             recent = panels.FirstOrDefault(item => item.Name == "RecentlyDoneItems");
             labels = panels.FirstOrDefault(item => item.Name == "LabelItems");
             modules = panels.FirstOrDefault(item => item.Name == "ModuleItems");
-            if (due?.Children.OfType<Button>().Any() == true) break;
+            // Wait for every summary, not just the first: they populate independently.
+            if (HasText(due, "Overview due task") && HasText(recent, "Overview completed task")
+                && HasText(labels, labelName) && HasText(modules, moduleName)) break;
         }
         static bool HasText(StackPanel? panel, string text) => panel is not null
             && Descendants(panel).OfType<TextBlock>().Any(item => item.Text.Contains(text));
@@ -2408,6 +2410,7 @@ public sealed partial class MainWindow : Window
         if (Session.InspectorHasUnsavedChanges || title.Text != "Panel autosave"
             || Session.SelectedTask?.Notes != "Panel external edit" || reload.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException($"Reload did not restore the externally saved task: dirty={Session.InspectorHasUnsavedChanges}, title='{title.Text}', notes='{Session.SelectedTask?.Notes}', reload={reload.Visibility}.");
+        await CaptureSelfTestViewAsync("task-panel");
         return "Task panel: autosave and conflict protection passed; cancel retained the draft and confirmed reload restored the external update.";
     }
 
@@ -2558,10 +2561,20 @@ public sealed partial class MainWindow : Window
             elements = Descendants(host).OfType<FrameworkElement>().ToList(); // toolbar buttons are only realized once shown
             if (!((NewTaskDialog)dialog).Notes.ToolbarVisible)
                 throw new InvalidOperationException("Markdown toolbar did not appear when the notes got focus.");
-            var toolbarMore = elements.OfType<Button>().First(item =>
-                Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item) == "More formatting");
-            if (!InsideHorizontalBounds(toolbarMore, host))
-                throw new InvalidOperationException($"Markdown toolbar overflow button is clipped: host={host.ActualWidth}.");
+            // The overflow button appears only when tools genuinely do not fit, so assert that
+            // contract rather than its presence, and that nothing on show is clipped.
+            var toolbar = ((NewTaskDialog)dialog).Notes.ToolButtons;
+            var toolbarMore = toolbar[^1];
+            var hiddenTools = toolbar.Take(toolbar.Count - 1).Count(item => item.Visibility != Visibility.Visible);
+            if (toolbarMore.Visibility == Visibility.Visible && hiddenTools == 0)
+                throw new InvalidOperationException($"Markdown toolbar shows the overflow button with nothing to overflow: host={host.ActualWidth}.");
+            if (toolbarMore.Visibility != Visibility.Visible && hiddenTools > 0)
+                throw new InvalidOperationException($"Markdown toolbar hid {hiddenTools} tool(s) without showing the overflow button: host={host.ActualWidth}.");
+            foreach (var item in toolbar.Where(item => item.Visibility == Visibility.Visible))
+            {
+                if (!InsideHorizontalBounds(item, host))
+                    throw new InvalidOperationException($"Markdown toolbar button '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item)}' is clipped: host={host.ActualWidth}.");
+            }
             if (pickers.Count != 6)
                 throw new InvalidOperationException($"Expected six task property dropdowns, found {pickers.Count}.");
             var titleField = elements.OfType<TextBox>().FirstOrDefault(box => box.PlaceholderText == "What needs doing?");

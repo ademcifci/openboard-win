@@ -158,19 +158,27 @@
                                 Style="{StaticResource OpenBoardFieldComboStyle}" />
                         </Grid>
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
-                        <Grid ColumnDefinitions="104,*,Auto" ColumnSpacing="8" MinHeight="40" Padding="0,2">
+                        <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
                                 <FontIcon Glyph="&#xE787;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Due date" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBox
-                                x:Name="DueDateBox"
+                            <DropDownButton
+                                x:Name="DueButton"
                                 Grid.Column="1"
-                                AutomationProperties.Name="Due date"
-                                PlaceholderText="YYYY-MM-DD"
-                                Style="{StaticResource OpenBoardFieldStyle}"
-                                TextChanged="OnFieldChanged" />
-                            <Button x:Name="DuePresetsButton" Grid.Column="2" AutomationProperties.Name="Quick due dates" Content="&#xf078;" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" VerticalAlignment="Center" />
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                AutomationProperties.Name="Due date: none"
+                                Content="No due date">
+                                <DropDownButton.Flyout>
+                                    <Flyout>
+                                        <StackPanel>
+                                            <CalendarView x:Name="DueCalendar" SelectionMode="Single" />
+                                            <StackPanel x:Name="DuePresetsPanel" Spacing="4" Margin="0,6,0,0" />
+                                        </StackPanel>
+                                    </Flyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
                         </Grid>
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">

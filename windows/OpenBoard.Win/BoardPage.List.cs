@@ -116,14 +116,5 @@ public sealed partial class BoardPage
         border.PointerMoved += OnTaskCardMoved;
         border.PointerReleased += OnTaskCardReleased;
         border.PointerCanceled += OnTaskCardReleased;
-        border.DoubleTapped += async (_, _) =>
-        {
-            _clickCts?.Cancel();
-            SelectTask(task);
-            if (App.MainWindowInstance is MainWindow shell)
-            {
-                await shell.ShowTaskEditorAsync();
-            }
-        };
     }
 }

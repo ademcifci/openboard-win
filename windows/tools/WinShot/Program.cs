@@ -57,7 +57,7 @@ static class Program
 
     static int Capture(string name, string outPath, int? width, int? height)
     {
-        var proc = Process.GetProcessesByName(name).FirstOrDefault();
+        var proc = FindWindowed(name);
         if (proc is null || proc.MainWindowHandle == IntPtr.Zero)
         {
             Console.Error.WriteLine($"No main window for process '{name}'.");
@@ -85,9 +85,13 @@ static class Program
         return 0;
     }
 
+    // Skip instances with no window: a tray-minimised copy of the installed app often runs alongside a test build.
+    static Process? FindWindowed(string name) =>
+        Process.GetProcessesByName(name).FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero);
+
     static int ClickInWindow(string name, int x, int y)
     {
-        var proc = Process.GetProcessesByName(name).FirstOrDefault();
+        var proc = FindWindowed(name);
         if (proc is null || proc.MainWindowHandle == IntPtr.Zero)
         {
             Console.Error.WriteLine($"No main window for process '{name}'.");

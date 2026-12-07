@@ -324,6 +324,13 @@ internal static class AppPreferences
         set { var blob = LoadBlob(); blob.NewTasksAtTop = value; SaveBlob(blob); }
     }
 
+    /// <summary>True: opening a work item shows the dialog; false: the side panel.</summary>
+    public static bool OpenTaskInDialog
+    {
+        get => LoadBlob().OpenTaskInDialog ?? false;
+        set { var blob = LoadBlob(); blob.OpenTaskInDialog = value; SaveBlob(blob); }
+    }
+
     public static bool AutomaticBackups
     {
         get => LoadBlob().AutomaticBackups ?? true;
@@ -383,6 +390,7 @@ internal static class AppPreferences
         public bool? CompactCardDensity { get; set; }
         public bool? ConfirmDeletes { get; set; }
         public bool? NewTasksAtTop { get; set; }
+        public bool? OpenTaskInDialog { get; set; }
         public bool? AutomaticBackups { get; set; }
         public long? LastBackupUtc { get; set; }
         public string? AppAppearance { get; set; }

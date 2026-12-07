@@ -61,7 +61,6 @@ public sealed partial class BoardPage
 
     private const string CardTitleTag = "card-title";
     private bool _pressedOnTitle;
-    private CancellationTokenSource? _clickCts;
 
     private void OnTaskCardPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -155,10 +154,18 @@ public sealed partial class BoardPage
             if (!movedFar)
             {
                 var rename = _pressedOnTitle && _selectedTask?.Id == task.Id;
-                _clickCts?.Cancel();
-                _clickCts = new CancellationTokenSource();
-                var token = _clickCts.Token;
-                _ = DelayedSelectAsync(task, rename, token);
+                SelectTask(task);
+                if (AppPreferences.OpenTaskInDialog)
+                {
+                    if (App.MainWindowInstance is MainWindow shell)
+                    {
+                        await shell.ShowTaskEditorAsync();
+                    }
+                }
+                else if (rename)
+                {
+                    Shell?.FocusSelectedTaskTitle();
+                }
             }
             else
             {
@@ -211,24 +218,6 @@ public sealed partial class BoardPage
         var onCanvas = BoardPointerHost.TransformToVisual(DragCanvas).TransformPoint(topLeftInHost);
         Canvas.SetLeft(_dragGhost, onCanvas.X);
         Canvas.SetTop(_dragGhost, onCanvas.Y);
-    }
-
-    private async Task DelayedSelectAsync(TaskSummary task, bool rename, CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(250, token);
-        }
-        catch (TaskCanceledException)
-        {
-            return;
-        }
-
-        SelectTask(task);
-        if (rename)
-        {
-            Shell?.FocusSelectedTaskTitle();
-        }
     }
 
     private void ClearDragVisuals()

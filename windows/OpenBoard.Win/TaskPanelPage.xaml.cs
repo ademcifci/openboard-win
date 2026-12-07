@@ -25,17 +25,25 @@ public sealed partial class TaskPanelPage : Page
     public TaskPanelPage()
     {
         InitializeComponent();
-        var presets = new MenuFlyout();
         foreach (var (label, days) in DuePresets.All)
         {
-            var item = new MenuFlyoutItem { Text = label };
-            // Setting the text raises TextChanged, which saves like typing a date does.
-            item.Click += (_, _) => DueDateBox.Text =
-                DuePresets.Resolve(days, DateOnly.FromDateTime(DateTime.Today)) ?? string.Empty;
-            presets.Items.Add(item);
+            var item = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+            // Changing the selection raises SelectedDatesChanged, which autosaves.
+            item.Click += (_, _) =>
+            {
+                SetDue(DuePresets.Resolve(days, DateOnly.FromDateTime(DateTime.Today)));
+                DueButton.Flyout.Hide();
+            };
+            DuePresetsPanel.Children.Add(item);
         }
 
-        DuePresetsButton.Flyout = presets;
+        DueCalendar.SelectedDatesChanged += (_, _) =>
+        {
+            var due = DueText;
+            DueButton.Content = due ?? "No due date";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DueButton, $"Due date: {due ?? "none"}");
+            MarkDirty();
+        };
         Loaded += (_, _) =>
         {
             ToolTipService.SetToolTip(PinButton, "Pin to sidebar");
@@ -127,7 +135,7 @@ public sealed partial class TaskPanelPage : Page
         TypeBox.PlaceholderText = Humanize(task.Kind);
         SelectComboTag(PriorityBox, task.Priority);
         SelectComboTag(TypeBox, task.Kind);
-        DueDateBox.Text = task.DueDate ?? string.Empty;
+        SetDue(task.DueDate);
 
         _checklist = null; // a failed load must not leave the previous task's labels to be saved
         try
@@ -253,6 +261,21 @@ public sealed partial class TaskPanelPage : Page
     }
 
     private void OnNotesChanged(object? sender, EventArgs e) => MarkDirty();
+
+    // "yyyy-MM-dd" or null; the calendar is the single source of truth.
+    internal string? DueText => DueCalendar.SelectedDates.Count == 0
+        ? null
+        : DateOnly.FromDateTime(DueCalendar.SelectedDates[0].DateTime).ToString("yyyy-MM-dd");
+
+    internal void SetDue(string? day)
+    {
+        DueCalendar.SelectedDates.Clear();
+        if (DateTimeOffset.TryParse(day, out var date))
+        {
+            DueCalendar.SelectedDates.Add(date);
+            DueCalendar.SetDisplayDate(date);
+        }
+    }
 
     private void OnFieldChanged(object sender, TextChangedEventArgs e) => MarkDirty();
 
@@ -517,7 +540,7 @@ public sealed partial class TaskPanelPage : Page
             Priority = SelectedComboTag(PriorityBox) ?? task.Priority,
             Kind = SelectedComboTag(TypeBox) ?? task.Kind,
             ModuleId = string.IsNullOrEmpty(moduleTag) ? null : moduleTag,
-            DueDate = string.IsNullOrWhiteSpace(DueDateBox.Text) ? null : DueDateBox.Text.Trim(),
+            DueDate = DueText,
             LabelIds = [.. _checklist?.SelectedIds ?? task.LabelIds],
             MoveToLaneId = moveLane is not null && moveLane != task.LaneId ? moveLane : null,
             Expected = _baseline,

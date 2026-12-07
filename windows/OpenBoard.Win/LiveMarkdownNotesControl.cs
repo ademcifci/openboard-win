@@ -115,6 +115,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
         _editor.SizeChanged += (_, _) =>
         {
             if (_editor.ActualWidth > 0) _toolbarHost.Width = _editor.ActualWidth;
+            LayoutTools();
         };
         _previewChrome.Margin = new Thickness(0, 8, 0, 0);
         _previewChrome.MinHeight = 56;
@@ -172,8 +173,45 @@ public sealed class LiveMarkdownNotesControl : UserControl
         }
     }
 
-    private void UpdateToolbar() =>
+    private void UpdateToolbar()
+    {
         _toolbarHost.Visibility = _toolbarOnFocus && !_focusWithin ? Visibility.Collapsed : Visibility.Visible;
+        LayoutTools();
+    }
+
+    /// <summary>Toolbar buttons in order; the last one is the overflow ("More formatting") button.</summary>
+    internal IReadOnlyList<Button> ToolButtons =>
+        _toolbarHost.Children[0] is StackPanel panel
+            ? panel.Children.OfType<Button>().ToList()
+            : [];
+
+    // Fixed sizes: tool buttons 32 wide, overflow 28 wide, spacing 4. Last child is the overflow button.
+    private void LayoutTools()
+    {
+        var width = _editor.ActualWidth;
+        if (width <= 0 || _toolbarHost.Children[0] is not StackPanel panel) return;
+        var buttons = panel.Children.OfType<Button>().ToList();
+        var overflow = buttons[^1];
+        var tools = buttons.Take(buttons.Count - 1).ToList();
+        var fitsAll = tools.Count * 36 - 4 <= width;
+        // Without overflow all fit; else reserve 28 + 4 spacing for it.
+        var visible = fitsAll ? tools.Count : Math.Clamp((int)((width - 32 + 4) / 36), 0, tools.Count);
+        overflow.Visibility = fitsAll ? Visibility.Collapsed : Visibility.Visible;
+        for (var i = 0; i < tools.Count; i++)
+            tools[i].Visibility = i < visible ? Visibility.Visible : Visibility.Collapsed;
+
+        // Keep exactly one tab stop, on a visible button.
+        var shown = buttons.Where(b => b.Visibility == Visibility.Visible).ToList();
+        if (shown.Count > 0 && !shown.Any(b => b.IsTabStop))
+        {
+            foreach (var b in buttons) b.IsTabStop = false;
+            shown[0].IsTabStop = true;
+        }
+        else
+        {
+            foreach (var b in buttons.Where(b => b.Visibility != Visibility.Visible)) b.IsTabStop = false;
+        }
+    }
 
     private void SetFocusWithin(bool value)
     {
@@ -244,7 +282,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
     private void OnToolbarKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (sender is not StackPanel panel) return;
-        var buttons = panel.Children.OfType<Button>().ToList();
+        var buttons = panel.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).ToList();
         var focused = buttons.FindIndex(b => b.FocusState != FocusState.Unfocused);
         if (focused < 0) return;
 
