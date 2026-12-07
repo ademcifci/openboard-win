@@ -8,13 +8,29 @@ public sealed class IconPickerDialog : ContentDialog
 {
     public string? PickedIcon { get; private set; }
 
-    private static readonly (string Icon, string Name)[] Icons =
+    /// <summary>Preset icons: each tuple is (stored value, search name, Segoe Fluent glyph).</summary>
+    private static readonly (string Value, string Name, string Glyph)[] Icons =
     [
-        ("📁", "folder"), ("🚀", "rocket"), ("🎯", "target"), ("💡", "idea light bulb"),
-        ("🛠", "tools"), ("📱", "phone"), ("🌐", "globe web"), ("✨", "sparkles"),
-        ("📊", "chart"), ("🧪", "science"), ("📝", "notes"), ("🎨", "art"),
-        ("🏠", "home"), ("⭐", "star"), ("🔥", "fire"), ("📦", "package"),
-        ("🧭", "compass"), ("💼", "work"), ("🎮", "game"), ("📌", "pin"),
+        ("📁", "folder",        ""),
+        ("🚀", "rocket launch", ""),
+        ("🎯", "target",        ""),
+        ("💡", "idea lightbulb", ""),
+        ("🛠", "tools wrench",  ""),
+        ("📱", "phone mobile",  ""),
+        ("🌐", "globe web",     ""),
+        ("✨", "sparkles star", ""),
+        ("📊", "chart graph",   ""),
+        ("🧪", "science test",  ""),
+        ("📝", "notes edit",    ""),
+        ("🎨", "art color",     ""),
+        ("🏠", "home house",    ""),
+        ("⭐", "star favorite", ""),
+        ("🔥", "fire hot",      ""),
+        ("📦", "package box",   ""),
+        ("🧭", "compass nav",   ""),
+        ("💼", "work briefcase", ""),
+        ("🎮", "game controller", ""),
+        ("📌", "pin tack",      ""),
     ];
 
     public IconPickerDialog()
@@ -26,26 +42,32 @@ public sealed class IconPickerDialog : ContentDialog
 
     internal static UIElement CreatePickerContent(Action<string> pick)
     {
-        var grid = new GridView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true, FontSize = 24 };
+        var grid = new GridView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true };
         var search = new TextBox { Header = "Search icons", PlaceholderText = "Search presets" };
         DialogChrome.StyleField(search);
+
         void FilterIcons()
         {
             var query = search.Text.Trim();
             grid.Items.Clear();
             foreach (var icon in Icons.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)))
-                grid.Items.Add(icon.Icon);
+            {
+                var button = new Button
+                {
+                    Width = 44,
+                    Height = 44,
+                    Padding = new Thickness(0),
+                    Content = new FontIcon { Glyph = icon.Glyph, FontSize = 20 },
+                    Tag = icon.Value,
+                    Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
+                };
+                ToolTipService.SetToolTip(button, icon.Name);
+                button.Click += (_, _) => pick(icon.Value);
+                grid.Items.Add(button);
+            }
         }
         search.TextChanged += (_, _) => FilterIcons();
         FilterIcons();
-
-        grid.ItemClick += (_, args) =>
-        {
-            if (args.ClickedItem is string picked)
-            {
-                pick(picked);
-            }
-        };
 
         var custom = new TextBox { Header = "Emoji", PlaceholderText = "Enter an emoji (Win + .)" };
         DialogChrome.StyleField(custom);
@@ -73,7 +95,7 @@ public sealed class IconPickerDialog : ContentDialog
             Spacing = 10,
             Children =
             {
-                DialogChrome.Hint("Choose an emoji, or use the Windows emoji picker for more."),
+                DialogChrome.Hint("Choose an icon, or use the Windows emoji picker for a custom one."),
                 DialogChrome.EnsureLabeled(search),
                 grid,
                 DialogChrome.EnsureLabeled(custom),

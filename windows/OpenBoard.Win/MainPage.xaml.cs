@@ -13,6 +13,7 @@ public sealed partial class MainPage : Page
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        Unloaded += (_, _) => { if (Shell is not null) Shell.Session.StoreWritten -= OnStoreWritten; };
         ActualThemeChanged += (_, _) => SyncPageTheme();
     }
 
@@ -28,6 +29,11 @@ public sealed partial class MainPage : Page
 
     private MainWindow? Shell => App.MainWindowInstance as MainWindow;
 
+    private async void OnStoreWritten()
+    {
+        if (!string.IsNullOrEmpty(_storePath)) await RefreshSpacesHintAsync();
+    }
+
     private void OnHomeSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (e.NewSize.Width <= 0) return;
@@ -41,6 +47,36 @@ public sealed partial class MainPage : Page
         Grid.SetColumn(HomeActions, compact ? 0 : 1);
         Grid.SetRow(HomeActions, compact ? 1 : 0);
         HomeActions.Margin = compact ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+
+        // Stats row: 2×2 when narrow, 1×4 when wide
+        StatsRow.ColumnDefinitions.Clear();
+        StatsRow.RowDefinitions.Clear();
+        if (compact)
+        {
+            StatsRow.ColumnDefinitions.Add(new ColumnDefinition());
+            StatsRow.ColumnDefinitions.Add(new ColumnDefinition());
+            StatsRow.RowDefinitions.Add(new RowDefinition());
+            StatsRow.RowDefinitions.Add(new RowDefinition());
+            StatsRow.RowSpacing = 12;
+            for (var i = 0; i < StatsRow.Children.Count; i++)
+            {
+                if (StatsRow.Children[i] is not FrameworkElement child) continue;
+                Grid.SetColumn(child, i % 2);
+                Grid.SetRow(child, i / 2);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < 4; i++)
+                StatsRow.ColumnDefinitions.Add(new ColumnDefinition());
+            StatsRow.RowSpacing = 0;
+            for (var i = 0; i < StatsRow.Children.Count; i++)
+            {
+                if (StatsRow.Children[i] is not FrameworkElement child) continue;
+                Grid.SetColumn(child, i);
+                Grid.SetRow(child, 0);
+            }
+        }
     }
 
     internal void SyncChromeFromShell(ElementTheme windowTheme)
@@ -61,6 +97,12 @@ public sealed partial class MainPage : Page
     private async void OnLoaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         SyncPageTheme();
+        if (Shell is not null)
+        {
+            Shell.Session.StoreWritten -= OnStoreWritten;
+            Shell.Session.StoreWritten += OnStoreWritten;
+        }
+
         GreetingText.Text = GreetingForHour(DateTime.Now.Hour);
         DateText.Text = DateTime.Now.ToString("D");
         try
@@ -90,6 +132,7 @@ public sealed partial class MainPage : Page
             var overdue = new List<HomeTaskRow>();
             var dueWeek = new List<HomeTaskRow>();
             var inProgress = new List<HomeTaskRow>();
+            int totalOpen = 0, totalDoing = 0, totalOverdue = 0, totalDone = 0;
             foreach (var project in projects)
             {
                 try
@@ -106,6 +149,14 @@ public sealed partial class MainPage : Page
                     var open = board.Tasks.Where(task => !IsDone(task)).ToList();
                     var doneCount = board.Tasks.Count - open.Count;
                     var percent = board.Tasks.Count == 0 ? 0 : (int)Math.Round(100.0 * doneCount / board.Tasks.Count);
+                    var overdueCount = open.Count(task =>
+                        task.DueDate is not null && IsOverdue(task.DueDate));
+                    var doingCount = open.Count(IsDoing);
+                    totalOpen += open.Count;
+                    totalDoing += doingCount;
+                    totalOverdue += overdueCount;
+                    totalDone += doneCount;
+
                     tiles.Add(new HomeProjectTile(
                         project.Id,
                         project.Key,
@@ -176,6 +227,16 @@ public sealed partial class MainPage : Page
             OverdueEmpty.Visibility = overdueRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             DueWeekEmpty.Visibility = dueRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             InProgressEmpty.Visibility = doingRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            OverdueCount.Text = overdue.Count > 0 ? $"({overdue.Count})" : string.Empty;
+            DueWeekCount.Text = dueWeek.Count > 0 ? $"({dueWeek.Count})" : string.Empty;
+            InProgressCount.Text = inProgress.Count > 0 ? $"({inProgress.Count})" : string.Empty;
+            StatOpenCount.Text = totalOpen.ToString();
+            StatDoingCount.Text = totalDoing.ToString();
+            StatOverdueCount.Text = totalOverdue.ToString();
+            StatOverdueCount.Foreground = totalOverdue > 0
+                ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardErrorBrush"]
+                : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardPageTextBrush"];
+            StatDoneCount.Text = totalDone.ToString();
             var hasProjects = projects.Count > 0;
             EmptyState.Visibility = hasProjects ? Visibility.Collapsed : Visibility.Visible;
             HomeBody.Visibility = hasProjects ? Visibility.Visible : Visibility.Collapsed;

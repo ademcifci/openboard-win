@@ -289,7 +289,9 @@ public sealed partial class ProjectPage : Page, IContentPage
     {
         _args = args;
         TabNameText.Text = TabTitle(args.Tab);
-        ProjectIconText.Text = ProjectGlyph.Text(args.Project.Icon);
+        ProjectIconHost.Content = ProjectGlyph.Icon(args.Project.Icon, 16);
+        if (ProjectIconHost.Content is FontIcon fi)
+            fi.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardPageTextBrush"];
         ProjectNameText.Text = args.Project.Name;
         BuildTabActions(args.Tab);
         if (App.MainWindowInstance is MainWindow shell)

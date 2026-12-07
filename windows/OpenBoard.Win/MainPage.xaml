@@ -13,32 +13,32 @@
                 Click="OnHomeTaskClick"
                 Style="{StaticResource OpenBoardTileButtonStyle}"
                 Tag="{x:Bind}">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12" MinHeight="36" Padding="4,0">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" MinHeight="36" Padding="6,0">
+                    <Border
+                        Width="8" Height="8"
+                        CornerRadius="4"
+                        Background="{x:Bind StatusBrush}"
+                        VerticalAlignment="Center" />
                     <TextBlock
-                        Width="52"
+                        Grid.Column="1"
+                        Width="56"
+                        FontFamily="Cascadia Mono"
                         FontSize="12"
                         Foreground="{StaticResource OpenBoardMutedBrush}"
                         Text="{x:Bind Label}"
                         VerticalAlignment="Center" />
                     <TextBlock
-                        Grid.Column="1"
-                        FontSize="14"
-                        FontWeight="SemiBold"
+                        Grid.Column="2"
+                        FontSize="13"
                         Foreground="{StaticResource OpenBoardPageTextBrush}"
                         Text="{x:Bind Title}"
                         TextTrimming="CharacterEllipsis"
                         VerticalAlignment="Center" />
                     <TextBlock
-                        Grid.Column="2"
-                        FontSize="12"
-                        Foreground="{StaticResource OpenBoardMutedBrush}"
-                        Text="{x:Bind ProjectKey}"
-                        VerticalAlignment="Center" />
-                    <TextBlock
                         Grid.Column="3"
                         FontSize="12"
                         Foreground="{StaticResource OpenBoardMutedBrush}"
-                        Text="{x:Bind Due}"
+                        Text="{x:Bind DueOrProject}"
                         VerticalAlignment="Center" />
                 </Grid>
             </Button>
@@ -56,9 +56,10 @@
             x:Name="HomeRoot"
             HorizontalAlignment="Left"
             MaxWidth="1120"
-            Spacing="24">
+            Spacing="20">
+            <!-- Header -->
             <Grid x:Name="HomeHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16">
-                <StackPanel Spacing="4" VerticalAlignment="Center">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
                     <TextBlock x:Name="GreetingText" Style="{StaticResource OpenBoardPageTitleStyle}" />
                     <TextBlock x:Name="DateText" HorizontalAlignment="Left" Style="{StaticResource OpenBoardDisplaySubtitle}" />
                 </StackPanel>
@@ -70,8 +71,12 @@
                     VerticalAlignment="Center">
                     <Button
                         Click="OnSearchClick"
-                        Content="Search"
-                        Style="{StaticResource BoardToolbarButtonStyle}" />
+                        Style="{StaticResource BoardToolbarButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE721;" FontSize="13" />
+                            <TextBlock Text="Search" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
 
@@ -80,6 +85,7 @@
                 IsOpen="False"
                 Severity="Informational" />
 
+            <!-- Empty state -->
             <StackPanel
                 x:Name="EmptyState"
                 Padding="32"
@@ -105,50 +111,99 @@
                 </StackPanel>
             </StackPanel>
 
-            <StackPanel x:Name="HomeBody" Spacing="24">
-                <Grid x:Name="DueGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
-                    <Border x:Name="OverdueCard" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
-                    <StackPanel Spacing="8">
-                        <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Overdue" />
-                        <TextBlock
-                            x:Name="OverdueEmpty"
-                            Foreground="{StaticResource OpenBoardMutedBrush}"
-                            Text="Nothing overdue."
-                            Visibility="Collapsed" />
-                        <ItemsControl x:Name="OverdueTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
-                    </StackPanel>
+            <StackPanel x:Name="HomeBody" Spacing="20">
+                <!-- Summary stats -->
+                <Grid x:Name="StatsRow" ColumnDefinitions="*,*,*,*" ColumnSpacing="12">
+                    <Border Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource OpenBoardStatLabelStyle}" Text="Open" />
+                            <TextBlock x:Name="StatOpenCount" Style="{StaticResource OpenBoardStatValueStyle}" FontSize="22" Text="0" />
+                        </StackPanel>
                     </Border>
-                    <Border x:Name="DueWeekCard" Grid.Column="1" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
-                    <StackPanel Spacing="8">
-                        <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Due this week" />
-                        <TextBlock
-                            x:Name="DueWeekEmpty"
-                            Foreground="{StaticResource OpenBoardMutedBrush}"
-                            Text="Nothing due this week."
-                            Visibility="Collapsed" />
-                        <ItemsControl x:Name="DueWeekTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
-                    </StackPanel>
+                    <Border Grid.Column="1" Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource OpenBoardStatLabelStyle}" Text="In progress" />
+                            <TextBlock x:Name="StatDoingCount" Style="{StaticResource OpenBoardStatValueStyle}" FontSize="22" Text="0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="StatOverdueLabel" Style="{StaticResource OpenBoardStatLabelStyle}" Text="Overdue" />
+                            <TextBlock x:Name="StatOverdueCount" Style="{StaticResource OpenBoardStatValueStyle}" FontSize="22" Text="0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="3" Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource OpenBoardStatLabelStyle}" Text="Done" />
+                            <TextBlock x:Name="StatDoneCount" Style="{StaticResource OpenBoardStatValueStyle}" FontSize="22" Text="0" />
+                        </StackPanel>
                     </Border>
                 </Grid>
 
+                <!-- Overdue + Due this week -->
+                <Grid x:Name="DueGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
+                    <Border x:Name="OverdueCard" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE783;" FontSize="14" Foreground="{StaticResource OpenBoardErrorBrush}" />
+                                <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Overdue" />
+                                <TextBlock x:Name="OverdueCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="OverdueEmpty"
+                                Foreground="{StaticResource OpenBoardMutedBrush}"
+                                Text="Nothing overdue — you're all caught up."
+                                FontSize="13"
+                                Visibility="Collapsed" />
+                            <ItemsControl x:Name="OverdueTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="DueWeekCard" Grid.Column="1" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE787;" FontSize="14" Foreground="{StaticResource LaneAccentDoingBrush}" />
+                                <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Due this week" />
+                                <TextBlock x:Name="DueWeekCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="DueWeekEmpty"
+                                Foreground="{StaticResource OpenBoardMutedBrush}"
+                                Text="Nothing due this week."
+                                FontSize="13"
+                                Visibility="Collapsed" />
+                            <ItemsControl x:Name="DueWeekTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- In progress -->
                 <Border Style="{StaticResource OpenBoardStatCardStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="In progress" />
-                    <TextBlock
-                        x:Name="InProgressEmpty"
-                        Foreground="{StaticResource OpenBoardMutedBrush}"
-                        Text="Nothing in progress."
-                        Visibility="Collapsed" />
-                    <ItemsControl x:Name="InProgressTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
-                </StackPanel>
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xEA62;" FontSize="14" Foreground="{StaticResource LaneAccentDoingBrush}" />
+                            <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="In progress" />
+                            <TextBlock x:Name="InProgressCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="InProgressEmpty"
+                            Foreground="{StaticResource OpenBoardMutedBrush}"
+                            Text="Nothing in progress right now."
+                            FontSize="13"
+                            Visibility="Collapsed" />
+                        <ItemsControl x:Name="InProgressTasks" ItemTemplate="{StaticResource HomeTaskRowTemplate}" />
+                    </StackPanel>
                 </Border>
 
+                <!-- Projects -->
                 <StackPanel Spacing="10">
-                    <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Projects" />
-                        <ItemsControl x:Name="ProjectTiles">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE80F;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                        <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Projects" />
+                    </StackPanel>
+                    <ItemsControl x:Name="ProjectTiles">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <ItemsWrapGrid ItemWidth="260" Orientation="Horizontal" />
+                                <ItemsWrapGrid ItemWidth="280" Orientation="Horizontal" />
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
@@ -158,31 +213,42 @@
                                     Click="OnProjectTileClick"
                                     Style="{StaticResource OpenBoardTileButtonStyle}"
                                     Tag="{x:Bind Id}">
-                                    <Border Style="{StaticResource OpenBoardStatCardStyle}">
-                                        <StackPanel Spacing="8">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <TextBlock
-                                                    FontSize="15"
-                                                    Text="{x:Bind Icon}"
-                                                    Visibility="{x:Bind IconVisibility}" />
-                                                <TextBlock
-                                                    FontFamily="Cascadia Mono"
-                                                    FontSize="12"
+                                    <Border Padding="16,14" CornerRadius="12"
+                                            Background="{StaticResource OpenBoardCardSurfaceBrush}"
+                                            BorderBrush="{StaticResource OpenBoardCardBorderBrush}"
+                                            BorderThickness="1">
+                                        <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon
+                                                    FontSize="16"
+                                                    Glyph="{x:Bind Glyph}"
                                                     Foreground="{StaticResource OpenBoardMutedBrush}"
-                                                    Text="{x:Bind Key}" />
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind GlyphVisibility}" />
+                                                <TextBlock
+                                                    FontSize="16"
+                                                    Text="{x:Bind EmojiText}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind EmojiVisibility}" />
+                                                <TextBlock
+                                                    FontSize="16"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{StaticResource OpenBoardPageTextBrush}"
+                                                    Text="{x:Bind Name}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    VerticalAlignment="Center" />
                                             </StackPanel>
-                                            <TextBlock
-                                                FontSize="17"
-                                                FontWeight="SemiBold"
-                                                Foreground="{StaticResource OpenBoardPageTextBrush}"
-                                                Text="{x:Bind Name}"
-                                                TextTrimming="CharacterEllipsis" />
                                             <ProgressBar
+                                                Grid.Row="1"
                                                 Maximum="100"
                                                 Value="{x:Bind DonePercent}"
-                                                Height="4" />
-                                            <TextBlock Style="{StaticResource OpenBoardStatLabelStyle}" Text="{x:Bind Summary}" />
-                                        </StackPanel>
+                                                Height="4"
+                                                Margin="0,2,0,0" />
+                                            <TextBlock
+                                                Grid.Row="2"
+                                                Style="{StaticResource OpenBoardStatLabelStyle}"
+                                                Text="{x:Bind Summary}" />
+                                        </Grid>
                                     </Border>
                                 </Button>
                             </DataTemplate>

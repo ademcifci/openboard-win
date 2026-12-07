@@ -1,3 +1,5 @@
+using Microsoft.UI.Xaml.Media;
+
 namespace OpenBoard_Win;
 
 public sealed class HomeTaskRow(
@@ -16,4 +18,15 @@ public sealed class HomeTaskRow(
   public string Title { get; } = title;
   public string Section { get; } = section;
   public string Due { get; } = due;
+
+  /// <summary>Show due date when available, otherwise the project key.</summary>
+  public string DueOrProject => string.IsNullOrEmpty(Due) ? ProjectKey : Due;
+
+  /// <summary>Colored dot: red for overdue, amber for due, blue for in-progress.</summary>
+  public Brush StatusBrush => Section switch
+  {
+      "Overdue" => (Brush)Microsoft.UI.Xaml.Application.Current.Resources["OpenBoardErrorBrush"],
+      "Due this week" => (Brush)Microsoft.UI.Xaml.Application.Current.Resources["LaneAccentDoingBrush"],
+      _ => (Brush)Microsoft.UI.Xaml.Application.Current.Resources["LaneAccentTodoBrush"],
+  };
 }

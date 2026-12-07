@@ -17,11 +17,11 @@
             BorderThickness="0,0,0,1">
             <Grid x:Name="ProjectHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" MinHeight="40" SizeChanged="OnHeaderSizeChanged">
                 <Grid x:Name="ProjectBreadcrumb" ColumnDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" HorizontalAlignment="Left" VerticalAlignment="Center">
-                    <TextBlock
-                        x:Name="ProjectIconText"
-                        FontSize="16"
-                        Foreground="{StaticResource OpenBoardPageTextBrush}"
-                        VerticalAlignment="Center" />
+                    <ContentControl
+                        x:Name="ProjectIconHost"
+                        VerticalAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        IsTabStop="False" />
                     <TextBlock
                         x:Name="ProjectNameText"
                         Grid.Column="1"

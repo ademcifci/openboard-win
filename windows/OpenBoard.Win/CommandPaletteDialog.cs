@@ -275,7 +275,7 @@ public sealed class CommandPaletteDialog : ContentDialog
                     $"{project.Key} — {project.Name}",
                     "Project",
                     new PaletteSelection.Search(project.Id, null),
-                    "\uE8B7"));
+                    ProjectGlyph.TryGlyph(project.Icon) ?? "\uE8B7"));
             }
 
             foreach (var task in snapshot.Tasks)

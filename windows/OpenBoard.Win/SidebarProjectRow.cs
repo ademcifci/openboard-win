@@ -19,7 +19,10 @@ public sealed class SidebarProjectRow
         Id = id;
         Key = key;
         Name = name;
-        Icon = string.IsNullOrEmpty(icon) ? string.Empty : ProjectGlyph.Text(icon);
+        RawIcon = icon;
+        var glyph = ProjectGlyph.TryGlyph(icon);
+        Glyph = glyph ?? string.Empty;
+        EmojiText = glyph is null && !string.IsNullOrEmpty(icon) ? icon : string.Empty;
         DotBrush = dotBrush;
         IsActive = isActive;
         RowBackground = new SolidColorBrush(isActive
@@ -34,13 +37,18 @@ public sealed class SidebarProjectRow
     public string Id { get; }
     public string Key { get; }
     public string Name { get; }
-    public string Icon { get; }
+    public string RawIcon { get; }
+    /// <summary>Segoe Fluent glyph code, or empty if the icon is a custom emoji.</summary>
+    public string Glyph { get; }
+    /// <summary>Custom emoji text, or empty if a glyph is available.</summary>
+    public string EmojiText { get; }
     public Brush DotBrush { get; }
     public bool IsActive { get; }
     public Brush RowBackground { get; }
     public Brush RowBorder { get; }
     public double NameOpacity { get; }
-    public bool ShowsEmojiIcon => !string.IsNullOrEmpty(Icon);
-    public Visibility EmojiVisibility => ShowsEmojiIcon ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility DotVisibility => ShowsEmojiIcon ? Visibility.Collapsed : Visibility.Visible;
+    public bool HasIcon => !string.IsNullOrEmpty(Glyph) || !string.IsNullOrEmpty(EmojiText);
+    public Visibility GlyphVisibility => !string.IsNullOrEmpty(Glyph) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmojiVisibility => !string.IsNullOrEmpty(EmojiText) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DotVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
 }

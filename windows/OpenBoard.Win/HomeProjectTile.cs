@@ -11,7 +11,10 @@ public sealed class HomeProjectTile
         Name = name;
         Summary = summary;
         DonePercent = donePercent;
-        Icon = string.IsNullOrEmpty(icon) ? string.Empty : ProjectGlyph.Text(icon);
+        RawIcon = icon ?? string.Empty;
+        var glyph = ProjectGlyph.TryGlyph(icon);
+        Glyph = glyph ?? string.Empty;
+        EmojiText = glyph is null && !string.IsNullOrEmpty(icon) ? icon : string.Empty;
     }
 
     public string Id { get; }
@@ -19,8 +22,12 @@ public sealed class HomeProjectTile
     public string Name { get; }
     public string Summary { get; }
     public int DonePercent { get; }
-    public string Icon { get; }
-    public string IconOrKey => string.IsNullOrEmpty(Icon) ? Key : Icon;
-    public bool ShowsEmojiIcon => !string.IsNullOrEmpty(Icon);
-    public Visibility IconVisibility => ShowsEmojiIcon ? Visibility.Visible : Visibility.Collapsed;
+    public string RawIcon { get; }
+    /// <summary>Segoe Fluent glyph, or empty for custom emoji.</summary>
+    public string Glyph { get; }
+    /// <summary>Custom emoji text, or empty when a glyph is available.</summary>
+    public string EmojiText { get; }
+    public bool HasGlyph => !string.IsNullOrEmpty(Glyph);
+    public Visibility GlyphVisibility => HasGlyph ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmojiVisibility => !string.IsNullOrEmpty(EmojiText) ? Visibility.Visible : Visibility.Collapsed;
 }
