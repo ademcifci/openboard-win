@@ -28,6 +28,8 @@ public sealed partial class BoardPage : Page, IContentPage
 
     internal FrameworkElement BoardPointerHost => _listView ? ListHost : LanesHost;
 
+    internal bool UsesListLayout => _listView;
+
     private enum BoardFilterKind
     {
         All,
@@ -181,7 +183,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             if (_selectedTask is not null)
             {
-                _ = MarkSelectedDoneAsync();
+                _ = MarkTaskDoneAsync(_selectedTask);
             }
 
             return;
@@ -944,24 +946,18 @@ public sealed partial class BoardPage : Page, IContentPage
         ShowBoardStatus(string.Empty, error: false);
     }
 
-    private async Task MarkSelectedDoneAsync()
+    private async Task MarkTaskDoneAsync(TaskSummary task)
     {
-        if (Shell?.Session.InspectorHasUnsavedChanges == true)
-        {
-            ShowBoardStatus("Save or correct the work item before marking it done.", error: true);
-            return;
-        }
-        if (_args is null || _selectedTask is null)
-        {
-            return;
-        }
+        if (_args is not { } args) return;
 
         try
         {
+            BeginStoreMutation();
             var snapshot = await Task.Run(() =>
-                StoreClient.MarkDone(_args.StorePath, _args.Project.Id, _selectedTask.Id));
+                StoreClient.MarkDone(args.StorePath, args.Project.Id, task.Id));
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
+                Shell?.ResetInspectorDirty();
                 ClearTaskSelection();
                 ApplyBoard(snapshot, reselect: false);
             });
@@ -969,6 +965,10 @@ public sealed partial class BoardPage : Page, IContentPage
         catch (Exception error)
         {
             ShowBoardStatus(error.Message, error: true);
+        }
+        finally
+        {
+            EndStoreMutation();
         }
     }
 

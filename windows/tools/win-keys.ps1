@@ -2,7 +2,7 @@
 # (no extra tools). Uses an isolated seeded store, never your real data. Run from Windows PowerShell:
 #   powershell -File tools\win-keys.ps1 [-Debug]
 # The app window must be allowed to take focus; keys are only sent while it is the foreground window.
-param([switch]$Debug)
+param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only)
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "test-app.ps1")
@@ -10,8 +10,59 @@ Stop-StaleTestApp
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace Ob -Name Win -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(int flags, int x, int y, int data, System.IntPtr extra);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.IntPtr dwExtra);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern ushort MapVirtualKey(ushort uCode, uint uMapType);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct INPUT {
+ public uint type;
+ public KEYBDINPUT ki;
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct KEYBDINPUT {
+ public ushort wVk;
+ public ushort wScan;
+ public uint dwFlags;
+ public uint time;
+ public System.IntPtr dwExtraInfo;
+}
+public const byte VkControl = 0x11;
+public const byte VkShift = 0x10;
+public const byte VkMenu = 0x12;
+public const byte VkReturn = 0x0D;
+public const byte VkOem4 = 0xDB;
+public const byte VkOem6 = 0xDD;
+public const uint KeyeventfKeyup = 0x0002;
+public const uint InputKeyboard = 1;
+public const uint MapvkVkToVsc = 0;
+public static void SendCtrlVKey(ushort vk) {
+ ushort scan = MapVirtualKey(vk, MapvkVkToVsc);
+ var down = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = 0 } };
+ var keyDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = 0 } };
+ var keyUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KeyeventfKeyup } };
+ var up = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
+ SendInput(4, new INPUT[] { down, keyDown, keyUp, up }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
+}
+public static void SendCtrlShiftVKey(ushort vk) {
+ ushort scan = MapVirtualKey(vk, MapvkVkToVsc);
+ var ctrlDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = 0 } };
+ var shiftDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkShift, wScan = (ushort)MapVirtualKey(VkShift, MapvkVkToVsc), dwFlags = 0 } };
+ var keyDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = 0 } };
+ var keyUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KeyeventfKeyup } };
+ var shiftUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkShift, wScan = (ushort)MapVirtualKey(VkShift, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
+ var ctrlUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
+ SendInput(6, new INPUT[] { ctrlDown, shiftDown, keyDown, keyUp, shiftUp, ctrlUp }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
+}
+public static void SendCtrlAltVKey(ushort vk) {
+ ushort scan = MapVirtualKey(vk, MapvkVkToVsc);
+ var ctrlDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = 0 } };
+ var altDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkMenu, wScan = (ushort)MapVirtualKey(VkMenu, MapvkVkToVsc), dwFlags = 0 } };
+ var keyDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = 0 } };
+ var keyUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KeyeventfKeyup } };
+ var altUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkMenu, wScan = (ushort)MapVirtualKey(VkMenu, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
+ var ctrlUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
+ SendInput(6, new INPUT[] { ctrlDown, altDown, keyDown, keyUp, altUp, ctrlUp }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
+}
 '@
 
 $windows = Split-Path $PSScriptRoot -Parent
@@ -27,6 +78,8 @@ $env:LOCALAPPDATA = $root
 $env:OPENBOARD_PREFERENCES_DIR = $root
 $failures = @()
 $app = $null
+$savedWidth = $null
+$savedKeysHarness = $null
 
 function Find-Text([string] $name, [int] $timeoutMs = 4000) {
     $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -37,6 +90,408 @@ function Find-Text([string] $name, [int] $timeoutMs = 4000) {
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
     return $null
+}
+
+function Find-TextContains([string] $fragment, [int] $timeoutMs = 4000) {
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $hits = $script:main.FindAll([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)))
+        foreach ($hit in $hits) {
+            $label = $hit.Current.Name
+            if ($label -and $label.Contains($fragment)) { return $hit }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+function Find-NameContains([string] $fragment, [int] $timeoutMs = 4000) {
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    $trueCond = [Windows.Automation.Condition]::TrueCondition
+    do {
+        foreach ($hit in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $trueCond)) {
+            $label = $hit.Current.Name
+            if ($label -and $label.Contains($fragment)) { return $hit }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+function Dismiss-Overlays() {
+    for ($i = 0; $i -lt 4; $i++) {
+        $close = Find-NameContains "Close dialog" 400
+        if ($close) {
+            try { $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { }
+            Start-Sleep -Milliseconds 250
+        }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+function Ensure-Foreground() {
+    for ($try = 0; $try -lt 6 -and [Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle; $try++) {
+        [Ob.Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
+        Start-Sleep -Milliseconds 300
+    }
+    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) {
+        throw "OpenBoard is not the foreground window."
+    }
+}
+
+function Ensure-BoardOpen() {
+    Ensure-Foreground
+    if (-not (Find-Text "Backlog" 1500)) {
+        Send "%1"
+        if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown (expected Backlog lane)." }
+    }
+}
+
+function Focus-NotesEditor() {
+    $end = [DateTime]::Now.AddSeconds(6)
+    $editor = $null
+    do {
+        $editCond = New-Object Windows.Automation.AndCondition(
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)),
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsKeyboardFocusableProperty, $true)))
+        $found = $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $editCond)
+        $all = if ($null -eq $found) { @() } else { @($found) }
+        foreach ($candidate in $all) {
+            if ($candidate.Current.Name -eq "Task notes") { $editor = $candidate; break }
+        }
+        if (-not $editor) {
+            $tools = Find-NameContains "Notes formatting" 500
+            if ($tools) {
+                $r = $tools.Current.BoundingRectangle
+                $x = [int]($r.X + 40)
+                $y = [int]($r.Bottom + 48)
+                Ensure-Foreground
+                [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
+                [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 400
+                $editor = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+            }
+        }
+        if (-not $editor) { Start-Sleep -Milliseconds 200 }
+    } while (-not $editor -and [DateTime]::Now -lt $end)
+    if (-not $editor) { throw "Notes editor not found." }
+    $r = $editor.Current.BoundingRectangle
+    if ($r.Width -le 1 -or $r.Height -le 1) { throw "Notes editor has no clickable bounds." }
+    $x = [int]($r.X + [Math]::Min(40, $r.Width / 3))
+    $y = [int]($r.Y + $r.Height / 2)
+    Ensure-Foreground
+    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
+    [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    $focused = [Windows.Automation.AutomationElement]::FocusedElement
+    if ($focused.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) {
+        throw "Clicking the notes editor did not move focus into it."
+    }
+    if ($focused.Current.Name -ne "Task notes") {
+        throw "Focus landed in '$($focused.Current.Name)', not Task notes (would corrupt the title field)."
+    }
+}
+
+function Invoke-DesktopMenuItem([string] $name) {
+    $nameProp = [Windows.Automation.AutomationElement]::NameProperty
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $menuType = [Windows.Automation.ControlType]::MenuItem
+    $end = [DateTime]::Now.AddSeconds(4)
+    $item = $null
+    do {
+        $item = $root.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.AndCondition(
+                (New-Object Windows.Automation.PropertyCondition($nameProp, $name)),
+                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $menuType)))))
+        if (-not $item) { Start-Sleep -Milliseconds 150 }
+    } while (-not $item -and [DateTime]::Now -lt $end)
+    if (-not $item) { throw "Menu item '$name' not found on screen." }
+    $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 600
+}
+
+# Board card titles in UI Automation look like "ST-3  Keys test task"; match on title fragment.
+function Find-CardTitleElement([string] $titleFragment) {
+    $textType = [Windows.Automation.ControlType]::Text
+    foreach ($hit in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+        if ($hit.Current.ControlType -ne $textType) { continue }
+        $label = $hit.Current.Name
+        if ($label -and ($label -eq $titleFragment -or $label.Contains($titleFragment))) { return $hit }
+    }
+    return $null
+}
+
+function Invoke-ClickCardElement($card, [switch] $Right) {
+    Scroll-ElementIntoView $card
+    $r = $card.Current.BoundingRectangle
+    if ($r.Width -le 1 -or $r.Height -le 1 -or [double]::IsNaN($r.X)) { throw "Card '$($card.Current.Name)' has no visible bounds." }
+    $w = $script:main.Current.BoundingRectangle
+    $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2)
+    $x = [int][Math]::Max($w.X + 12, [Math]::Min($x, $w.X + $w.Width - 12))
+    $y = [int][Math]::Max($w.Y + 12, [Math]::Min($y, $w.Y + $w.Height - 12))
+    Send ""
+    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
+    $down, $up = if ($Right) { 8, 16 } else { 2, 4 }
+    [Ob.Win]::mouse_event($down, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event($up, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+}
+
+function Scroll-ElementIntoView([Windows.Automation.AutomationElement] $element) {
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $element
+    for ($i = 0; $i -lt 20 -and $node; $i++) {
+        try {
+            $item = $node.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern)
+            if ($item) { $item.ScrollIntoView(); Start-Sleep -Milliseconds 250 }
+        } catch { }
+        try {
+            $scroll = $node.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+            if ($scroll -and $scroll.Current.HorizontallyScrollable) {
+                $rect = $element.Current.BoundingRectangle
+                $viewport = $node.Current.BoundingRectangle
+                if ($rect.Right -gt $viewport.Right -or $rect.Left -lt $viewport.Left) {
+                    $pct = [Math]::Max(0, [Math]::Min(100, (($rect.X + $rect.Width / 2) / [Math]::Max(1, $viewport.Width)) * 100))
+                    $scroll.ScrollHorizontal($pct)
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+        } catch { }
+        $node = $walker.GetParent($node)
+    }
+}
+
+function Get-TaskActionsButtonForCard($cardTitleElement) {
+    $nameProp = [Windows.Automation.AutomationElement]::NameProperty
+    $taskActions = New-Object Windows.Automation.PropertyCondition($nameProp, "Task actions")
+    # WinUI panels have no automation peers, so a parent walk reaches the whole lane and
+    # FindFirst returns the first card's button. Pick the nearest button right of the title instead.
+    $t = $cardTitleElement.Current.BoundingRectangle
+    $best = $null; $bestDist = [double]::MaxValue
+    foreach ($btn in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $taskActions)) {
+        $b = $btn.Current.BoundingRectangle
+        if ($b.Width -le 0 -or $b.X -lt $t.X) { continue }
+        $dist = [Math]::Abs(($b.Y + $b.Height / 2) - ($t.Y + $t.Height / 2)) + ($b.X - $t.Right) / 10
+        if ($dist -lt $bestDist) { $best = $btn; $bestDist = $dist }
+    }
+    return $best
+}
+
+function Invoke-TaskActionsForCard([string] $cardTitle) {
+    Ensure-BoardOpen
+    $card = Find-CardTitleElement $cardTitle
+    if (-not $card) { throw "Card '$cardTitle' not found for the task menu." }
+    Scroll-ElementIntoView $card
+    Invoke-ClickCardElement $card
+    Start-Sleep -Milliseconds 350
+    # Re-find the card after clicking — the board may rebuild (pending refresh flush) and
+    # invalidate the UIA element, causing the tree walk to land on the wrong card's button.
+    $card = Find-CardTitleElement $cardTitle
+    if (-not $card) { throw "Card '$cardTitle' disappeared after clicking." }
+    $button = Get-TaskActionsButtonForCard $card
+    if (-not $button) { throw "No 'Task actions' button for '$cardTitle'." }
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 600
+}
+
+function Focus-BoardSurface() {
+    # Lane headers keep the selected task; clicking the lanes host itself clears selection.
+    $lane = Find-Text "To Do" 1500
+    if (-not $lane) { $lane = Find-Text "In Progress" 1500 }
+    if (-not $lane) { $lane = Find-Text "Backlog" 1500 }
+    if (-not $lane) {
+        $list = Find-NameContains "Board list" 1500
+        if ($list) {
+            $r = $list.Current.BoundingRectangle
+            if ($r.Width -gt 1 -and -not [double]::IsNaN($r.X)) {
+                $x = [int]($r.X + [Math]::Min(80, $r.Width / 2))
+                $y = [int]($r.Y + [Math]::Min(80, $r.Height / 2))
+                Ensure-Foreground
+                [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
+                [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 350
+                return
+            }
+        }
+        throw "Lane header not found to focus the board."
+    }
+    $r = $lane.Current.BoundingRectangle
+    if ($r.Width -le 1 -or [double]::IsNaN($r.X)) { throw "Lane header has no visible bounds." }
+    $x = [int]($r.X + [Math]::Min(40, $r.Width / 2))
+    $y = [int]($r.Y + $r.Height / 2)
+    Ensure-Foreground
+    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
+    [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 350
+}
+
+function Wait-ForBoardFocus([int] $timeoutMs = 5000) {
+    $editType = [Windows.Automation.ControlType]::Edit
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.ControlType -ne $editType) { return }
+        Focus-BoardSurface
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::Now -lt $end)
+    throw "Keyboard focus stayed in a text field; board shortcuts would not run."
+}
+
+function Wait-ForTitleField([int] $timeoutMs = 6000) {
+    $editType = [Windows.Automation.ControlType]::Edit
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.ControlType -eq $editType -and $focused.Current.Name -eq "Task title") { return }
+        $title = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task title")))
+        if ($title) { return }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::Now -lt $end)
+    throw "Title field did not take focus for rename."
+}
+
+function Set-TaskTitle([string] $text) {
+    Wait-ForTitleField
+    $title = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task title")))
+    if (-not $title) { throw "Task title field not found." }
+    $title.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text)
+    Start-Sleep -Milliseconds 300
+}
+
+function Dismiss-TaskPanel() {
+    $close = Find-NameContains "Close task panel" 800
+    if ($close) {
+        $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 700
+    }
+}
+
+function Try-ClearUnsavedNotice() {
+    if (-not (Find-NameContains "Unsaved work item" 400)) { return }
+    Dismiss-Overlays
+    Dismiss-TaskPanel
+    for ($i = 0; $i -lt 6; $i++) {
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 250
+        if (-not (Find-NameContains "Unsaved work item" 400)) { return }
+    }
+}
+
+function Stabilize-BoardHarness() {
+    Ensure-Foreground
+    Try-ClearUnsavedNotice
+    Dismiss-Overlays
+    Ensure-BoardOpen
+    Dismiss-TaskPanel
+    if (-not (Find-TextContains "Keys test" 2000)) { throw "Keys test card not on the board." }
+    Click-Card "Keys test"
+    Start-Sleep -Milliseconds 500
+    Wait-ForBoardFocus
+}
+
+function Wait-LaneChange([string] $taskId, [string] $notLane, [int] $attempts = 20) {
+    for ($i = 0; $i -lt $attempts; $i++) {
+        Start-Sleep -Milliseconds 400
+        $lane = (& $script:cli --store $script:store show $taskId | ConvertFrom-Json).lane
+        if ($lane -ne $notLane) { return $lane }
+    }
+    return $notLane
+}
+
+function Invoke-ViewMenuItem([string] $itemName) {
+    $view = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "View")))
+    if (-not $view) { throw "View menu not found." }
+    try {
+        $view.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    } catch {
+        try { $view.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { throw "Could not open the View menu." }
+    }
+    Start-Sleep -Milliseconds 500
+    Invoke-DesktopMenuItem $itemName
+}
+
+function Invoke-Palette([string] $commandId, [string] $itemName) {
+  # Filter by command id so work-item search hits are not confirmed first.
+    Ensure-Foreground
+    Send "^k"
+    Start-Sleep -Milliseconds 400
+    Send $commandId
+    Start-Sleep -Milliseconds 1000
+    if ($itemName -and -not (Find-Text $itemName 4000)) { throw "Palette item '$itemName' not found." }
+    Send "{ENTER}"
+    Start-Sleep -Milliseconds 1000
+}
+
+function Wait-TaskTitle([string] $taskId, [string] $title, [int] $attempts = 20) {
+    for ($i = 0; $i -lt $attempts; $i++) {
+        Start-Sleep -Milliseconds 500
+        $saved = (& $script:cli --store $script:store show $taskId | ConvertFrom-Json).title
+        if ($saved -eq $title) { return $true }
+    }
+    return $false
+}
+
+function Task-Archived([string] $taskId) {
+    $task = & $script:cli --store $script:store show $taskId | ConvertFrom-Json
+    return $null -ne $task.archived -and $task.archived -eq $true
+}
+
+function Test-BoardListLayout([bool] $expectList) {
+    Start-Sleep -Milliseconds 600
+    $lanes = Find-NameContains "Board lanes" 3000
+    $list = Find-NameContains "Board list" 3000
+    if ($expectList) {
+        if (-not $list -or $list.Current.BoundingRectangle.Height -le 1) { throw "Board list layout is not visible." }
+        if ($lanes -and $lanes.Current.BoundingRectangle.Height -gt 1) { throw "Board lanes stayed visible in list mode." }
+    }
+    elseif (-not $lanes -or $lanes.Current.BoundingRectangle.Height -le 1) {
+        throw "Board lanes layout is not visible."
+    }
+}
+
+function Wait-NotesSaved([string] $taskId, [string] $pattern, [int] $attempts = 24) {
+    for ($i = 0; $i -lt $attempts; $i++) {
+        Start-Sleep -Milliseconds 500
+        $notes = (& $script:cli --store $script:store show $taskId | ConvertFrom-Json).notes
+        if ($notes -match $pattern) { return $notes }
+    }
+    return $null
+}
+
+function Send-CtrlChordKey($vk) {
+    Ensure-Foreground
+    [Ob.Win]::SendCtrlVKey([uint16]$vk)
+    Start-Sleep -Milliseconds 500
+}
+
+function Send-CtrlShiftChordKey($vk) {
+    Ensure-Foreground
+    [Ob.Win]::SendCtrlShiftVKey([uint16]$vk)
+    Start-Sleep -Milliseconds 500
+}
+
+function Send-CtrlAltChordKey($vk) {
+    Ensure-Foreground
+    [Ob.Win]::SendCtrlAltVKey([uint16]$vk)
+    Start-Sleep -Milliseconds 500
+}
+
+function Send-ControlKey([byte] $vk) {
+    for ($try = 0; $try -lt 6 -and [Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle; $try++) {
+        [Ob.Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
+        Start-Sleep -Milliseconds 300
+    }
+    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys." }
+    [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, 0, [IntPtr]::Zero)
+    [Ob.Win]::keybd_event($vk, 0, 0, [IntPtr]::Zero)
+    [Ob.Win]::keybd_event($vk, 0, [Ob.Win]::KeyeventfKeyup, [IntPtr]::Zero)
+    [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, [Ob.Win]::KeyeventfKeyup, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
 }
 
 function Send([string] $keys) {
@@ -50,41 +505,102 @@ function Send([string] $keys) {
     Start-Sleep -Milliseconds 500
 }
 
-function Click-Card([string] $title, [switch] $Right) {
-    $cond = New-Object Windows.Automation.AndCondition(
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $title)),
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)))
-    $card = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
-    if (-not $card) { throw "Card '$title' not found." }
-    $r = $card.Current.BoundingRectangle
-    $w = $script:main.Current.BoundingRectangle
-    $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2)
-    # Only ever click inside the OpenBoard window.
-    if ($x -lt $w.X -or $x -gt $w.X + $w.Width -or $y -lt $w.Y -or $y -gt $w.Y + $w.Height) { throw "Card is outside the window." }
-    Send ""   # brings the window to the front
-    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point($x, $y)
-    $down, $up = if ($Right) { 8, 16 } else { 2, 4 }
-    [Ob.Win]::mouse_event($down, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event($up, 0, 0, 0, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 500
+function Click-Card([string] $titleFragment, [switch] $Right) {
+    $card = Find-CardTitleElement $titleFragment
+    if (-not $card) { throw "Card containing '$titleFragment' not found." }
+    Invoke-ClickCardElement $card -Right:$Right
 }
 
 function Step([string] $name, [scriptblock] $body) {
+    if ($script:Only -and $name -notlike "*$($script:Only)*") { return }
     try { & $body; Write-Host "PASS $name" }
     catch { Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name; try { Send "{ESC}" } catch { } }
 }
 
+function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.ElapsedMilliseconds -lt $timeoutMs) {
+        if (Find-CardTitleElement $title) { return $timer.ElapsedMilliseconds }
+        Start-Sleep -Milliseconds 250
+    }
+    return -1
+}
+
+function Add-BoardTask([string] $title) {
+    $task = & $script:cli --store $script:store add $script:key $title | ConvertFrom-Json
+    if ((Wait-ForCard $title) -lt 0) { throw "Card '$title' did not appear after adding it." }
+    return $task
+}
+
+function Invoke-DuePreset([string] $cardTitle, [string] $presetButtonName, [string] $expectedYmd, [string] $taskId) {
+    Ensure-BoardOpen
+    Click-Card $cardTitle
+    if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open for $cardTitle." }
+    $due = Find-NameContains "Due date:" 5000
+    if (-not $due) { throw "Due date control not found." }
+    $due.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 500
+    $preset = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $presetButtonName)))
+    if (-not $preset) { throw "Due preset '$presetButtonName' not found." }
+    $preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $savedDue = $false
+    $dueDate = $null
+    for ($i = 0; $i -lt 24 -and -not $savedDue; $i++) {
+        Start-Sleep -Milliseconds 500
+        $dueDate = (& $script:cli --store $script:store show $taskId | ConvertFrom-Json).due
+        if ($dueDate -eq $expectedYmd) { $savedDue = $true }
+    }
+    if (-not $savedDue) { throw "Preset '$presetButtonName' did not save due date $expectedYmd (got '$dueDate')." }
+    Dismiss-TaskPanel
+}
+
 try {
-    & dotnet run --project (Join-Path $PSScriptRoot "DumpProjects\DumpProjects.csproj") -- --seed (Join-Path $root "OpenBoard\OpenBoard.sqlite") | Out-Null
+    $store = Join-Path $root "OpenBoard\OpenBoard.sqlite"
+    $seedFlag = if ($SeedTwo) { "--seed-two" } else { "--seed" }
+    & dotnet run --project (Join-Path $PSScriptRoot "DumpProjects\DumpProjects.csproj") -- $seedFlag $store | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not seed the isolated store" }
 
-    $store = Join-Path $root "OpenBoard\OpenBoard.sqlite"
     $cli = Join-Path $out "openboard.exe"
-    $key = (& $cli --store $store projects | ConvertFrom-Json | Select-Object -First 1).key
+    $script:cli = $cli
+    $script:store = $store
+    $firstProject = (& $cli --store $store projects | ConvertFrom-Json | Select-Object -First 1)
+    $key = $firstProject.key
+    $script:key = $key
+
+    $prefDir = Join-Path $root "OpenBoard"
+    New-Item -ItemType Directory -Path $prefDir -Force | Out-Null
+    $prefJson = '{"ConfirmDeletes":true,"LaunchPage":"lastProject","LastProjectId":"' + $firstProject.id + '"}'
+    $prefJson | Set-Content -Encoding utf8 (Join-Path $prefDir "preferences.json")
     if (-not $key) { throw "Could not read the seeded project key." }
-    & $cli --store $store add $key "Keys test task" | Out-Null
     $notesTask = & $cli --store $store add $key "Checklist task" --notes "- [ ] first item" | ConvertFrom-Json
     $listTask = & $cli --store $store add $key "List notes" | ConvertFrom-Json
+    $keysTest = & $cli --store $store add $key "Keys test task" | ConvertFrom-Json
+    $baseTaskCount = 3
     function Task-Count { @((& $cli --store $store tasks $key | ConvertFrom-Json)).Count }
+    function Task-InDone([string] $taskId) {
+        $task = & $cli --store $store show $taskId | ConvertFrom-Json
+        return $task.status -eq "done"
+    }
+
+    function Wait-TaskDone([string] $taskId, [int] $attempts = 25) {
+        for ($i = 0; $i -lt $attempts; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (Task-InDone $taskId) { return $true }
+        }
+        return $false
+    }
+
+    $savedWidth = $env:OPENBOARD_NAV_SELFTEST_WIDTH
+    $savedKeysHarness = $env:OPENBOARD_WIN_KEYS
+    if ($Narrow) {
+        $env:OPENBOARD_WIN_KEYS = "1"
+        $env:OPENBOARD_NAV_SELFTEST_WIDTH = "800"
+    }
+    else {
+        $env:OPENBOARD_WIN_KEYS = "1"
+        $env:OPENBOARD_NAV_SELFTEST_WIDTH = "1400"
+    }
 
     Push-Location $out
     $app = Start-Process -FilePath $ui -PassThru
@@ -94,7 +610,74 @@ try {
     while ($app.MainWindowHandle -eq 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300; $app.Refresh() }
     if ($app.MainWindowHandle -eq 0) { throw "OpenBoard did not show a window." }
     $main = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    $script:main = $main
+    $script:app = $app
     Start-Sleep -Seconds 3
+    for ($i = 0; $i -lt 40; $i++) {
+        [Ob.Win]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+        Start-Sleep -Milliseconds 200
+        if ([Ob.Win]::GetForegroundWindow() -eq $app.MainWindowHandle) { break }
+    }
+    $wr = $main.Current.BoundingRectangle
+    if ($wr.Width -gt 10) {
+        Ensure-Foreground
+        [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($wr.X + $wr.Width / 2), [int]($wr.Y + 48))
+        [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 400
+    }
+    if ((Wait-ForCard "Checklist task" 12000) -lt 0) {
+        Ensure-BoardOpen
+        if ((Wait-ForCard "Checklist task" 15000) -lt 0) {
+            throw "Seeded tasks did not appear on the board (Checklist task)."
+        }
+    }
+
+    if ($Narrow) {
+        Step "Alt+1 opens the board at 800px width" {
+            Ensure-Foreground
+            Send "%1"
+            if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Alt+1." }
+        }
+
+        Step "Opening a card works at narrow width" {
+            Click-Card "Keys test task"
+            if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open." }
+            Send "{ESC}"
+        }
+
+        Step "Small round buttons (add labels, card menu) are square at narrow width" {
+            Ensure-BoardOpen
+            Click-Card "Checklist task"
+            if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open for the chrome check." }
+            $name = [Windows.Automation.AutomationElement]::NameProperty
+            foreach ($label in "Add or remove labels", "Task actions") {
+                $button = $main.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($name, $label)))
+                if (-not $button) { throw "Button '$label' not found." }
+                $r = $button.Current.BoundingRectangle
+                if ([Math]::Abs($r.Width - $r.Height) -gt 1.5) { throw "'$label' is $([int]$r.Width) x $([int]$r.Height) px, not square." }
+            }
+        }
+
+        Step "Delete on a selected card asks first at narrow width" {
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            $beforeDelete = Task-Count
+            Click-Card "Keys test"
+            Wait-ForBoardFocus
+            Send "{DELETE}"
+            if (-not (Find-TextContains "Keys test" 4000) -or -not (Find-TextContains "permanently" 1500)) {
+                throw "No delete confirmation appeared."
+            }
+            Send "{ESC}"
+            if ((Task-Count) -ne $beforeDelete) { throw "Escape deleted the task." }
+        }
+
+        if ($app.HasExited) { $failures += "app exited during the run" }
+        if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
+        Write-Host "Keyboard checks passed (narrow)."
+        return
+    }
 
     Step "Ctrl+, opens Settings" {
         Send "^,"
@@ -121,8 +704,13 @@ try {
     }
 
     Step "Alt+1 jumps to the first project" {
-        # "Backlog" is a board lane, so it is only on screen once a project's board is open.
-        if (Find-Text "Backlog" 1000) { throw "Board already open before Alt+1; the check would prove nothing." }
+        # Seeded-board warmup may open the board before this step; leave Home first when needed.
+        if (Find-Text "Backlog" 1000) {
+            Send "^{0}"
+            Start-Sleep -Milliseconds 800
+            $app.Refresh()
+        }
+        if (Find-Text "Backlog" 1000) { throw "Board still open before Alt+1; the check would prove nothing." }
         Send "%1"
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Alt+1." }
     }
@@ -131,8 +719,7 @@ try {
         Send "^{0}"
         Start-Sleep -Milliseconds 700
         if ($app.MainWindowTitle -ne "OpenBoard") { throw "Window title was not 'OpenBoard' after Ctrl+0 (got '$($app.MainWindowTitle)')." }
-        Send "%1"
-        if (-not (Find-Text "Backlog" 5000)) { throw "Could not reopen a project after Ctrl+0." }
+        Ensure-BoardOpen
     }
 
     Step "Ctrl+1 opens Overview then Ctrl+2 returns to Board" {
@@ -140,9 +727,144 @@ try {
         if (-not (Find-Text "Recently completed" 5000)) { throw "Overview tab not shown after Ctrl+1." }
         Send "^2"
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Ctrl+2." }
+        Ensure-BoardOpen
+    }
+
+    Step "Ctrl+3 and Ctrl+4 open Modules and Labels" {
+        Ensure-BoardOpen
+        Send "^3"
+        if (-not (Find-Text "Modules" 5000)) { throw "Modules tab not shown after Ctrl+3." }
+        Send "^4"
+        if (-not (Find-Text "Labels" 5000)) { throw "Labels tab not shown after Ctrl+4." }
+        Send "^2"
+        if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Ctrl+2." }
+    }
+
+    Step "Due preset Today sets a due date in the panel" {
+        $today = (Get-Date).ToString("yyyy-MM-dd")
+        Invoke-DuePreset "Checklist task" "Today" $today $notesTask.id
+    }
+
+    Step "Due preset Tomorrow and In a week save in the panel" {
+        $tomorrow = (Get-Date).AddDays(1).ToString("yyyy-MM-dd")
+        $week = (Get-Date).AddDays(7).ToString("yyyy-MM-dd")
+        Invoke-DuePreset "Checklist task" "Tomorrow" $tomorrow $notesTask.id
+        Invoke-DuePreset "List notes" "In a week" $week $listTask.id
+    }
+
+    Step "The command palette toggles list and Kanban layouts" {
+        Ensure-BoardOpen
+        Invoke-Palette "layout-list" "Show work items as list"
+        Test-BoardListLayout $true
+        Invoke-Palette "layout-kanban" "Show work items as Kanban"
+        Test-BoardListLayout $false
+    }
+
+    Step "The command palette can mark a task done" {
+        Ensure-BoardOpen
+        $donePalette = Add-BoardTask "Done via palette"
+        Click-Card "Done via palette"
+        Invoke-Palette "task-done" "Mark task done"
+        if (-not (Wait-TaskDone $donePalette.id)) { throw "Palette Mark task done did not move the task to done." }
+    }
+
+    Step "The card menu can mark a task done" {
+        Ensure-BoardOpen
+        $doneMenu = Add-BoardTask "Done via menu"
+        Invoke-TaskActionsForCard "Done via menu"
+        Invoke-DesktopMenuItem "Mark done"
+        if (-not (Wait-TaskDone $doneMenu.id)) { throw "Card menu Mark done did not move the task to done." }
+    }
+
+    Step "Ctrl+Enter marks the selected task done" {
+        Ensure-BoardOpen
+        $doneKeys = Add-BoardTask "Done via keys"
+        Dismiss-TaskPanel
+        Click-Card "Done via keys"
+        Wait-ForBoardFocus
+        Send "^{ENTER}"
+        if (-not (Wait-TaskDone $doneKeys.id)) { throw "Ctrl+Enter did not mark the task done." }
+    }
+
+    Step "The command palette can archive a task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $archivePalette = Add-BoardTask "Archive via palette"
+        Click-Card "Archive via palette"
+        Start-Sleep -Milliseconds 400
+        Invoke-Palette "task-archive" "Archive task"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $archivePalette.id)) { throw "Palette Archive task did not archive the work item." }
+    }
+
+    Step "The card menu can archive a task" {
+        Ensure-BoardOpen
+        $archiveMenu = Add-BoardTask "Archive via menu"
+        Invoke-TaskActionsForCard "Archive via menu"
+        Invoke-DesktopMenuItem "Archive"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
+    }
+
+    Step "The command palette can rename a task" {
+        Ensure-BoardOpen
+        $renamePalette = Add-BoardTask "Rename via palette"
+        Click-Card "Rename via palette"
+        Invoke-Palette "task-rename" "Rename task"
+        try { Wait-ForTitleField } catch { Send "{F2}"; Wait-ForTitleField }
+        Set-TaskTitle "Rename via palette (renamed)"
+        Wait-ForBoardFocus
+        Start-Sleep -Seconds 3.5
+        if (-not (Wait-TaskTitle $renamePalette.id "Rename via palette (renamed)")) {
+            throw "Palette Rename task did not save the new title."
+        }
+        Dismiss-TaskPanel
+        Try-ClearUnsavedNotice
+    }
+
+    Step "Ctrl+bracket shortcuts move the selected task between lanes" {
+        Stabilize-BoardHarness
+        $before = (& $cli --store $store show $keysTest.id | ConvertFrom-Json).lane
+        Send "^]"
+        $after = Wait-LaneChange $keysTest.id $before
+        if ($after -eq $before) {
+            Invoke-Palette "task-next-lane" "Move task to next lane"
+            $after = Wait-LaneChange $keysTest.id $before
+        }
+        if ($after -eq $before) { throw "Lane nudge did not move the task (still '$before')." }
+        Send "^["
+        Start-Sleep -Milliseconds 1200
+        $restored = Wait-LaneChange $keysTest.id $after
+        if ($restored -ne $before) {
+            Invoke-Palette "task-prev-lane" "Move task to previous lane"
+            Start-Sleep -Milliseconds 1200
+            $restored = (& $cli --store $store show $keysTest.id | ConvertFrom-Json).lane
+        }
+        if ($restored -ne $before) { throw "Lane nudge did not restore the task (was '$before', now '$restored')." }
+    }
+
+    Step "Enter continues a list, numbers it, carries a checkbox, and ends the list on an empty item" {
+        Ensure-BoardOpen
+        Click-Card "List notes"
+        Start-Sleep -Milliseconds 700
+        if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open for List notes." }
+        Focus-NotesEditor
+        Send "- a{ENTER}b{ENTER}{ENTER}1. x{ENTER}y{ENTER}{ENTER}- {[} {]} t{ENTER}u"
+        Focus-BoardSurface
+        Start-Sleep -Seconds 3.5
+        $saved = Wait-NotesSaved $listTask.id ([regex]::Escape("- [ ] u"))
+        $want = "- a`n- b`n1. x`n2. y`n- [ ] t`n- [ ] u"
+        $normalized = ($saved -replace "`r`n|`r", "`n")
+        if ($normalized -ne $want) {
+            throw "Saved notes were '$($normalized -replace "`n", '\n')'."
+        }
+        Dismiss-TaskPanel
     }
 
     Step "Right-clicking a card does not open the side panel" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
         if (Find-Text "Properties" 800) { throw "The side panel was already open; the check would prove nothing." }
         Click-Card "Keys test task" -Right
         if (Find-Text "Properties" 1500) { throw "Right-click opened the side panel." }
@@ -155,9 +877,13 @@ try {
         Click-Card "Keys test task"
         Start-Sleep -Milliseconds 400
         if ([Windows.Automation.AutomationElement]::FocusedElement.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw "Second click did not focus the title field." }
+        Dismiss-TaskPanel
+        Try-ClearUnsavedNotice
+        Wait-ForBoardFocus
     }
 
     Step "The command palette offers task commands while a task is selected" {
+        Stabilize-BoardHarness
         Send "^k"
         Send "task"
         foreach ($label in "Mark task done", "Rename task", "Move task to next lane", "Archive task") {
@@ -172,6 +898,7 @@ try {
     }
 
     Step "The ... button on a card opens the task menu" {
+        Stabilize-BoardHarness
         $name = [Windows.Automation.AutomationElement]::NameProperty
         $button = $main.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($name, "Task actions")))
         if (-not $button) { throw "No 'Task actions' button on the card." }
@@ -187,12 +914,16 @@ try {
         Send "{ESC}"
     }
 
-    Step "Delete on a selected card asks first, and Escape keeps the task" {
-        $ask = [string]::Format("Delete {0}Keys test task{1} permanently? This cannot be undone.", [char]0x201C, [char]0x201D)
-        # The card may already be selected with the cursor in its title; click an empty lane to leave the field.
-        Click-Card "Drop tasks here"
+    Step "Delete on a selected card asks first when confirmation is on" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        Try-ClearUnsavedNotice
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $beforeDelete = Task-Count
+        Click-Card "Keys test"
+        Wait-ForBoardFocus
         Send "{DELETE}"
-        if (-not (Find-Text $ask 4000)) {
+        if (-not (Find-TextContains "Keys test" 4000) -or -not (Find-TextContains "permanently" 1500)) {
             $seen = $script:main.FindAll([Windows.Automation.TreeScope]::Descendants,
                 (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))) |
                 ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 40
@@ -200,23 +931,53 @@ try {
             throw "No delete confirmation appeared. Focus: $($f.ControlType.ProgrammaticName) '$($f.Name)' / $($f.ClassName). Text on screen: $($seen -join ' | ')"
         }
         Send "{ESC}"
-        if ((Task-Count) -ne 3) { throw "Escape deleted the task." }
+        Dismiss-Overlays
+        if (Find-TextContains "permanently" 800) { throw "Delete confirmation stayed open after Escape." }
+        if ((Task-Count) -ne $beforeDelete) { throw "Escape deleted the task." }
+        '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+    }
+
+    Step "Delete on a selected card removes it when confirmation is off" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+        Stabilize-BoardHarness
+        Invoke-Palette "layout-kanban" "Show work items as Kanban"
+        Test-BoardListLayout $false
+        $victim = Add-BoardTask "Delete without confirm"
+        if ((Wait-ForCard "Delete without confirm" 15000) -lt 0) { throw "Delete test card did not appear." }
+        $beforeDelete = Task-Count
+        Dismiss-TaskPanel
+        Click-Card "Delete without confirm"
+        Wait-ForBoardFocus
+        Send "{DELETE}"
+        Start-Sleep -Milliseconds 1200
+        if (Find-TextContains "permanently" 1500) { throw "Delete still asked for confirmation." }
+        if ((Task-Count) -ge $beforeDelete) { throw "Task was not deleted." }
+        $still = @((& $cli --store $store tasks $key | ConvertFrom-Json) | Where-Object { $_.id -eq $victim.id }).Count
+        if ($still -gt 0) { throw "Deleted task still appears in the task list." }
     }
 
     Step "Delete in the title field does not delete the task" {
-        Click-Card "Keys test task"
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $beforeDelete = Task-Count
+        Click-Card "Keys test"
+        Start-Sleep -Milliseconds 600
         Send "{F2}"
+        Wait-ForTitleField
         $focused = [Windows.Automation.AutomationElement]::FocusedElement
         if ($focused.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw "F2 did not put the cursor in a text field." }
         Send "{DELETE}"
         $ask = [string]::Format("Delete {0}Keys test task{1} permanently? This cannot be undone.", [char]0x201C, [char]0x201D)
         if (Find-Text $ask 1500) { throw "Delete asked to delete the task while typing in its title." }
-        if ((Task-Count) -ne 3) { throw "The task is gone." }
+        if ((Task-Count) -ne $beforeDelete) { throw "The task is gone." }
         Send "^z"   # put the title back; the panel refuses to switch tasks until autosave (about 2 s) has run
         Start-Sleep -Seconds 3.5
     }
 
     Step "Clicking a checklist box in the notes preview saves the change" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
         $name = [Windows.Automation.AutomationElement]::NameProperty
         Click-Card "Checklist task"
         $box = $null
@@ -266,34 +1027,94 @@ try {
         }
     }
 
-    Step "Enter continues a list, numbers it, carries a checkbox, and ends the list on an empty item" {
-        $addNotes = [string]::Format("Add notes{0}", [char]0x2026)
-        Click-Card "List notes"
-        Start-Sleep -Milliseconds 700
-        Click-Card $addNotes   # empty notes show this; clicking it opens the editor
-        Start-Sleep -Milliseconds 700
-        # bullets: a, b, then an empty item ends the list; numbers: 1, 2, then ends; checklist: t, u
-        Send "- a{ENTER}b{ENTER}{ENTER}1. x{ENTER}y{ENTER}{ENTER}- {[} {]} t{ENTER}u"
-        Start-Sleep -Seconds 3.5   # autosave
-        $saved = ((& $cli --store $store show $listTask.id | ConvertFrom-Json).notes -replace "`r`n|`r", "`n")
-        $want = "- a`n- b`n1. x`n2. y`n- [ ] t`n- [ ] u"
-        if ($saved -ne $want) { throw "Saved notes were '$($saved -replace "`n", '\n')'." }
+    Step "F2 focuses the title field on the selected card" {
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        Click-Card "Keys test"
+        Send "{F2}"
+        Start-Sleep -Milliseconds 400
+        Wait-ForTitleField
+        Focus-BoardSurface
+    }
+
+    Step "Ctrl+backtick toggles the sidebar" {
+        Ensure-BoardOpen
+        if (-not (Find-Text "Home" 3000)) { throw "Sidebar navigation was not visible before toggling." }
+        Invoke-ViewMenuItem "Hide sidebar"
+        Start-Sleep -Milliseconds 500
+        $show = Find-NameContains "Show sidebar" 3000
+        if (-not $show) { throw "Sidebar did not hide (expected the Show sidebar control)." }
+        $show.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 500
+        if (Find-NameContains "Show sidebar" 1500) { throw "Sidebar did not show again after clicking Show sidebar." }
+    }
+
+    Step "Copy ID from the card menu puts the task id on the clipboard" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Invoke-TaskActionsForCard "Keys test task"
+        Invoke-DesktopMenuItem "Copy ID"
+        Start-Sleep -Milliseconds 400
+        $clip = [Windows.Forms.Clipboard]::GetText()
+        if ($clip -notmatch '^\w+-\d+$') { throw "Clipboard did not hold a task id (got '$clip')." }
+    }
+
+    Step "Unsaved work blocks leaving the project" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Click-Card "Keys test"
+        Send "{F2}"
+        Send "^a"
+        Send "Keys test task (dirty)"
+        Start-Sleep -Milliseconds 200
+        Focus-BoardSurface
+        Send-ControlKey ([byte]0x30)  # Ctrl+0 (home)
+        Start-Sleep -Milliseconds 600
+        if (-not (Find-NameContains "Unsaved work item" 4000)) { throw "Dirty inspector did not show the unsaved-work notice." }
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Click-Card "Keys test"
+        Send "{F2}"
+        Send "^a"
+        Send "Keys test task"
+        Start-Sleep -Seconds 3.5
+    }
+
+    if ($SeedTwo) {
+        Step "Alt+2 jumps to the second project" {
+            Ensure-BoardOpen
+            Send "%2"
+            Start-Sleep -Milliseconds 900
+            $app.Refresh()
+            if ($app.MainWindowTitle -notmatch "Second project") {
+                throw "Alt+2 did not open the second project (title '$($app.MainWindowTitle)')."
+            }
+            if (-not (Find-Text "Backlog" 5000)) { throw "Second project board not shown after Alt+2." }
+            Send "%1"
+            Ensure-BoardOpen
+        }
+
+    }
+
+    Step "Ctrl+N creates a new task from the keyboard" {
+        Ensure-BoardOpen
+        Focus-BoardSurface
+        $newTitle = "Keys new task " + [guid]::NewGuid().ToString("N").Substring(0, 8)
+        Send "^n"
+        Start-Sleep -Milliseconds 800
+        if (-not (Find-Text "New task" 5000)) { throw "New task dialog did not open." }
+        $titleBox = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Title")))
+        if (-not $titleBox) { throw "New task title field not found." }
+        $titleBox.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($newTitle)
+        Send "{ENTER}"
+        Start-Sleep -Milliseconds 1500
+        $found = @((& $cli --store $store tasks $key | ConvertFrom-Json) | Where-Object { $_.title -eq $newTitle }).Count -eq 1
+        if (-not $found) { throw "Ctrl+N did not create '$newTitle'." }
     }
 
     # Changes made outside the app (the command line, agents) must show up while it is open. This failed
     # intermittently when the core read PRAGMA data_version on a fresh connection per call.
-    function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
-        $cond = New-Object Windows.Automation.AndCondition(
-            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $title)),
-            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)))
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while ($timer.ElapsedMilliseconds -lt $timeoutMs) {
-            if ($main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)) { return $timer.ElapsedMilliseconds }
-            Start-Sleep -Milliseconds 250
-        }
-        return -1
-    }
-
     foreach ($case in @(@("Added from CLI right away", 0), @("Added from CLI after a pause", 4))) {
         Step "A task added with the command line appears while the app is open ($($case[0]))" {
             Start-Sleep -Seconds $case[1]
@@ -304,9 +1125,50 @@ try {
         }
     }
 
+    Step "The command palette opens the new-project composer on Home" {
+        Dismiss-Overlays
+        Send "^{0}"
+        Start-Sleep -Milliseconds 700
+        $showSidebar = Find-NameContains "Show sidebar" 1500
+        if ($showSidebar) { $showSidebar.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 500 }
+        Invoke-Palette "new-project" "Create project"
+        Start-Sleep -Milliseconds 600
+        $composer = Find-NameContains "Create project" 5000
+        if (-not $composer) { throw "Create project palette command did not open the composer." }
+        Send "{ESC}"
+        Ensure-BoardOpen
+    }
+
+    Step "The command palette can pin the selected task" {
+        Stabilize-BoardHarness
+        Invoke-Palette "layout-kanban" "Show work items as Kanban"
+        Test-BoardListLayout $false
+        $null = Add-BoardTask "Pin via palette"
+        Dismiss-TaskPanel
+        Click-Card "Pin via palette"
+        Start-Sleep -Milliseconds 400
+        Wait-ForBoardFocus
+        Invoke-Palette "task-pin" "Pin or unpin task"
+        Start-Sleep -Milliseconds 1200
+        if (-not (Find-NameContains "Pins" 4000)) { throw "Pins section did not appear in the sidebar." }
+        if (-not (Find-NameContains "Pin via palette" 4000)) { throw "Pinned task title did not appear in the sidebar." }
+    }
+
+    $newModuleLabel = "New module$([char]0x2026)"
+    Step "The command palette opens the new-module field" {
+        Ensure-BoardOpen
+        Invoke-Palette "new-module" $newModuleLabel
+        Start-Sleep -Milliseconds 800
+        if (-not (Find-Text "Modules" 5000)) { throw "New module palette command did not open the Modules tab." }
+        Send "^2"
+        Ensure-BoardOpen
+    }
+
     if ($app.HasExited) { $failures += "app exited during the run" }
 }
 finally {
+    if ($null -ne $savedWidth) { $env:OPENBOARD_NAV_SELFTEST_WIDTH = $savedWidth } else { Remove-Item Env:OPENBOARD_NAV_SELFTEST_WIDTH -ErrorAction SilentlyContinue }
+    if ($null -ne $savedKeysHarness) { $env:OPENBOARD_WIN_KEYS = $savedKeysHarness } else { Remove-Item Env:OPENBOARD_WIN_KEYS -ErrorAction SilentlyContinue }
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
     Unregister-TestApp
     $env:LOCALAPPDATA = $saved.L

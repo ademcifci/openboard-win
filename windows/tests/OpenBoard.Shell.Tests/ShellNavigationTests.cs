@@ -44,6 +44,50 @@ public sealed class ShellNavigationTests
     }
 
     [Fact]
+    public void TryOpenProject_allows_same_project_when_inspector_dirty()
+    {
+        var session = new AppSession();
+        var projects = new ShellProjects();
+        projects.SetStorePath("C:\\x\\store.sqlite");
+        var nav = new ShellNavigation(session, projects);
+        var first = Project("a");
+        nav.ApplyOpenProject(first, ProjectPageTab.Board);
+        session.SetInspectorDirty(true);
+
+        var result = nav.TryOpenProject(
+            first,
+            ProjectPageTab.Overview,
+            selectedTaskId: null,
+            inspectorDirty: true,
+            ShellFrameKind.ProjectPage);
+
+        Assert.True(result.Allowed);
+    }
+
+    [Fact]
+    public void TryOpenProject_blocks_when_inspector_dirty_and_switching_project()
+    {
+        var session = new AppSession();
+        var projects = new ShellProjects();
+        projects.SetStorePath("C:\\x\\store.sqlite");
+        var nav = new ShellNavigation(session, projects);
+        var first = Project("a");
+        var second = Project("b");
+        nav.ApplyOpenProject(first, ProjectPageTab.Board);
+        session.SetInspectorDirty(true);
+
+        var result = nav.TryOpenProject(
+            second,
+            ProjectPageTab.Board,
+            selectedTaskId: null,
+            inspectorDirty: true,
+            ShellFrameKind.Home);
+
+        Assert.False(result.Allowed);
+        Assert.Equal(NavigationBlockReason.InspectorDirty, result.BlockReason);
+    }
+
+    [Fact]
     public void CycleProject_wraps_and_returns_first_from_home()
     {
         var session = new AppSession();

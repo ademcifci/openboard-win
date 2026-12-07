@@ -91,6 +91,9 @@ public sealed partial class MainWindow
                     var dialogResult = await CheckNewTaskDialogAsync();
                     var conflictResult = await CheckEditConflictAsync();
                     var panelResult = await CheckPanelAutosaveAsync();
+                    var panelPickersResult = await CheckPanelPickersAsync();
+                    var layoutResult = await CheckBoardLayoutAsync();
+                    var exportResult = await CheckExportNoticeAsync();
                     var notesSwapResult = await CheckNotesSwapAsync();
                     // An earlier step may have left a notice open; its area is clickable by design, so close it first.
                     ShellNotice.IsOpen = false;
@@ -100,6 +103,7 @@ public sealed partial class MainWindow
                     var moduleResult = await CheckNewModuleCommandAsync();
                     var settingsResult = await CheckSidebarPreferenceAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
+                    var dirtyNavResult = await CheckDirtyInspectorNavAsync();
                     await CaptureSelfTestViewAsync("modules");
                     await CaptureDialogGalleryAsync();
                     var overviewResult = await CheckOverviewAsync();
@@ -107,7 +111,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + notesSwapResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + overviewResult + "\n");
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n");
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -295,6 +299,174 @@ public sealed partial class MainWindow
 
     // A notice (errors stay until closed) floats in the title bar's empty middle: nothing moves when it appears,
     // and it must not sit over the page, the menu, or the window buttons, and its close button must be clickable.
+    private async Task<string> CheckPanelPickersAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var boardPage) || boardPage is null)
+            throw new InvalidOperationException("Board page was not available for panel picker check.");
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var task = board.Tasks.FirstOrDefault(item => item.Priority != "high")
+            ?? throw new InvalidOperationException("No task available to change priority.");
+        boardPage.SelectTask(task);
+        TaskPanelPage? panel = null;
+        for (var open = 0; open < 40; open++)
+        {
+            await Task.Delay(125);
+            await UiThread.InvokeAsync(DispatcherQueue, () =>
+            {
+                if (TaskPanelFrame.Content is TaskPanelPage ready)
+                {
+                    panel = ready;
+                }
+            });
+            if (panel is not null)
+            {
+                break;
+            }
+        }
+
+        if (panel is null)
+        {
+            throw new InvalidOperationException("Task panel was not open for the picker check.");
+        }
+
+        ComboBox? priorityBox = null;
+        ComboBoxItem? high = null;
+        var panelRef = panel;
+        for (var ready = 0; ready < 40; ready++)
+        {
+            await Task.Delay(125);
+            await UiThread.InvokeAsync(DispatcherQueue, () =>
+            {
+                var box = Descendants(panelRef).OfType<ComboBox>().FirstOrDefault(item =>
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item) == "Priority");
+                if (box?.Items.Count > 0)
+                {
+                    priorityBox = box;
+                    high = box.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag as string == "high");
+                }
+            });
+            if (priorityBox is not null && high is not null)
+            {
+                break;
+            }
+        }
+
+        if (priorityBox is null)
+        {
+            throw new InvalidOperationException("Priority picker was not found.");
+        }
+
+        if (high is null)
+        {
+            throw new InvalidOperationException("High priority choice was not found.");
+        }
+
+        var pickedHigh = high;
+        await UiThread.InvokeAsync(DispatcherQueue, () => priorityBox!.SelectedItem = pickedHigh);
+        await Task.Delay(2500);
+        TaskSummary? saved = null;
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            await Task.Delay(250);
+            var reloaded = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            saved = reloaded.Tasks.SingleOrDefault(item => item.Id == task.Id);
+            if (saved?.Priority == "high") break;
+        }
+        if (saved?.Priority != "high")
+            throw new InvalidOperationException($"Priority picker did not autosave (got '{saved?.Priority}').");
+        return "Task panel: priority picker autosaved.";
+    }
+
+    private async Task<string> CheckBoardLayoutAsync()
+    {
+        if (!TryGetBoardPage(out var boardPage) || boardPage is null)
+            throw new InvalidOperationException("Board page was not available for the layout check.");
+        Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+        await Task.Delay(400);
+        if (!boardPage.UsesListLayout)
+            throw new InvalidOperationException("List layout did not activate.");
+        Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+        await Task.Delay(400);
+        if (boardPage.UsesListLayout)
+            throw new InvalidOperationException("Kanban layout did not restore.");
+        return "Board layout: list and Kanban toggle passed.";
+    }
+
+    private async Task<string> CheckExportNoticeAsync()
+    {
+        var path = global::System.IO.Path.Combine(global::System.IO.Path.GetTempPath(),
+            "openboard-selftest-export-" + Guid.NewGuid().ToString("N") + ".json");
+        Environment.SetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH", path);
+        try
+        {
+            await ExportAllDataAsync();
+            await Task.Delay(400);
+            if (!ShellNotice.IsOpen || ShellNotice.Title != "Export saved")
+                throw new InvalidOperationException("Export did not show the Export saved notice.");
+            if (!global::System.IO.File.Exists(path) || global::System.IO.File.ReadAllText(path).Length < 2)
+                throw new InvalidOperationException("Export did not write JSON to the self-test path.");
+            var closeInvokePeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(ShellNotice.Close);
+            (closeInvokePeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
+                as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
+                ?? throw new InvalidOperationException("Export notice close button cannot be invoked.")).Invoke();
+            await Task.Delay(300);
+            if (ShellNotice.IsOpen)
+                throw new InvalidOperationException("Export notice did not close.");
+            return "Export: notice shown, file written, close button dismissed it.";
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH", null);
+            try { global::System.IO.File.Delete(path); } catch { }
+        }
+    }
+
+    private async Task<string> CheckDirtyInspectorNavAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (ShellNav.ActiveTab != ProjectPageTab.Board)
+        {
+            OpenProject(project, tab: ProjectPageTab.Board);
+            await Task.Delay(500);
+        }
+
+        BoardPage? boardPage = null;
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            if (TryGetBoardPage(out boardPage) && boardPage is not null)
+            {
+                break;
+            }
+
+            await Task.Delay(125);
+        }
+
+        if (boardPage is null)
+            throw new InvalidOperationException("Board page was not available for the dirty navigation check.");
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var task = board.Tasks.OrderByDescending(item => item.Number).FirstOrDefault()
+            ?? throw new InvalidOperationException("No tasks on the board for the dirty navigation check.");
+        boardPage.SelectTask(task);
+        await Task.Delay(400);
+        if (TaskPanelFrame.Content is not TaskPanelPage panel)
+            throw new InvalidOperationException("Task panel was not open for the dirty navigation check.");
+        var title = panel.FindName("InspectorTitleBox") as TextBox
+            ?? throw new InvalidOperationException("Inspector title box was not found.");
+        title.Text = task.Title + " dirty";
+        Session.SetInspectorDirty(true);
+        ShowHome();
+        await Task.Delay(400);
+        if (!ShellNotice.IsOpen || ShellNotice.Title != "Unsaved work item")
+            throw new InvalidOperationException("Dirty inspector navigation did not show the unsaved-work notice.");
+        if (ShellNav.IsHome)
+            throw new InvalidOperationException("Dirty inspector navigation left the project while unsaved.");
+        ShellNotice.IsOpen = false;
+        title.Text = task.Title;
+        Session.SetInspectorDirty(false);
+        return "Dirty inspector: navigation blocked with an unsaved-work notice.";
+    }
+
     private async Task<string> CheckShellNoticeAsync()
     {
         Windows.Foundation.Rect Bounds(FrameworkElement element) => element.TransformToVisual(RootGrid)
@@ -336,8 +508,13 @@ public sealed partial class MainWindow
             // Closing gives its area back to the window drag, and leaves the menu clickable.
             var noticeCentreX = (notice.X + notice.Width / 2) * scale;
             var noticeCentreY = (notice.Y + notice.Height / 2) * scale;
-            ShellNotice.IsOpen = false;
+            var closeInvokePeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(ShellNotice.Close);
+            (closeInvokePeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
+                as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
+                ?? throw new InvalidOperationException("Notice close button cannot be invoked.")).Invoke();
             await Task.Delay(400);
+            if (ShellNotice.IsOpen)
+                throw new InvalidOperationException("Invoking the notice close button did not dismiss it.");
             passthrough = source.GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough);
             bool Clickable(double x, double y) => passthrough.Any(rect =>
                 x >= rect.X && x < rect.X + rect.Width && y >= rect.Y && y < rect.Y + rect.Height);

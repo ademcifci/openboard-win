@@ -82,7 +82,11 @@ public sealed partial class MainWindow : Window
                     presenter.Maximize();
             }
         }
-        if (NavigationSelfTestEnabled
+        var keysHarness = string.Equals(
+            Environment.GetEnvironmentVariable("OPENBOARD_WIN_KEYS"),
+            "1",
+            StringComparison.Ordinal);
+        if ((NavigationSelfTestEnabled || keysHarness)
             && int.TryParse(Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH"), out var testWidth))
         {
             {
@@ -163,30 +167,10 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(hideSidebar);
 
-        var nextSpace = new KeyboardAccelerator { Key = VirtualKey.Tab, Modifiers = VirtualKeyModifiers.Control };
-        nextSpace.Invoked += (_, _) =>
-        {
-            CycleProject(1);
-            return;
-        };
-        RootGrid.KeyboardAccelerators.Add(nextSpace);
-
-        var prevSpace = new KeyboardAccelerator
-        {
-            Key = VirtualKey.Tab,
-            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
-        };
-        prevSpace.Invoked += (_, _) =>
-        {
-            CycleProject(-1);
-            return;
-        };
-        RootGrid.KeyboardAccelerators.Add(prevSpace);
-
         var newProject = new KeyboardAccelerator
         {
-            Key = VirtualKey.N,
-            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
+            Key = VirtualKey.O,
+            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu,
         };
         newProject.Invoked += (_, _) =>
         {
@@ -212,8 +196,6 @@ public sealed partial class MainWindow : Window
         });
         AddShellAccelerator(VirtualKey.P, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = ShowManageProjectsAsync());
         AddShellAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = OpenThemeEditorAsync());
-        AddShellAccelerator(VirtualKey.Left, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => CycleProject(-1));
-        AddShellAccelerator(VirtualKey.Right, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => CycleProject(1));
         AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = OpenChangeIconAsync());
         AddShellAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = BeginRenameProjectAsync());
         AddShellAccelerator((VirtualKey)0xBC /* VK_OEM_COMMA */, VirtualKeyModifiers.Control, () =>
@@ -239,20 +221,14 @@ public sealed partial class MainWindow : Window
                 panel.FocusTitleField();
             }
         });
-        AddShellAccelerator((VirtualKey)0xDD, VirtualKeyModifiers.Control, () =>
+        AddShellAccelerator(VirtualKey.Enter, VirtualKeyModifiers.Control, () =>
         {
-            if (Session.SelectedTask is not null)
+            if (!IsTyping() && !ShellDialogs.IsDialogOpen && Session.SelectedTask is not null && TryGetBoardPage(out _))
             {
-                _ = NudgeSelectedTaskLaneAsync(1);
+                _ = MarkSelectedTaskDoneAsync();
             }
         });
-        AddShellAccelerator((VirtualKey)0xDB, VirtualKeyModifiers.Control, () =>
-        {
-            if (Session.SelectedTask is not null)
-            {
-                _ = NudgeSelectedTaskLaneAsync(-1);
-            }
-        });
+        RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
 
         Session.Changed += OnSessionChanged;
         UpdateMenuAvailability();

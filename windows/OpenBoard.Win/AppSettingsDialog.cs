@@ -184,9 +184,8 @@ public sealed class AppSettingsDialog : ContentDialog
                 DialogChrome.Mono(
                     "Ctrl+K  Search · Ctrl+Shift+P  Projects · Ctrl+0  Home\n" +
                     "Ctrl+1–4  Tabs · Alt+1–9  Jump to project\n" +
-                    "Ctrl+N  New task · Ctrl+Shift+N  New project\n" +
-                    "Ctrl+Shift+I/E  Import / Export\n" +
-                    "Ctrl+Alt+←/→  Previous / next project\n" +
+                    "Ctrl+N  New task · Ctrl+Alt+O  New project\n" +
+                    "Ctrl+Shift+I/E  Import / Export · View menu  Previous / next project\n" +
                     "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
                     "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
                     "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +

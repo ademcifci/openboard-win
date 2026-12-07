@@ -193,13 +193,14 @@ public sealed partial class MainWindow
 
         var onBoard = ShellNav.ActiveProject is not null;
         var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null) { XamlRoot = Content.XamlRoot };
-        var result = await ShellDialogs.ShowAsync(dialog);
-        if (result != ContentDialogResult.Primary || dialog.Selection is null)
+        await ShellDialogs.ShowAsync(dialog);
+        // Enter confirms via Hide(), which returns None; only cancel leaves Selection unset.
+        if (dialog.Selection is not { } selection)
         {
             return;
         }
 
-        await RoutePaletteSelectionAsync(dialog.Selection, onBoard);
+        await RoutePaletteSelectionAsync(selection, onBoard);
     }
 
     private async Task RoutePaletteSelectionAsync(PaletteSelection selection, bool onBoard)
@@ -314,7 +315,7 @@ public sealed partial class MainWindow
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
             case "task-rename":
                 // The dialog is closing; focus the title once the panel has settled.
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusSelectedTaskTitle);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, FocusSelectedTaskTitle);
                 break;
             case "task-pin":
                 if (Session.SelectedTask is { } task && TryGetBoardPage(out var board))

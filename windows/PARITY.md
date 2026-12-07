@@ -18,6 +18,8 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
   buttons are square, Enter continues lists, and a task added with the command line appears.
 - Rows were checked by reading code, not by running every feature; `Manual only` means no automated test exists.
   The tests drive the real mouse and keyboard, so leave the machine alone while `win-keys` runs.
+  At minimum width, `win-keys -Narrow` (or `test-windows.ps1 -Ui -Narrow`) runs a layout subset at 800 px.
+  `test-windows.ps1 -Ui` also runs `win-keys -SeedTwo` and `win-mcp-smoke.ps1`; pass `-Installers` after packaging to run `win-installers.ps1`.
 - Not yet built or run: the ARM64 build (`build.ps1 -Arch arm64`); this machine is x64 with no ARM64 Rust target.
   The installers are unsigned and were tested only on x64, for the current user.
 - Mac source: `mac-reference/AGENTS.md`, `mac-reference/Sources/OpenBoard/*.swift`. Windows source: `windows/OpenBoard.Win`.
@@ -34,14 +36,14 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Pins (tasks, modules) in sidebar, reorder by drag or Move up/down | yes | Same | `MainWindow.xaml.cs` (`AddSidebarPinsSection`, `AddSidebarPinRow`) | Manual only (drag not tested) |
 | Sidebar sections for modules and labels | yes | Same (setting "Show modules and labels in the sidebar") | `AppSettingsDialog.cs` | Manual only |
 | Project list (Cmd+P) | yes | Same | `ProjectPickerDialog.cs`, palette "All projects..." | Manual only |
-| Next/previous project | swipe | Windows-native (Ctrl+Alt+Left/Right, Alt+1..9) | `MainWindow.xaml.cs` (`CycleProject`) | win-keys (Alt+1) |
+| Next/previous project | swipe | Windows-native (Alt+1..9; View → Next/Previous project) | `MainWindow.Dialogs.cs` (`CycleProject`) | win-keys (Alt+1, Alt+2 with `-SeedTwo`) |
 | Open on launch option | yes | Same | `AppSettingsDialog.cs`, `AppPreferences.cs` | Manual only |
 
 ## Projects
 
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
-| Create project (key, name, icon, color) | yes (New Project page) | Windows-native (dialog) | `MainWindow.xaml.cs` (`OnMenuNewProjectClick`), Ctrl+Shift+N | win-smoke |
+| Create project (key, name, icon, color) | yes (New Project page) | Windows-native (dialog) | `MainWindow.xaml.cs` (`OnMenuNewProjectClick`), Ctrl+Alt+O | win-smoke |
 | Rename project | yes | Same | Ctrl+Alt+R, `BeginRenameProjectAsync` | Manual only |
 | Change icon (emoji / symbol) | yes | Same | `IconPickerDialog.cs`, Ctrl+Alt+I | Manual only |
 | Project settings (name, key, labels) | yes | Same | `ProjectSettingsDialog.cs` | Manual only |
@@ -60,12 +62,12 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Create item (title, notes, lane, priority, type, due, labels, module) | yes | Same | `NewTaskDialog.cs` | cargo test (core rules) |
 | Edit in the sheet (Cmd+O) | yes | Same | File/Task "Open...", `NewTaskDialog.cs` | Manual only |
 | Add new items to top of lane (setting) | yes | Same | `AppSettingsDialog.cs` | Manual only |
-| Due-date presets (Today, Tomorrow, In a week, In two weeks, No due date) | yes | Same (task panel button and new-task dialog) | `DuePresets.cs`, `TaskPanelPage.xaml(.cs)`, `NewTaskDialog.cs` | PresetCheck (dates only; UI Manual) |
-| Archive / restore | yes | Same | `ArchivedTasksDialog.cs`, Task menu | cargo test (core rules) |
-| Delete with confirmation | yes | Same (setting to skip confirm) | `MainWindow.xaml.cs` (Delete accelerator) | win-keys |
-| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `BoardPage.Drag.cs` | win-keys |
-| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml` | Manual only |
-| Copy ID (card menu and task panel) | yes | Same | `BoardPage.Menu.cs`, `TaskPanelPage.xaml` | win-keys (menu item present) |
+| Due-date presets (Today, Tomorrow, In a week, In two weeks, No due date) | yes | Same (task panel button and new-task dialog) | `DuePresets.cs`, `TaskPanelPage.xaml(.cs)`, `NewTaskDialog.cs` | PresetCheck (dates); win-keys (Today, Tomorrow, In a week via CLI) |
+| Archive / restore | yes | Same | `ArchivedTasksDialog.cs`, Task menu | cargo test (core rules); win-keys (palette and card menu archive) |
+| Delete with confirmation | yes | Same (setting to skip confirm) | `MainWindow.xaml.cs` (Delete accelerator) | win-keys (confirm on and off) |
+| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `BoardPage.Drag.cs` | win-keys (F2, palette Rename task) |
+| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `BoardPage.xaml.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]) | win-keys (mark done; Ctrl+bracket lane nudge) |
+| Copy ID (card menu and task panel) | yes | Same | `BoardPage.Menu.cs`, `TaskPanelPage.xaml` | win-keys (Copy ID on clipboard) |
 | Sub-tasks, estimates, extra fields | no | n/a | n/a | n/a |
 
 ## Board
@@ -73,9 +75,9 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
 | Kanban board, backlog as first column | yes | Same | `BoardPage.xaml.cs`, `BoardPage.Loading.cs` | win-smoke |
-| List layout, default layout setting | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | Manual only |
+| List layout, default layout setting | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | win-keys (palette list/Kanban); win-smoke (session list toggle) |
 | Drag cards between lanes / reorder | yes | Windows-native (own drag code) | `BoardPage.Drag.cs` | Manual only |
-| Card actions: `...` button, top right (Open editor, Rename, Mark done, Status, Priority, Type, Labels, Pin, Copy ID, Archive, Delete); no right-click menu | yes | Windows-native | `BoardPage.Menu.cs` | win-keys (items present); actions themselves Manual only |
+| Card actions: `...` button, top right (Open editor, Rename, Mark done, Status, Priority, Type, Labels, Pin, Copy ID, Archive, Delete); no right-click menu | yes | Windows-native | `BoardPage.Menu.cs` | win-keys (Mark done, Copy ID, Archive, Pin via palette); Labels Manual |
 | Card display toggles (ID, priority, due, labels, module), compact cards | partly | Windows-native | `BoardDisplayMenu.cs` | Manual only |
 | Show/hide backlog column, Done lane shows | yes | Same | `BoardDisplayMenu.cs` | Manual only |
 | Filters (hide done, priority, type, due soon, module, label) | yes | Same | `BoardPage.xaml.cs` (`BoardFilterKind`) | Manual only |
@@ -87,7 +89,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
 | Right-hand inspector with Details and History tabs | yes | Same | `TaskPanelPage.xaml(.cs)` | win-smoke |
-| Property pickers (lane, priority, type, due, labels, module) | yes | Same | `Design/PropertyPicker.cs`, `TaskPanelPage.xaml` | Manual only |
+| Property pickers (lane, priority, type, due, labels, module) | yes | Same | `Design/PropertyPicker.cs`, `TaskPanelPage.xaml` | win-smoke (panel priority picker autosave); rest Manual |
 | History entries (folds repeated text edits) | yes | Same (list shown; fold rule is in core) | `TaskPanelPage.xaml.cs` (`LoadHistoryAsync`) | cargo test (core rules) |
 | Autosave title/notes after a short pause (the panel refuses to switch tasks until it has run) | yes | Same | `TaskPanelPage.xaml.cs` | win-smoke (autosave and conflict self-test); win-keys (a ticked checklist box is saved); BackupCheck (stale saves) |
 | Open editor button | yes | Same | `TaskPanelPage.xaml.cs` | Manual only |
@@ -113,8 +115,8 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Search across all projects (Ctrl/Cmd+K) | yes | Same | `CommandPaletteDialog.cs`, core `search.rs` | win-keys (Ctrl+K, Esc), cargo test |
 | Results: projects, work items, modules | yes | Same | `CommandPaletteDialog.cs` | Manual only |
 | Command bar commands | long list | Windows-native (about 35 commands, by page) | `PaletteCommands.ForContext` | win-keys (task commands listed) |
-| Palette task commands (Mark done, Rename, Pin, Move to next/previous lane, Archive, Delete); shown only while a task is selected | yes | Same | `CommandPaletteDialog.cs`, `MainWindow.xaml.cs` (`TryRunShellPaletteCommandAsync`) | win-keys (commands listed); running them Manual only |
-| Palette project and view commands (New module, Archive project, go to a tab, Kanban or list, hide or show sidebar) | yes | Same | same | Manual only |
+| Palette task commands (Mark done, Rename, Pin, Move to next/previous lane, Archive, Delete); shown only while a task is selected | yes | Same | `CommandPaletteDialog.cs`, `MainWindow.xaml.cs` (`TryRunShellPaletteCommandAsync`) | win-keys (Mark done, Rename, Archive) |
+| Palette project and view commands (New module, Archive project, go to a tab, Kanban or list, hide or show sidebar) | yes | Same | same | win-keys (list/Kanban, new module, Ctrl+backtick sidebar); Archive project / go-to-tab Manual |
 | Palette: switch to a project, set priority, move to a named lane, filters | yes | Windows-native (projects come up as search results; priority and lane are in the card menu; filters in the board's Filters menu) | n/a | Manual only |
 
 ## Import, export, backups
@@ -126,7 +128,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Import JSON | yes | Same | Ctrl+Shift+I, `ImportJsonDialog.cs` | cargo test (core rules) |
 | Load sample data | test only | Windows-native (palette, Home) | `CommandPaletteDialog.cs` | Manual only |
 | Daily automatic backups, show backups | no | Windows-native (Windows only) | `Backups.cs`, `AppSettingsDialog.cs` | BackupCheck |
-| Unreadable data file at startup: blocking dialog (Try again, Show in Explorer, Quit) | n/a | Windows-native | `MainWindow.xaml.cs` (`LoadProjectsOrExplainAsync`) | BackupCheck (damaged file fails to load and stays untouched); dialog Manual only |
+| Unreadable data file at startup: blocking dialog (Try again, Show in Explorer, Quit) | n/a | Windows-native | `MainWindow.xaml.cs` (`LoadProjectsOrExplainAsync`) | BackupCheck (damaged file); `win-corrupt-store.ps1` (dialog text and Quit); Show in Explorer Manual |
 | Stale saves are refused | yes | Same | `Backups.cs`, core | BackupCheck |
 | Pick up writes from CLI/agents while open | polls data_version | Same (fixed: the core keeps one long-lived connection per store file to read `PRAGMA data_version`, because the per-call connections it used before could not see other processes' writes) | `core/src/ffi.rs` (`watched_data_version`), `MainWindow.xaml.cs` (`OnStorePollTick`) | cargo test (`board_version_changes_when_another_connection_writes_and_only_then`); win-keys (a task added with the command line appears in about 1 s) |
 
@@ -142,7 +144,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Appearance: light/dark/system | yes | Windows-native (one window appearance setting) | `WindowAppearance.cs`, `AppSettingsDialog.cs` | win-smoke (light and dark runs) |
 | Shortcuts list in Settings | no | Windows-native | `AppSettingsDialog.cs` ("Shortcuts") | Manual only |
 | Data file: show in Explorer | no | Windows-native | `AppSettingsDialog.cs`, `MainWindow.ShowStoreInExplorer` | Manual only |
-| Error and confirmation notices | n/a (not compared) | Windows-native: a compact one-line notice floating in the title bar's empty middle, so nothing moves and no button is covered; errors stay until closed with the X, confirmations go after 6 s; the tooltip has the full text | `ShellNoticeBar.xaml(.cs)`, `MainWindow.xaml.cs` (`UpdateNoticePlacement`) | win-smoke self-test (page does not move, no overlap with the menu or window buttons, close button clickable, its area drags the window again once closed); look at it by eye once |
+| Error and confirmation notices | n/a (not compared) | Windows-native: a compact one-line notice floating in the title bar's empty middle, so nothing moves and no button is covered; errors stay until closed with the X, confirmations go after 6 s; the tooltip has the full text | `ShellNoticeBar.xaml(.cs)`, `MainWindow.xaml.cs` (`UpdateNoticePlacement`) | win-smoke (geometry + invokes notice close; dirty-inspector block); win-keys (Unsaved work item on Ctrl+0); look at export notice by eye once |
 
 ## Agents and CLI
 
@@ -159,15 +161,15 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 |---|---|---|---|---|
 | Search | Cmd+K | Same (Ctrl+K) | `MainWindow.xaml.cs` | win-keys |
 | Settings | Cmd+, | Same (Ctrl+,) | `MainWindow.xaml.cs` | win-keys |
-| New work item | Cmd+N | Same (Ctrl+N) | `MainWindow.xaml.cs` | Manual only |
-| New project | Cmd+Shift+N | Same (Ctrl+Shift+N) | `MainWindow.xaml.cs` | Manual only |
+| New work item | Cmd+N | Same (Ctrl+N) | `MainWindow.xaml.cs` | win-keys (Ctrl+N creates task); win-smoke (new-task dialog + Enter in title) |
+| New project | Cmd+Shift+N | Windows-native (Ctrl+Alt+O; avoids common Ctrl+Shift+N/O global clashes) | `MainWindow.xaml.cs` | win-keys (palette); shortcut manual |
 | Project tabs | Cmd+1..4 | Windows-native (Ctrl+1..4; Ctrl+0 Home; Alt+1..9 projects) | `MainWindow.xaml.cs` | win-keys (Alt+1) |
 | Hide sidebar | Cmd+S | Windows-native (Ctrl+\) | `MainWindow.xaml.cs` (`ToggleSidebar`) | Manual only |
 | Page frame toggle | Opt+Cmd+F | Same (Ctrl+Alt+F) | `MainWindow.xaml.cs` | Manual only |
 | Manage projects | Opt+Cmd+P | Same (Ctrl+Alt+P) | `MainWindow.xaml.cs` | Manual only |
 | Delete / rename task | menu items | Windows-native (Delete, F2) | `MainWindow.xaml.cs` | win-keys |
-| Import / export | menu | Windows-native (Ctrl+Shift+I / E) | `MainWindow.xaml.cs` | Manual only |
-| Next/previous tab or lane via Ctrl+[ and Ctrl+] | no | Windows-native (accelerators on OEM keys) | `MainWindow.xaml.cs` | Manual only |
+| Import / export | menu | Windows-native (Ctrl+Shift+I / E) | `MainWindow.xaml.cs` | win-smoke (import sample + export notice via self-test hook); picker UI Manual |
+| Next/previous tab or lane via Ctrl+[ and Ctrl+] | no | Windows-native (accelerators on OEM keys) | `MainWindow.xaml.cs` | win-keys (Ctrl+bracket lane nudge) |
 | Mac gestures (two-finger swipe, overscroll "+" page) | yes | Skipped by design | n/a | n/a |
 
 ## Distribution and releases

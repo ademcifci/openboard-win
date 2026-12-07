@@ -51,7 +51,7 @@
                     Background="Transparent">
                     <MenuBarItem Title="File" AccessKey="F">
                         <MenuFlyoutItem Click="OnMenuNewTaskClick" Text="New work item…" AccessKey="N" KeyboardAcceleratorTextOverride="Ctrl+N" />
-                        <MenuFlyoutItem Click="OnMenuNewProjectClick" Text="New project…" AccessKey="P" KeyboardAcceleratorTextOverride="Ctrl+Shift+N" />
+                        <MenuFlyoutItem Click="OnMenuNewProjectClick" Text="New project…" AccessKey="P" KeyboardAcceleratorTextOverride="Ctrl+Alt+O" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="OnMenuImportClick" Text="Import…" AccessKey="I" KeyboardAcceleratorTextOverride="Ctrl+Shift+I" />
                         <MenuFlyoutItem Click="OnMenuExportClick" Text="Export…" AccessKey="E" KeyboardAcceleratorTextOverride="Ctrl+Shift+E" />

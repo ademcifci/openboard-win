@@ -212,4 +212,22 @@ public sealed partial class MainWindow
         ShowShellError("Unsaved work item", "Save or correct the work item before leaving this project.");
         return false;
     }
+
+    // Flush pending inspector edits so task operations (mark done, archive, etc.)
+    // are not blocked by spurious dirty state from deferred UI events.
+    internal async Task<bool> FlushInspectorAsync()
+    {
+        if (!Session.InspectorHasUnsavedChanges) return true;
+        if (TaskPanelFrame.Content is TaskPanelPage panel)
+            return await panel.SavePendingAsync();
+        return true;
+    }
+
+    internal void ResetInspectorDirty()
+    {
+        if (TaskPanelFrame.Content is TaskPanelPage panel)
+            panel.ResetDirty();
+        else
+            Session.SetInspectorDirty(false);
+    }
 }

@@ -31,8 +31,16 @@
                 VerticalScrollBarVisibility="Auto"
                 ZoomMode="Disabled">
                 <Grid x:Name="BoardContent" MinHeight="320">
-                    <StackPanel x:Name="LanesHost" Orientation="Horizontal" Spacing="12" />
-                    <StackPanel x:Name="ListHost" Spacing="6" Visibility="Collapsed" />
+                    <StackPanel
+                        x:Name="LanesHost"
+                        AutomationProperties.Name="Board lanes"
+                        Orientation="Horizontal"
+                        Spacing="12" />
+                    <StackPanel
+                        x:Name="ListHost"
+                        AutomationProperties.Name="Board list"
+                        Spacing="6"
+                        Visibility="Collapsed" />
                 </Grid>
             </ScrollViewer>
             <StackPanel

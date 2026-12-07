@@ -13,9 +13,11 @@ namespace OpenBoard_Win;
 
 public sealed partial class MainWindow
 {
+    internal void NudgeSelectedTaskLaneFromKeyboard(int delta) => _ = NudgeSelectedTaskLaneAsync(delta);
+
     private async Task NudgeSelectedTaskLaneAsync(int delta)
     {
-        if (!CanLeaveDirtyInspector()) return;
+        if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task || Session.Board is not { } board)
         {
             return;
@@ -40,7 +42,7 @@ public sealed partial class MainWindow
 
     private async Task MarkSelectedTaskDoneAsync()
     {
-        if (!CanLeaveDirtyInspector()) return;
+        if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task)
         {
             return;
@@ -50,6 +52,7 @@ public sealed partial class MainWindow
         {
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.MarkDone(project.StorePath, project.Project.Id, task.Id));
+            ResetInspectorDirty();
             Session.SetBoard(snapshot);
             Session.SelectTask(null);
         }
@@ -61,7 +64,7 @@ public sealed partial class MainWindow
 
     private async Task ArchiveSelectedTaskAsync()
     {
-        if (!CanLeaveDirtyInspector()) return;
+        if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task)
         {
             return;
@@ -71,6 +74,7 @@ public sealed partial class MainWindow
         {
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.Archive(project.StorePath, project.Project.Id, task.Id));
+            ResetInspectorDirty();
             Session.SetBoard(snapshot);
             Session.SelectTask(null);
         }
@@ -82,7 +86,7 @@ public sealed partial class MainWindow
 
     internal async Task DeleteSelectedTaskAsync()
     {
-        if (!CanLeaveDirtyInspector()) return;
+        if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task)
         {
             return;
@@ -106,6 +110,7 @@ public sealed partial class MainWindow
         {
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.Delete(project.StorePath, project.Project.Id, task.Id));
+            ResetInspectorDirty();
             Session.SetBoard(snapshot);
             Session.SelectTask(null);
         }

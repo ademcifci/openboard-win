@@ -17,6 +17,8 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.3.1) covers t
 
 ## Pick up next
 
+0. **Finish the UI test fixes (branch `refactor/shell-layer`, uncommitted).** `win-keys.ps1` (default) passes in full. `win-keys.ps1 -SeedTwo` still fails one step: **"Alt+2 jumps to the second project"** (title stays 'OpenBoard'). A `$app.Refresh()` was added before the title check (`Process.MainWindowTitle` is cached); its rerun with `-SeedTwo -Only "Alt+2"` still exited 1, output not yet read. Next: rerun with `-Debug`, check that the Alt+N accelerators in `MainWindow.Sidebar.cs` (`_projectJumpAccelerators`) fire while the board has focus, and check what the window title is set to on a project switch. Run single steps with `-Only "<step name fragment>"`; build with `-p:Platform=x64` (the test runs `bin\x64\Release`).
+   Already fixed this session: the card **...** menu acted on the first card because `Get-TaskActionsButtonForCard` walked UIA parents (WinUI panels have no automation peers, so the parent was the whole lane); it now picks the nearest "Task actions" button by position. App side: task operations flush the inspector (`FlushInspectorAsync`) instead of refusing, mark done/archive/delete reset the inspector's dirty state (`ResetInspectorDirty`), menu actions use the card's own task, and `TaskPanelPage.ReloadCoreAsync` clears dirty flags set by deferred CalendarView/ComboBox events.
 1. **0.2.0 is published** (https://github.com/ademcifci/openboard-win/releases/tag/v0.2.0; installer, MSI, zip, SHA256SUMS). The final installers were rebuilt but not re-run through `win-installers.ps1` (it refuses when OpenBoard is installed on the account). For the next release: build, run that test on a clean account, `gh release create vX.Y.Z`. Fill the placeholders in `windows/dist/winget/OpenBoard.Wininstaller.yaml` if you want winget. Installers are unsigned.
 2. **Hands-on pass** over what only automation could not judge (list below), at 100, 125 and 150 % scaling, light and dark.
 3. **Measure** the Windows app's idle CPU and memory and its installed size; the README says they are not measured yet.
@@ -29,10 +31,9 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.3.1) covers t
 
 ## Still unverified by hand
 
-- The card menu's Labels, Pin, Rename and Delete; pin drag-reorder; the palette's commands (only that they are listed is tested); the due-date presets on screen.
-- The notice: its look, and clicking its close button (the self-test checks the clickable region, not a real click). The card and add-label buttons at 800 x 600 and 150 %.
-- Alt access keys on the title-bar menu and double-click maximise; a real Enter in the new task title; the open label-colour flyout.
-- Installers: an all-users install, ARM Windows, and what SmartScreen says on a downloaded copy.
+Automation now covers phase-1 and phase-2 items plus the extended slice: Ctrl+3/4 tabs, Alt+2, new project (Ctrl+Alt+O), more due presets, pin and new-module palette, delete with confirmation off, `win-mcp-smoke.ps1`, `test-windows.ps1 -Mcp` / `-Installers`, stabilized panel priority picker self-test. See `windows/REFACTOR-SHELL.md`.
+
+Still manual: card menu Labels/Pin/Rename/Delete actions, pin and board drag, 150 % layout polish, Narrator, title-bar Alt keys, label-colour flyout, export notice look, installers (ARM, SmartScreen, all-users).
 
 ## Gotchas learned
 
