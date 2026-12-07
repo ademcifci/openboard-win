@@ -325,13 +325,62 @@ public sealed partial class MainWindow : Window
 
         _storePollTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _storePollTimer.Tick += OnStorePollTick;
+        StoreClient.Written += OnStoreWritten;
         Closed += (_, _) =>
         {
             if (!NavigationSelfTestEnabled && _normalWindowPlacement is { } placement)
                 AppPreferences.SavedWindowPlacement = placement;
             App.SearchRequested -= OnSearchRequested;
             App.NewTaskRequested -= OnGlobalNewTaskRequested;
+            StoreClient.Written -= OnStoreWritten;
         };
+    }
+
+    private int _storeWrittenQueued;
+
+    /// <summary>Any save, from any page or dialog, lands here (on the writer's thread); bursts collapse into one refresh.</summary>
+    private void OnStoreWritten()
+    {
+        if (Interlocked.Exchange(ref _storeWrittenQueued, 1) == 1) return;
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            await Task.Delay(150); // let the writer's own follow-up reload finish first
+            Interlocked.Exchange(ref _storeWrittenQueued, 0);
+            await RefreshAfterWriteAsync();
+        }))
+        {
+            Interlocked.Exchange(ref _storeWrittenQueued, 0);
+        }
+    }
+
+    private async Task RefreshAfterWriteAsync()
+    {
+        if (string.IsNullOrEmpty(_storePath)) return;
+        try
+        {
+            if (await ReloadProjectsAsync() && _activeProject is { } active
+                && _projects.FirstOrDefault(project => project.Id == active.Id) is { } fresh
+                && (fresh.Name != active.Name || fresh.Icon != active.Icon || fresh.Notes != active.Notes
+                    || !fresh.ThemeColors.SequenceEqual(active.ThemeColors) || fresh.ThemeIntensity != active.ThemeIntensity
+                    || fresh.ThemeGrain != active.ThemeGrain || fresh.ThemeMode != active.ThemeMode))
+            {
+                _activeProject = fresh;
+                Title = $"{fresh.Name} — OpenBoard";
+                ApplyProjectTheme(fresh);
+            }
+
+            if (_activeProject is not null)
+            {
+                await ReloadSidebarPinsAsync();
+                OnStorePollTick(null, null!);
+            }
+
+            Session.NotifyStoreWritten();
+        }
+        catch
+        {
+            // Best-effort: the 1s poll still catches board changes.
+        }
     }
 
     /// <summary>Close button: Closed never fires while the app lives in the tray, so save the placement now.</summary>
@@ -907,12 +956,11 @@ public sealed partial class MainWindow : Window
         foreach (var project in _projects.Take(9))
         {
             var copy = project;
-            var item = new MenuFlyoutItem
+            var item = new MenuFlyoutItem { Text = copy.Name };
+            if (ProjectGlyph.TryGlyph(copy.Icon) is { } glyph)
             {
-                Text = string.IsNullOrEmpty(copy.Icon)
-                    ? copy.Name
-                    : $"{copy.Icon}  {copy.Name}",
-            };
+                item.Icon = new FontIcon { Glyph = glyph, FontSize = 14 };
+            }
             item.Click += (_, _) => OpenProject(copy, tab: ProjectPageTab.Board);
             GoToProjectSubItem.Items.Add(item);
             index++;

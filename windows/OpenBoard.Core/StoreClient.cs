@@ -21,10 +21,10 @@ public static class StoreClient
     }
 
     public static IReadOnlyList<ProjectSummary> LoadProjects(string storePath) =>
-        DeserializeList(Invoke(storePath, NativeMethods.openboard_projects_json));
+        DeserializeList(InvokeRead(storePath, NativeMethods.openboard_projects_json));
 
     public static IReadOnlyList<ProjectSummary> LoadAllProjects(string storePath, bool includeArchived = true) =>
-        DeserializeList(Invoke(storePath, path =>
+        DeserializeList(InvokeRead(storePath, path =>
             NativeMethods.openboard_projects_all_json(path, (byte)(includeArchived ? 1 : 0))));
 
     public static IReadOnlyList<ProjectSummary> CreateProject(string storePath, string name)
@@ -43,7 +43,7 @@ public static class StoreClient
 
     public static IReadOnlyList<PinSummary> LoadPins(string storePath, string projectId) =>
         WithOne(projectId, projectIdUtf8 =>
-            DeserializePinList(Invoke(storePath, path =>
+            DeserializePinList(InvokeRead(storePath, path =>
                 NativeMethods.openboard_pins_json(path, projectIdUtf8))));
 
     public static IReadOnlyList<PinSummary> PinItem(
@@ -277,7 +277,7 @@ public static class StoreClient
     }
 
     public static BoardSnapshot LoadBoard(string storePath, string projectId) =>
-        DeserializeBoard(Invoke(storePath, path =>
+        DeserializeBoard(InvokeRead(storePath, path =>
         {
             NativeUtf8.Pin(projectId, out var projectHandle);
             try
@@ -385,7 +385,7 @@ public static class StoreClient
         NativeUtf8.Pin(query, out var queryHandle);
         try
         {
-            return DeserializeSearch(Invoke(storePath, path =>
+            return DeserializeSearch(InvokeRead(storePath, path =>
                 NativeMethods.openboard_search_json(path, queryHandle.AddrOfPinnedObject(), limit)));
         }
         finally
@@ -396,7 +396,7 @@ public static class StoreClient
 
     public static string ExportJson(string storePath)
     {
-        var json = Invoke(storePath, NativeMethods.openboard_export_json);
+        var json = InvokeRead(storePath, NativeMethods.openboard_export_json);
         ThrowIfError(json);
         return json;
     }
@@ -429,7 +429,7 @@ public static class StoreClient
 
     public static IReadOnlyList<TaskSummary> LoadArchivedTasks(string storePath, string projectId) =>
         WithOne(projectId, projectIdUtf8 =>
-            DeserializeTaskList(Invoke(storePath, path =>
+            DeserializeTaskList(InvokeRead(storePath, path =>
                 NativeMethods.openboard_archived_tasks_json(path, projectIdUtf8))));
 
     public static BoardSnapshot RestoreTask(string storePath, string projectId, string taskId) =>
@@ -439,7 +439,7 @@ public static class StoreClient
 
     public static ProjectContext LoadProjectContext(string storePath, string projectId) =>
         WithOne(projectId, projectIdUtf8 =>
-            DeserializeContext(Invoke(storePath, path =>
+            DeserializeContext(InvokeRead(storePath, path =>
                 NativeMethods.openboard_project_context_json(path, projectIdUtf8))));
 
     public static ProjectContext CreateLabel(
@@ -589,7 +589,7 @@ public static class StoreClient
     public static string ExportProjectJson(string storePath, string projectId)
     {
         var json = WithOne(projectId, projectIdUtf8 =>
-            Invoke(storePath, path => NativeMethods.openboard_export_project_json(path, projectIdUtf8)));
+            InvokeRead(storePath, path => NativeMethods.openboard_export_project_json(path, projectIdUtf8)));
         ThrowIfError(json);
         return json;
     }
@@ -601,7 +601,7 @@ public static class StoreClient
 
     public static IReadOnlyList<TaskChangeEntry> LoadTaskHistory(string storePath, string taskId) =>
         WithOne(taskId, taskIdUtf8 =>
-            DeserializeHistory(Invoke(storePath, path =>
+            DeserializeHistory(InvokeRead(storePath, path =>
                 NativeMethods.openboard_task_history_json(path, taskIdUtf8))));
 
     public static BoardSnapshot SetTaskLabels(
@@ -744,7 +744,23 @@ public static class StoreClient
         }
     }
 
-    private static string Invoke(string storePath, Func<nint, nint> call)
+    /// <summary>Raised on the calling thread after any call that can change the store; readers do not raise it.</summary>
+    public static event Action? Written;
+
+    private static string InvokeRead(string storePath, Func<nint, nint> call) => Invoke(storePath, call, write: false);
+
+    private static string Invoke(string storePath, Func<nint, nint> call, bool write = true)
+    {
+        var json = InvokeCore(storePath, call);
+        if (write)
+        {
+            Written?.Invoke();
+        }
+
+        return json;
+    }
+
+    private static string InvokeCore(string storePath, Func<nint, nint> call)
     {
         try
         {

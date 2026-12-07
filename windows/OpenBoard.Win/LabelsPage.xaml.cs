@@ -17,7 +17,10 @@ public sealed partial class LabelsPage : Page
         InitializeComponent();
         PageScroll.SizeChanged += PageLayout.FitContent;
         Loaded += OnLoaded;
+        Unloaded += (_, _) => { if (App.MainWindowInstance is MainWindow shell) shell.Session.StoreWritten -= OnStoreWritten; };
     }
+
+    private async void OnStoreWritten() => await ReloadOnNavigateAsync();
 
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
     {
@@ -31,6 +34,7 @@ public sealed partial class LabelsPage : Page
 
     private async Task ReloadOnNavigateAsync()
     {
+        if (_args is null) return;
         try
         {
             var context = await Task.Run(() =>
@@ -83,6 +87,12 @@ public sealed partial class LabelsPage : Page
         }
 
         _pageLoaded = true;
+        if (App.MainWindowInstance is MainWindow shell)
+        {
+            shell.Session.StoreWritten -= OnStoreWritten;
+            shell.Session.StoreWritten += OnStoreWritten;
+        }
+
         try
         {
             var context = await Task.Run(() =>

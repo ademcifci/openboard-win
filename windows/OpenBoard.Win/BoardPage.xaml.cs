@@ -62,6 +62,7 @@ public sealed partial class BoardPage : Page, IContentPage
             Shell.Session.BoardDisplayChanged += OnSessionDisplayChanged;
             Shell.Session.BoardUpdated += OnSessionBoardUpdated;
             Shell.Session.Changed += OnSessionSelectionChanged;
+            Shell.Session.StoreWritten += OnStoreWritten;
         }
 
         AppPreferences.BoardDisplayChanged += OnBoardPreferencesChanged;
@@ -70,6 +71,24 @@ public sealed partial class BoardPage : Page, IContentPage
         WireBoardShortcuts();
         ClearTaskSelection();
         RequestBoardLoad(selectInitialTask: true);
+    }
+
+    /// <summary>Label/module edits elsewhere change chips without changing the board snapshot's version.</summary>
+    private async void OnStoreWritten()
+    {
+        if (_args is null || _board is null) return;
+        try
+        {
+            var args = _args;
+            var context = await Task.Run(() => StoreClient.LoadProjectContext(args.StorePath, args.Project.Id));
+            if (_args != args || _board is null) return;
+            _projectContext = context;
+            RenderBoardView(_board);
+        }
+        catch
+        {
+            // Best-effort: the board itself still refreshes through the poll.
+        }
     }
 
     private void OnSessionBoardUpdated(BoardSnapshot board)
@@ -274,6 +293,7 @@ public sealed partial class BoardPage : Page, IContentPage
             Shell.Session.BoardDisplayChanged -= OnSessionDisplayChanged;
             Shell.Session.BoardUpdated -= OnSessionBoardUpdated;
             Shell.Session.Changed -= OnSessionSelectionChanged;
+            Shell.Session.StoreWritten -= OnStoreWritten;
         }
 
         AppPreferences.BoardDisplayChanged -= OnBoardPreferencesChanged;

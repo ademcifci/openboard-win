@@ -23,6 +23,11 @@ public sealed class AppSession
     public event Action<BoardSnapshot>? BoardUpdated;
     public event Action? BoardDisplayChanged;
 
+    /// <summary>Raised on the UI thread after any save; pages that show store data reload from it.</summary>
+    public event Action? StoreWritten;
+
+    public void NotifyStoreWritten() => StoreWritten?.Invoke();
+
     public void NotifyBoardDisplayRefresh() => BoardDisplayChanged?.Invoke();
 
     public bool ShouldDeferExternalRefresh() =>

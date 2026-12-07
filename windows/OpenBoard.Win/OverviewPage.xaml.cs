@@ -14,6 +14,7 @@ public sealed partial class OverviewPage : Page
         InitializeComponent();
         PageScroll.SizeChanged += PageLayout.FitContent;
         Loaded += OnLoaded;
+        Unloaded += (_, _) => { if (App.MainWindowInstance is MainWindow shell) shell.Session.StoreWritten -= OnStoreWritten; };
         SizeChanged += (_, _) => UpdateStatsLayout();
     }
 
@@ -23,20 +24,33 @@ public sealed partial class OverviewPage : Page
         _args = e.Parameter as ProjectNavigationArgs;
     }
 
+    private async void OnStoreWritten() => await LoadAsync();
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance is MainWindow shell)
+        {
+            shell.Session.StoreWritten -= OnStoreWritten;
+            shell.Session.StoreWritten += OnStoreWritten;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
     {
         if (_args is null)
         {
             return;
         }
 
-        TitleText.Text = _args.Project.Name;
-        SubtitleText.Text = $"{_args.Project.Key} · project overview";
-        if (!string.IsNullOrWhiteSpace(_args.Project.Notes))
-        {
-            NotesText.Text = _args.Project.Notes;
-            NotesText.Visibility = Visibility.Visible;
-        }
+        var project = (App.MainWindowInstance as MainWindow)?.ActiveProject is { } active && active.Id == _args.Project.Id
+            ? active
+            : _args.Project;
+        TitleText.Text = project.Name;
+        SubtitleText.Text = $"{project.Key} · project overview";
+        NotesText.Text = project.Notes;
+        NotesText.Visibility = string.IsNullOrWhiteSpace(project.Notes) ? Visibility.Collapsed : Visibility.Visible;
 
         try
         {

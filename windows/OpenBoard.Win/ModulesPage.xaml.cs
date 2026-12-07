@@ -16,7 +16,10 @@ public sealed partial class ModulesPage : Page
         InitializeComponent();
         PageScroll.SizeChanged += PageLayout.FitContent;
         Loaded += OnLoaded;
+        Unloaded += (_, _) => { if (App.MainWindowInstance is MainWindow shell) shell.Session.StoreWritten -= OnStoreWritten; };
     }
+
+    private async void OnStoreWritten() => await ReloadOnNavigateAsync();
 
     private bool _pageLoaded;
 
@@ -67,6 +70,12 @@ public sealed partial class ModulesPage : Page
         }
 
         _pageLoaded = true;
+        if (App.MainWindowInstance is MainWindow shell)
+        {
+            shell.Session.StoreWritten -= OnStoreWritten;
+            shell.Session.StoreWritten += OnStoreWritten;
+        }
+
         try
         {
             await ReloadAsync();

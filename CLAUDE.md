@@ -4,10 +4,11 @@ These instructions apply throughout the `openboard` repository.
 
 ## Model preferences
 
-- Use Opus for planning.
+- Use Opus for planning and auditing.
 - Use Sonnet for implementation and tests.
 - Apply these preferences when the client supports model selection or
   subagent routing. Otherwise, continue with the active model.
+- Use ponytail for agents and subagents alike
 
 ## Building a Windows port of Openboard
 
