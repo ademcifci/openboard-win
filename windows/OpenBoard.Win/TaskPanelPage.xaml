@@ -22,6 +22,20 @@
                     Tag="history" />
             </StackPanel>
             <Button
+                x:Name="CloseButton"
+                Grid.Column="3"
+                Width="32"
+                Height="32"
+                HorizontalAlignment="Center"
+                HorizontalContentAlignment="Center"
+                Padding="0"
+                Click="OnCloseClick"
+                AutomationProperties.Name="Close task panel"
+                ToolTipService.ToolTip="Close task panel"
+                Style="{StaticResource ObSubtleButtonStyle}">
+                <FontIcon Glyph="&#xE711;" FontSize="12" />
+            </Button>
+            <Button
                 x:Name="PinButton"
                 Grid.Column="1"
                 Width="32"
@@ -48,20 +62,6 @@
                 ToolTipService.ToolTip="Open task editor"
                 Style="{StaticResource ObSubtleButtonStyle}">
                 <FontIcon Glyph="&#xE740;" FontSize="14" />
-            </Button>
-            <Button
-                x:Name="CloseButton"
-                Grid.Column="3"
-                Width="32"
-                Height="32"
-                HorizontalAlignment="Center"
-                HorizontalContentAlignment="Center"
-                Padding="0"
-                Click="OnCloseClick"
-                AutomationProperties.Name="Close task panel"
-                ToolTipService.ToolTip="Close task panel"
-                Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon Glyph="&#xE711;" FontSize="12" />
             </Button>
         </Grid>
 

@@ -359,11 +359,11 @@ internal static class DialogChrome
             Grid.SetRow(bodyElement, 1);
         }
         content.Children.Add(header);
-        content.Children.Add(body);
         Grid.SetRow(close, 0);
         close.Margin = new Thickness(0, 0, 8, 8);
         Canvas.SetZIndex(close, 10);
         content.Children.Add(close);
+        content.Children.Add(body);
 
         var drag = new TranslateTransform();
         dialog.RenderTransform = drag;
