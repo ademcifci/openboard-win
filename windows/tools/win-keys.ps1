@@ -1049,6 +1049,25 @@ try {
         if (Find-NameContains "Show sidebar" 1500) { throw "Sidebar did not show again after clicking Show sidebar." }
     }
 
+    Step "F11 toggles full screen" {
+        Ensure-BoardOpen
+        Focus-BoardSurface
+        $before = $main.Current.BoundingRectangle
+        Send "{F11}"
+        Start-Sleep -Milliseconds 900
+        $r = $main.Current.BoundingRectangle
+        $s = [Windows.Forms.Screen]::FromHandle($app.MainWindowHandle).Bounds
+        if ([math]::Abs($r.X - $s.X) -gt 2 -or [math]::Abs($r.Y - $s.Y) -gt 2 -or [math]::Abs($r.Width - $s.Width) -gt 2 -or [math]::Abs($r.Height - $s.Height) -gt 2) {
+            throw "F11 did not fill the screen (window $($r.X),$($r.Y) $($r.Width)x$($r.Height); screen $($s.X),$($s.Y) $($s.Width)x$($s.Height))."
+        }
+        Send "{F11}"
+        Start-Sleep -Milliseconds 900
+        $r = $main.Current.BoundingRectangle
+        if ([math]::Abs($r.X - $before.X) -gt 2 -or [math]::Abs($r.Y - $before.Y) -gt 2 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
+            throw "F11 did not restore the window (was $($before.X),$($before.Y) $($before.Width)x$($before.Height); now $($r.X),$($r.Y) $($r.Width)x$($r.Height))."
+        }
+    }
+
     Step "Copy ID from the card menu puts the task id on the clipboard" {
         Dismiss-Overlays
         Ensure-BoardOpen
@@ -1093,6 +1112,24 @@ try {
             if (-not (Find-Text "Backlog" 5000)) { throw "Second project board not shown after Alt+2." }
             Send "%1"
             Ensure-BoardOpen
+        }
+
+        Step "Ctrl+Alt+Right and Ctrl+Alt+Left switch projects" {
+            Ensure-BoardOpen  # project 1 is open after the Alt+1 above
+            Focus-BoardSurface
+            Send "^%{RIGHT}"
+            Start-Sleep -Milliseconds 900
+            $app.Refresh()
+            if ($app.MainWindowTitle -notmatch "Second project") {
+                throw "Ctrl+Alt+Right did not open the second project (title '$($app.MainWindowTitle)')."
+            }
+            Focus-BoardSurface
+            Send "^%{LEFT}"
+            Start-Sleep -Milliseconds 900
+            $app.Refresh()
+            if ($app.MainWindowTitle -match "Second project") {
+                throw "Ctrl+Alt+Left did not leave the second project (title '$($app.MainWindowTitle)')."
+            }
         }
 
     }

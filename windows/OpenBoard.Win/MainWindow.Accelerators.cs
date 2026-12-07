@@ -30,25 +30,40 @@ public sealed partial class MainWindow
 
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (ShellDialogs.IsDialogOpen || Session.SelectedTask is null || !TryGetBoardPage(out _))
-        {
-            return;
-        }
-
-        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (!ctrl)
+        var ctrl = Down(VirtualKey.Control);
+        var alt = Down(VirtualKey.Menu);
+        var shift = Down(VirtualKey.Shift);
+        var rightAlt = Down(VirtualKey.RightMenu);
+
+        // TEMP: remove after the key run
+        if (Environment.GetEnvironmentVariable("OPENBOARD_KEYLOG") is { Length: > 0 } keyLog)
         {
-            return;
+            try
+            {
+                global::System.IO.File.AppendAllText(keyLog,
+                    $"{e.Key} ctrl={ctrl} alt={alt} shift={shift} rightAlt={rightAlt} focus={FocusManager.GetFocusedElement(Content.XamlRoot)?.GetType().Name}\n");
+            }
+            catch { }
         }
 
-        switch (e.Key)
+        switch (ShellKeys.Route((int)e.Key, ctrl, alt, shift, rightAlt, IsTyping(), ShellDialogs.IsDialogOpen,
+                    Session.SelectedTask is not null && TryGetBoardPage(out _)))
         {
-            case (VirtualKey)0xDD:
+            case ShellKeyAction.NextProject:
+                e.Handled = true;
+                CycleProject(1);
+                break;
+            case ShellKeyAction.PreviousProject:
+                e.Handled = true;
+                CycleProject(-1);
+                break;
+            case ShellKeyAction.NextLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(1);
                 break;
-            case (VirtualKey)0xDB:
+            case ShellKeyAction.PreviousLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(-1);
                 break;

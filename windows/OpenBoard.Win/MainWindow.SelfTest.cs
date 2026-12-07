@@ -98,6 +98,8 @@ public sealed partial class MainWindow
                     // An earlier step may have left a notice open; its area is clickable by design, so close it first.
                     ShellNotice.IsOpen = false;
                     await Task.Delay(400);
+                    var fullScreenResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
+                        ? await CheckFullScreenAsync() : "Full screen: skipped.";
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -112,7 +114,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n");
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n");
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -973,6 +975,39 @@ public sealed partial class MainWindow
         if (saved != text)
             throw new InvalidOperationException("Notes edited after the preview/editor swap were not autosaved.");
         return "Notes: editor always visible; preview shows when unfocused; autosave still works.";
+    }
+
+    private async Task<string> CheckFullScreenAsync()
+    {
+        var kind = () => AppWindow.Presenter.Kind;
+        var position = AppWindow.Position;
+        var size = AppWindow.Size;
+        ToggleFullScreen();
+        await Task.Delay(500);
+        if (kind() != Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen || ShellMenuBar.ActualHeight <= 0)
+            throw new InvalidOperationException($"Full screen: presenter {kind()}, menu bar height {ShellMenuBar.ActualHeight}.");
+        ToggleFullScreen();
+        await Task.Delay(500);
+        var after = (AppWindow.Position, AppWindow.Size);
+        if (kind() != Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped
+            || Math.Abs(after.Position.X - position.X) > 2 || Math.Abs(after.Position.Y - position.Y) > 2
+            || Math.Abs(after.Size.Width - size.Width) > 2 || Math.Abs(after.Size.Height - size.Height) > 2
+            || !AppWindow.TitleBar.ExtendsContentIntoTitleBar)
+            throw new InvalidOperationException(
+                $"Full screen exit: presenter {kind()}, was {position.X},{position.Y} {size.Width}x{size.Height}, now {after.Position.X},{after.Position.Y} {after.Size.Width}x{after.Size.Height}, extends={AppWindow.TitleBar.ExtendsContentIntoTitleBar}.");
+        var overlapped = (Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter;
+        overlapped.Maximize();
+        await Task.Delay(500);
+        ToggleFullScreen();
+        await Task.Delay(500);
+        ToggleFullScreen();
+        await Task.Delay(500);
+        var state = (AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State;
+        if (state != Microsoft.UI.Windowing.OverlappedPresenterState.Maximized)
+            throw new InvalidOperationException($"Full screen from maximized came back as {state}.");
+        ((Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter).Restore();
+        await Task.Delay(300);
+        return "Full screen: F11 toggle keeps the menu bar, restores size and position, and returns to maximized.";
     }
 
     private string CheckTitleBarRegions()

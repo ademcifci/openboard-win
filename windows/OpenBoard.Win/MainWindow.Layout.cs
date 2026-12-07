@@ -37,6 +37,28 @@ public sealed partial class MainWindow
         if (presenter.PreferredMinimumHeight != minimum.Height) presenter.PreferredMinimumHeight = minimum.Height;
     }
 
+    private bool _maximizedBeforeFullScreen;
+
+    internal void ToggleFullScreen()
+    {
+        if (AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
+        {
+            AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
+            if (_maximizedBeforeFullScreen)
+                (AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.Maximize();
+            else if (_normalWindowPlacement is { } p)
+                AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(p.X, p.Y, p.Width, p.Height));
+        }
+        else
+        {
+            _maximizedBeforeFullScreen = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
+                { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized };
+            AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
+        }
+        MenuFullScreenItem.Text = AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen
+            ? "Exit full screen" : "Full screen";
+    }
+
     private void TrackWindowPlacement()
     {
         if (AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter presenter) return;

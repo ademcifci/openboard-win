@@ -758,6 +758,8 @@ public sealed partial class MainWindow
 
     private void OnMenuToggleSidebarClick(object sender, RoutedEventArgs e) => ToggleSidebar();
 
+    private void OnMenuFullScreenClick(object sender, RoutedEventArgs e) => ToggleFullScreen();
+
     private void OnMenuTogglePageFrameClick(object sender, RoutedEventArgs e)
     {
         TogglePageFrame();

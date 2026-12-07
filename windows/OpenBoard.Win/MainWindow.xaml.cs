@@ -187,6 +187,7 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(homeKey);
 
+        AddShellAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
         AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ImportDataAsync());
         AddShellAccelerator(VirtualKey.E, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ExportAllDataAsync());
         AddShellAccelerator(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () =>

@@ -94,9 +94,10 @@
                         <MenuFlyoutItem Click="OnMenuModulesClick" Text="Modules" />
                         <MenuFlyoutItem Click="OnMenuLabelsClick" Text="Labels" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Click="OnMenuNextProjectClick" Text="Next project" />
-                        <MenuFlyoutItem Click="OnMenuPrevProjectClick" Text="Previous project" />
+                        <MenuFlyoutItem Click="OnMenuNextProjectClick" Text="Next project" KeyboardAcceleratorTextOverride="Ctrl+Alt+Right" />
+                        <MenuFlyoutItem Click="OnMenuPrevProjectClick" Text="Previous project" KeyboardAcceleratorTextOverride="Ctrl+Alt+Left" />
                         <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MenuFullScreenItem" Click="OnMenuFullScreenClick" Text="Full screen" KeyboardAcceleratorTextOverride="F11" />
                         <MenuFlyoutItem
                             x:Name="MenuTogglePageFrameItem"
                             Click="OnMenuTogglePageFrameClick"
