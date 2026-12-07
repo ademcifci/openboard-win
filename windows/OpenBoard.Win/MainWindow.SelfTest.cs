@@ -104,6 +104,7 @@ public sealed partial class MainWindow
                     var settingsResult = await CheckSidebarPreferenceAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
                     var dirtyNavResult = await CheckDirtyInspectorNavAsync();
+                    var cardMenuResult = await CheckCardMenuWithDirtyInspectorAsync();
                     await CaptureSelfTestViewAsync("modules");
                     await CaptureDialogGalleryAsync();
                     var overviewResult = await CheckOverviewAsync();
@@ -465,6 +466,75 @@ public sealed partial class MainWindow
         title.Text = task.Title;
         Session.SetInspectorDirty(false);
         return "Dirty inspector: navigation blocked with an unsaved-work notice.";
+    }
+
+    private async Task<string> CheckCardMenuWithDirtyInspectorAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var boardPage) || boardPage is null)
+            throw new InvalidOperationException("Board page was not available for the card menu check.");
+        var id = Guid.NewGuid().ToString("N");
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var laneId = board.Lanes[0].Id;
+        foreach (var name in new[] { "A", "B", "C" })
+            board = await Task.Run(() => StoreClient.CreateTask(_storePath, laneId, $"Card menu {name} {id}"));
+        TaskSummary Find(string name) => board.Tasks.Single(item => item.Title.StartsWith($"Card menu {name} {id}") || item.Title == $"Edited {name} {id}");
+        var (a, b, c) = (Find("A"), Find("B"), Find("C"));
+        var previousConfirm = AppPreferences.ConfirmDeletes;
+        AppPreferences.ConfirmDeletes = false;
+        try
+        {
+            async Task DirtyAAsync(string newTitle)
+            {
+                board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+                Session.SetBoard(board);
+                var current = board.Tasks.Single(item => item.Id == a.Id);
+                ResetInspectorDirty(); // an earlier check can leave the panel's own dirty flag set, which blocks switching tasks
+                boardPage.SelectTask(current);
+                TextBox? box = null;
+                for (var attempt = 0; attempt < 80 && box is null; attempt++)
+                {
+                    await Task.Delay(125);
+                    box = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
+                        ? Descendants(panel).OfType<TextBox>().FirstOrDefault(item => item.Name == "InspectorTitleBox" && item.Text == current.Title)
+                        : null;
+                }
+                if (box is null) throw new InvalidOperationException("Task panel did not load task A.");
+                await Task.Delay(300); // the panel's post-load Task.Yield clears dirty if an edit lands during it
+                box.Text = newTitle;
+                // TextChanged is raised asynchronously; the autosave timer starts at MarkDirty, so ~500 ms max stays well under its ~2 s.
+                for (var attempt = 0; attempt < 20 && !Session.InspectorHasUnsavedChanges; attempt++)
+                    await Task.Delay(25);
+                if (!Session.InspectorHasUnsavedChanges)
+                    throw new InvalidOperationException("Editing the title did not make the task panel dirty.");
+            }
+
+            await DirtyAAsync($"Edited A {id}");
+            await boardPage.MarkTaskDoneAsync(b); // no delay: autosave has not run yet
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            if (board.Tasks.Single(item => item.Id == a.Id).Title != $"Edited A {id}")
+                throw new InvalidOperationException("Mark done from the card menu discarded the open task's unsaved edit.");
+            if (board.Tasks.Single(item => item.Id == b.Id).CompletedAt is null)
+                throw new InvalidOperationException("Mark done from the card menu did not complete the task.");
+
+            await DirtyAAsync($"Edited again A {id}");
+            await DeleteSelectedTaskAsync(c);
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            if (board.Tasks.Any(item => item.Id == c.Id))
+                throw new InvalidOperationException("Delete from the card menu did not delete the card's task.");
+            if (board.Tasks.SingleOrDefault(item => item.Id == a.Id)?.Title != $"Edited again A {id}")
+                throw new InvalidOperationException("Delete from the card menu lost the open task or its unsaved edit.");
+            return "Card menu: Mark done and Delete acted on the card and kept the open task's unsaved edit.";
+        }
+        finally
+        {
+            AppPreferences.ConfirmDeletes = previousConfirm;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            foreach (var task in new[] { a, b })
+                await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, task.Id));
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+        }
     }
 
     private async Task<string> CheckShellNoticeAsync()

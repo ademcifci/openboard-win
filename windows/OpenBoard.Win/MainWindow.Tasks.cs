@@ -84,10 +84,10 @@ public sealed partial class MainWindow
         }
     }
 
-    internal async Task DeleteSelectedTaskAsync()
+    internal async Task DeleteSelectedTaskAsync(TaskSummary? target = null)
     {
         if (!await FlushInspectorAsync()) return;
-        if (Session.Project is not { } project || Session.SelectedTask is not { } task)
+        if (Session.Project is not { } project || (target ?? Session.SelectedTask) is not { } task)
         {
             return;
         }

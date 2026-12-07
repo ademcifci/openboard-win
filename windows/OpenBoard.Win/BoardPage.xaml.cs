@@ -946,9 +946,10 @@ public sealed partial class BoardPage : Page, IContentPage
         ShowBoardStatus(string.Empty, error: false);
     }
 
-    private async Task MarkTaskDoneAsync(TaskSummary task)
+    internal async Task MarkTaskDoneAsync(TaskSummary task)
     {
         if (_args is not { } args) return;
+        if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
         {

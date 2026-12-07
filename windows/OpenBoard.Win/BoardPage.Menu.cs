@@ -68,7 +68,7 @@ public sealed partial class BoardPage
             SelectTask(task);
             if (Shell is { } shell)
             {
-                await shell.DeleteSelectedTaskAsync();
+                await shell.DeleteSelectedTaskAsync(task);
             }
         };
         var pin = new MenuFlyoutItem { Text = "Pin to sidebar" };
@@ -181,6 +181,7 @@ public sealed partial class BoardPage
     private async Task ArchiveTaskAsync(TaskSummary task)
     {
         if (_args is null) return;
+        if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
         {

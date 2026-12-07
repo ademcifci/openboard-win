@@ -93,11 +93,6 @@ public sealed partial class MainWindow
 
         if (result.NoFurtherWork)
         {
-            if (!string.IsNullOrEmpty(selectedTaskId))
-            {
-                NavigateProjectTab(selectedTaskId);
-            }
-
             return;
         }
 
