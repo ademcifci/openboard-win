@@ -118,6 +118,7 @@ public sealed partial class BoardPage
         border.PointerCanceled += OnTaskCardReleased;
         border.DoubleTapped += async (_, _) =>
         {
+            _clickCts?.Cancel();
             SelectTask(task);
             if (App.MainWindowInstance is MainWindow shell)
             {
