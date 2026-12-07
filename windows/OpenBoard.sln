@@ -5,7 +5,11 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenBoard.Core", "OpenBoard.Core\OpenBoard.Core.csproj", "{A76B4E1E-21EA-40B1-B4DD-DF214A3F4B20}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenBoard.Shell", "OpenBoard.Shell\OpenBoard.Shell.csproj", "{B1C2D3E4-F5A6-4789-B012-3456789ABCDE}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenBoard.Win", "OpenBoard.Win\OpenBoard.Win.csproj", "{EDFA03B4-5BDB-4260-A7E7-DD5C9A7C3AF1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenBoard.Shell.Tests", "tests\OpenBoard.Shell.Tests\OpenBoard.Shell.Tests.csproj", "{C2D3E4F5-A6B7-4890-C123-456789ABCDEF}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -20,9 +24,17 @@ Global
 		{A76B4E1E-21EA-40B1-B4DD-DF214A3F4B20}.Debug|x64.Build.0 = Debug|Any CPU
 		{A76B4E1E-21EA-40B1-B4DD-DF214A3F4B20}.Release|x64.ActiveCfg = Release|Any CPU
 		{A76B4E1E-21EA-40B1-B4DD-DF214A3F4B20}.Release|x64.Build.0 = Release|Any CPU
+		{B1C2D3E4-F5A6-4789-B012-3456789ABCDE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B1C2D3E4-F5A6-4789-B012-3456789ABCDE}.Debug|x64.Build.0 = Debug|Any CPU
+		{B1C2D3E4-F5A6-4789-B012-3456789ABCDE}.Release|x64.ActiveCfg = Release|Any CPU
+		{B1C2D3E4-F5A6-4789-B012-3456789ABCDE}.Release|x64.Build.0 = Release|Any CPU
 		{EDFA03B4-5BDB-4260-A7E7-DD5C9A7C3AF1}.Debug|x64.ActiveCfg = Debug|x64
 		{EDFA03B4-5BDB-4260-A7E7-DD5C9A7C3AF1}.Debug|x64.Build.0 = Debug|x64
 		{EDFA03B4-5BDB-4260-A7E7-DD5C9A7C3AF1}.Release|x64.ActiveCfg = Release|x64
 		{EDFA03B4-5BDB-4260-A7E7-DD5C9A7C3AF1}.Release|x64.Build.0 = Release|x64
+		{C2D3E4F5-A6B7-4890-C123-456789ABCDEF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C2D3E4F5-A6B7-4890-C123-456789ABCDEF}.Debug|x64.Build.0 = Debug|Any CPU
+		{C2D3E4F5-A6B7-4890-C123-456789ABCDEF}.Release|x64.ActiveCfg = Release|Any CPU
+		{C2D3E4F5-A6B7-4890-C123-456789ABCDEF}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
