@@ -1,3 +1,5 @@
+using OpenBoard.Shell;
+
 namespace OpenBoard_Win;
 
 public sealed partial class BoardPage

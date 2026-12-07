@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 
 namespace OpenBoard_Win;
@@ -108,7 +109,14 @@ public sealed partial class ProjectPage : Page, IContentPage
 
         if (App.MainWindowInstance is MainWindow shell)
         {
-            shell.Session.SetProject(_args);
+            if (shell.Session.Project?.Project.Id != _args.Project.Id)
+            {
+                shell.Session.SetProject(_args);
+            }
+            else
+            {
+                shell.Session.SyncProjectContext(_args);
+            }
         }
 
         var windowTheme = (App.MainWindowInstance as MainWindow)?.WindowElementTheme ?? ActualTheme;

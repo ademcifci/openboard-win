@@ -99,7 +99,7 @@ Driven by a review of another Windows port (a feature checklist and test script,
    - Destructive and infrequent actions belong in menus, not persistent button rows.
 
 5. **Thin views, stable state.**
-   - Keep store operations in `StoreClient` and shared UI state in `AppSession`.
+   - Keep store operations in `StoreClient`, session/navigation in `OpenBoard.Shell`, and WinUI in thin `MainWindow` partials.
    - Avoid adding more unrelated responsibilities to `MainWindow.xaml.cs`.
 
 ## Reference implementation map
@@ -118,7 +118,8 @@ Driven by a review of another Windows port (a feature checklist and test script,
 - Shared styles: `OpenBoard.Win/Themes/AppTheme.xaml`, `ControlStyles.xaml`
 - Design helpers: `OpenBoard.Win/Design/`
 - Preferences: `OpenBoard.Win/AppPreferences.cs`
-- Session state: `OpenBoard.Win/AppSession.cs`
+- Shell session/navigation: `OpenBoard.Shell/` (`AppSession`, `ShellNavigation`, `ShellProjects`)
+- WinUI shell: `OpenBoard.Win/MainWindow*.cs`
 
 ### macOS behavior references
 

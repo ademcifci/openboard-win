@@ -45,7 +45,7 @@ app's idle CPU and memory haven't been measured yet.
   entry per change, what it was and what it became, with the time.
 - **Projects.** The sidebar shows Home and the project's Overview, Board, Modules, and Labels, then
   pins, modules, and labels. Switch projects from the list, the row of project dots, Alt+1–9, or
-  Ctrl+Alt+←/→.
+  View → Previous / Next project.
 - **A theme per project**: sidebar colors, light or dark, with an emoji or symbol as its icon
   (Ctrl+Shift+T).
 - **Home** (Ctrl+0): what's overdue, due this week, and in progress across every project.

@@ -95,6 +95,7 @@
                         </Grid>
                         <TextBox
                             x:Name="InspectorTitleBox"
+                            AutomationProperties.Name="Task title"
                             FontSize="16"
                             FontWeight="SemiBold"
                             PlaceholderText="Work item title"

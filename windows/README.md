@@ -44,7 +44,10 @@ All of these use temporary stores and preferences, never your real data.
 | --- | --- |
 | `cd ..\core; cargo test` | The shared Rust core: rules, store, export and import, the change token the app polls. |
 | `.\tools\win-smoke.ps1` | Builds, runs the CLI, then the in-app self-test (navigation, dialogs, notes, the shell layout and title bar) at several sizes in light and dark. |
-| `.\tools\win-keys.ps1 -Debug` | Drives the built app with real keystrokes and clicks (palette, card menu, Delete, F2, checklist boxes, Enter in lists, a task added from the command line). Build first, and leave the machine alone while it runs. |
+| `.\tools\win-keys.ps1 -Debug` | Real keystrokes/clicks: tabs (Ctrl+1–4), projects (Alt+1–9; Alt+2 with `-SeedTwo`), new project (Ctrl+Alt+O / palette), mark done, archive, rename, pin and new-module palette commands, list/Kanban, Ctrl+N, lane nudge, Copy ID, due presets, sidebar, dirty inspector, Delete (with and without confirmation), F2, checklist, Enter lists, CLI poll. `-Narrow` / `-SeedTwo` as documented. Leave the machine idle. |
+| `.\tools\win-mcp-smoke.ps1` | `openboard mcp` on a temp store: `initialize` and `list_projects`. |
+| `.\tools\win-corrupt-store.ps1` | Startup dialog when the SQLite file is unreadable (isolated temp data only). |
+| `.\tools\test-windows.ps1` | Core, Shell tests, PresetCheck, BackupCheck; `-Ui` (includes `win-keys`, `win-keys -SeedTwo`, MCP smoke, optional `-Narrow`), `-CorruptStore`, `-Mcp`, `-Installers` (needs `package.ps1 -Installer -Msi` first). |
 | `dotnet run --project tools\PresetCheck` | Pure logic: due-date presets, adding to PATH, checklist and list-continuation rules. |
 | `dotnet run --project tools\BackupCheck` | Backups, stale saves, and a damaged data file. |
 | `.\tools\win-installers.ps1` | Really installs, upgrades and uninstalls `OpenBoard-Setup.exe` and the MSI from `dist\` (run `package.ps1 -Installer -Msi` first). Refuses to run if OpenBoard is installed. |

@@ -1,6 +1,6 @@
 using OpenBoard.Core;
 
-namespace OpenBoard_Win;
+namespace OpenBoard.Shell;
 
 public enum ProjectPageTab
 {

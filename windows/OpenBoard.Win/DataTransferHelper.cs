@@ -1,3 +1,4 @@
+using System.IO;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -17,6 +18,20 @@ internal static class DataTransferHelper
 
     public static async Task<string?> ExportJsonAsync(Microsoft.UI.Xaml.Window window, string json)
     {
+        var selfTestPath = Environment.GetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH");
+        if (string.Equals(Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST"), "1", StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(selfTestPath))
+        {
+            var directory = Path.GetDirectoryName(selfTestPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            await File.WriteAllTextAsync(selfTestPath, json);
+            return selfTestPath;
+        }
+
         var picker = new FileSavePicker();
         picker.SuggestedFileName = "openboard-export";
         picker.FileTypeChoices.Add("JSON", [".json"]);

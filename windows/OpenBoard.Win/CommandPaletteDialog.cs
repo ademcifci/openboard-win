@@ -415,7 +415,7 @@ internal static class PaletteCommands
             new("sample", "Load sample data", "Import", HomeOnly: true),
             new("import", "Import JSON…", "Data", HomeOnly: true, Shortcut: "Ctrl+Shift+I"),
             new("export", "Export JSON…", "Data", HomeOnly: true, Shortcut: "Ctrl+Shift+E"),
-            new("new-project", "Create project", "Home", HomeOnly: true, Shortcut: "Ctrl+Shift+N"),
+            new("new-project", "Create project", "Home", HomeOnly: true, Shortcut: "Ctrl+Alt+O"),
         };
         if (onBoard)
         {

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 using Windows.System;
 
@@ -102,9 +103,10 @@ public sealed partial class TaskPanelPage : Page
         {
             if (!_dirty && session?.Board is { } board)
             {
+                var prev = _suppressAutosave;
                 _suppressAutosave = true;
                 PopulateMoveLanes(board, session.SelectedTask?.LaneId);
-                _suppressAutosave = false;
+                _suppressAutosave = prev;
             }
             return;
         }
@@ -170,6 +172,18 @@ public sealed partial class TaskPanelPage : Page
         _suppressAutosave = false;
         SaveButton.Visibility = Visibility.Collapsed;
         SetSaveStatus(string.Empty);
+        // WinUI 3 controls (CalendarView, ComboBox) may fire deferred change events
+        // after field population. Yield to let them settle, then re-clear.
+        var revisionSnapshot = _editRevision;
+        await Task.Yield();
+        if (_editRevision != revisionSnapshot)
+        {
+            _dirty = false;
+            Shell?.Session.SetInspectorDirty(false);
+            SaveButton.Visibility = Visibility.Collapsed;
+            SetSaveStatus(string.Empty);
+        }
+
         if (TabHistory.IsChecked == true)
         {
             await LoadHistoryAsync(task.Id);
@@ -275,6 +289,16 @@ public sealed partial class TaskPanelPage : Page
             DueCalendar.SelectedDates.Add(date);
             DueCalendar.SetDisplayDate(date);
         }
+    }
+
+    // Reset dirty state so ClearTaskSelection is not blocked by spurious change events.
+    internal void ResetDirty()
+    {
+        _autosaveTimer?.Stop();
+        _dirty = false;
+        Shell?.Session.SetInspectorDirty(false);
+        SaveButton.Visibility = Visibility.Collapsed;
+        SetSaveStatus(string.Empty);
     }
 
     private void OnFieldChanged(object sender, TextChangedEventArgs e) => MarkDirty();

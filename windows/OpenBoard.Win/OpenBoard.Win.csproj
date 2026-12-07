@@ -59,6 +59,7 @@
   -->
   <ItemGroup>
     <ProjectReference Include="..\OpenBoard.Core\OpenBoard.Core.csproj" />
+    <ProjectReference Include="..\OpenBoard.Shell\OpenBoard.Shell.csproj" />
   </ItemGroup>
 
   <ItemGroup>

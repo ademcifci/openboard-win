@@ -45,17 +45,9 @@ public sealed partial class BoardPage
             }
         };
         var done = new MenuFlyoutItem { Text = "Mark done" };
-        done.Click += async (_, _) =>
-        {
-            SelectTask(task);
-            await MarkSelectedDoneAsync();
-        };
+        done.Click += async (_, _) => await MarkTaskDoneAsync(task);
         var archive = new MenuFlyoutItem { Text = "Archive" };
-        archive.Click += async (_, _) =>
-        {
-            SelectTask(task);
-            await ArchiveTaskAsync(task);
-        };
+        archive.Click += async (_, _) => await ArchiveTaskAsync(task);
         var copyId = new MenuFlyoutItem { Text = "Copy ID" };
         copyId.Click += (_, _) =>
         {
@@ -76,7 +68,7 @@ public sealed partial class BoardPage
             SelectTask(task);
             if (Shell is { } shell)
             {
-                await shell.DeleteSelectedTaskAsync();
+                await shell.DeleteSelectedTaskAsync(task);
             }
         };
         var pin = new MenuFlyoutItem { Text = "Pin to sidebar" };
@@ -188,10 +180,8 @@ public sealed partial class BoardPage
 
     private async Task ArchiveTaskAsync(TaskSummary task)
     {
-        if (_args is null)
-        {
-            return;
-        }
+        if (_args is null) return;
+        if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
         {
@@ -200,6 +190,7 @@ public sealed partial class BoardPage
                 StoreClient.ArchiveTask(_args.StorePath, _args.Project.Id, task.Id));
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
+                Shell?.ResetInspectorDirty();
                 ClearTaskSelection();
                 ApplyBoard(snapshot, reselect: false);
                 ShowBoardStatus($"{task.Label(_args.Project.Key)} archived.", error: false);

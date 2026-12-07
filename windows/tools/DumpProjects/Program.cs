@@ -11,12 +11,17 @@ if (args.Length == 3 && args[0] == "--import")
 }
 
 var seed = args.Length == 2 && args[0] == "--seed";
-var path = seed ? args[1] : args.Length > 0 ? args[0] : StoreClient.DefaultStorePath();
+var seedTwo = args.Length == 2 && args[0] == "--seed-two";
+var path = seed || seedTwo ? args[1] : args.Length > 0 ? args[0] : StoreClient.DefaultStorePath();
 Console.WriteLine("store: " + path);
 try
 {
-    if (seed && StoreClient.LoadProjects(path).Count == 0)
+    if ((seed || seedTwo) && StoreClient.LoadProjects(path).Count == 0)
+    {
         StoreClient.CreateProject(path, "Smoke test");
+        if (seedTwo)
+            StoreClient.CreateProject(path, "Second project");
+    }
     var list = StoreClient.LoadProjects(path);
     Console.WriteLine($"count: {list.Count}");
     foreach (var p in list)

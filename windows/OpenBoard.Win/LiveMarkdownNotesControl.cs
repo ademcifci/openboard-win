@@ -28,6 +28,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
             TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["OpenBoardFieldStyle"],
         };
+        AutomationProperties.SetName(_editor, "Task notes");
         _previewHost = new StackPanel { Spacing = 4 };
         _previewChrome = new Border
         {
