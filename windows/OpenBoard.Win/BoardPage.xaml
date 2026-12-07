@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="OpenBoard_Win.BoardPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -59,7 +59,7 @@
                     Click="OnEmptyAddClick"
                     Style="{StaticResource ObAccentButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
-                        <FontIcon Glyph="&#xE710;" FontSize="12" />
+                        <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe00d;" FontSize="12" />
                         <TextBlock Text="Add work item" />
                     </StackPanel>
                 </Button>

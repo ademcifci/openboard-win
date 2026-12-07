@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using OpenBoard.Core;
@@ -104,7 +104,7 @@ public sealed class NewTaskDialog : ContentDialog
 
         _duePicker = PropertyPicker.Custom(
             "Due",
-            new FontIcon { Glyph = "\uE787", FontSize = 14 },
+            new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue35e", FontSize = 14 },
             new Flyout { Content = new StackPanel { Children = { _dueCalendar, presets } } });
         _dueCalendar.SelectedDatesChanged += (_, _) => UpdateDueText();
         if (DateTimeOffset.TryParse(editing?.DueDate, out var existingDue))
@@ -125,7 +125,7 @@ public sealed class NewTaskDialog : ContentDialog
             new[] { "none", "low", "medium", "high", "urgent" }.Select(value => (
                 value == "none" ? "No priority" : char.ToUpperInvariant(value[0]) + value[1..],
                 value,
-                (Func<FrameworkElement?>)(() => new FontIcon { Glyph = "\uE7C1", FontSize = 14 }))),
+                (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue8b7", FontSize = 14 }))),
             editing?.Priority ?? "none");
         _typePicker = PropertyPicker.Choice(
             "Type",
@@ -137,15 +137,15 @@ public sealed class NewTaskDialog : ContentDialog
         var modules = context.Modules.OrderBy(module => module.Name).ToList();
         _modulePicker = PropertyPicker.Choice(
             "Module",
-            new[] { ("No module", string.Empty, (Func<FrameworkElement?>)(() => new FontIcon { Glyph = "\uE8F1", FontSize = 14 })) }
-                .Concat(modules.Select(module => (module.Name, module.Id, (Func<FrameworkElement?>)(() => new FontIcon { Glyph = "\uE8F1", FontSize = 14 })))),
+            new[] { ("No module", string.Empty, (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ueadb", FontSize = 14 })) }
+                .Concat(modules.Select(module => (module.Name, module.Id, (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ueadb", FontSize = 14 })))),
             editing?.ModuleId ?? string.Empty);
 
         _labels = new LabelChecklist(storePath, projectId, context.Labels, editing?.LabelIds ?? []);
         _labels.Changed += _ => UpdateLabelsText();
         _labelsPicker = PropertyPicker.Custom(
             "Labels",
-            new FontIcon { Glyph = "\uE8EC", FontSize = 14 },
+            new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\uf283", FontSize = 14 },
             _labels.CreateFlyout());
         UpdateLabelsText();
 

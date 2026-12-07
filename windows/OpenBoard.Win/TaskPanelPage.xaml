@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="OpenBoard_Win.TaskPanelPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -33,7 +33,7 @@
                 AutomationProperties.Name="Close task panel"
                 ToolTipService.ToolTip="Close task panel"
                 Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon Glyph="&#xE711;" FontSize="12" />
+                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe6d3;" FontSize="12" />
             </Button>
             <Button
                 x:Name="PinButton"
@@ -44,10 +44,10 @@
                 HorizontalContentAlignment="Center"
                 Padding="0"
                 Click="OnPinClick"
-                AutomationProperties.Name="Pin task"
-                ToolTipService.ToolTip="Pin task"
+                AutomationProperties.Name="Pin to sidebar"
+                ToolTipService.ToolTip="Pin to sidebar"
                 Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="14" />
+                <FontIcon Style="{StaticResource ObIconStyle}" x:Name="PinIcon" Glyph="&#xee75;" FontSize="14" />
             </Button>
             <Button
                 x:Name="OpenButton"
@@ -61,7 +61,7 @@
                 AutomationProperties.Name="Open task editor"
                 ToolTipService.ToolTip="Open task editor"
                 Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon Glyph="&#xE740;" FontSize="14" />
+                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe951;" FontSize="14" />
             </Button>
         </Grid>
 
@@ -90,7 +90,7 @@
                                 AutomationProperties.Name="Copy task ID"
                                 ToolTipService.ToolTip="Copy ID"
                                 Style="{StaticResource ObSubtleButtonStyle}">
-                                <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe5d7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <TextBox
@@ -108,7 +108,7 @@
                         <TextBlock Margin="0,6,0,4" Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Properties" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
-                                <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe6e9;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Type" VerticalAlignment="Center" />
                             </StackPanel>
                             <ComboBox
@@ -121,7 +121,7 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
-                                <FontIcon Glyph="&#xE7C1;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe8b7;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Priority" VerticalAlignment="Center" />
                             </StackPanel>
                             <ComboBox
@@ -134,7 +134,7 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
-                                <FontIcon Glyph="&#xE81C;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe57b;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Lane" VerticalAlignment="Center" />
                             </StackPanel>
                             <ComboBox
@@ -147,7 +147,7 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
-                                <FontIcon Glyph="&#xE8F1;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xeadb;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Module" VerticalAlignment="Center" />
                             </StackPanel>
                             <ComboBox
@@ -160,7 +160,7 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
-                                <FontIcon Glyph="&#xE787;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe35e;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Due date" VerticalAlignment="Center" />
                             </StackPanel>
                             <DropDownButton
@@ -183,7 +183,7 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="0,10,0,0" >
-                                <FontIcon Glyph="&#xE8EC;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xf283;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Labels" VerticalAlignment="Center" />
                             </StackPanel>
                             <StackPanel x:Name="LabelsPanel" Grid.Column="1" Margin="0,6" Spacing="6" />
@@ -208,7 +208,7 @@
                         Style="{StaticResource ObAccentButtonStyle}"
                         Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <FontIcon Glyph="&#xE74E;" FontSize="12" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xef99;" FontSize="12" />
                             <TextBlock Text="Save" />
                         </StackPanel>
                     </Button>
@@ -223,13 +223,13 @@
                         Click="OnDoneClick"
                         Style="{StaticResource BoardToolbarButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <FontIcon Glyph="&#xE73E;" FontSize="12" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe460;" FontSize="12" />
                             <TextBlock Text="Mark done" />
                         </StackPanel>
                     </Button>
                     <Button Click="OnArchiveClick" Style="{StaticResource ObSubtleButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe66d;" FontSize="12" />
                             <TextBlock Text="Archive" />
                         </StackPanel>
                     </Button>

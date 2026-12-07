@@ -62,14 +62,14 @@ public sealed class LiveMarkdownNotesControl : UserControl
         ToolTipService.SetToolTip(h2, "Heading 2");
         h2.Click += (_, _) => PrefixLines("## ");
         tools.Children.Add(h2);
-        AddTool(tools, "", "Bold (Ctrl+B)", () => WrapSelection("**", "**"));
-        AddTool(tools, "", "Italic (Ctrl+I)", () => WrapSelection("*", "*"));
-        AddTool(tools, "", "Bulleted list", () => PrefixLines("- "));
-        AddTool(tools, "", "Numbered list", () => PrefixLines("1. ", numbered: true));
-        AddTool(tools, "", "Checklist", () => PrefixLines("- [ ] "));
-        AddTool(tools, "", "Quote", () => PrefixLines("> "));
-        AddTool(tools, "", "Code", () => WrapSelection("`", "`"));
-        AddTool(tools, "", "Link", InsertLink);
+        AddTool(tools, "", "Bold (Ctrl+B)", () => WrapSelection("**", "**"));
+        AddTool(tools, "", "Italic (Ctrl+I)", () => WrapSelection("*", "*"));
+        AddTool(tools, "", "Bulleted list", () => PrefixLines("- "));
+        AddTool(tools, "", "Numbered list", () => PrefixLines("1. ", numbered: true));
+        AddTool(tools, "", "Checklist", () => PrefixLines("- [ ] "));
+        AddTool(tools, "", "Quote", () => PrefixLines("> "));
+        AddTool(tools, "", "Code", () => WrapSelection("`", "`"));
+        AddTool(tools, "", "Link", InsertLink);
         // Roving tabindex: toolbar is one Tab stop, arrows move between buttons
         foreach (var child in tools.Children.OfType<Button>())
             child.IsTabStop = false;
@@ -81,7 +81,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
         {
             Content = new FontIcon
             {
-                Glyph = "",
+                Glyph = "",
                 FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(IconFont),
                 FontSize = 13,
             },
@@ -312,7 +312,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
         e.Handled = true;
     }
 
-    private const string IconFont = "ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid";
+    private const string IconFont = ProjectGlyph.FontFamily;
 
     private static MenuFlyoutItem MakeFlyoutItem(string text, Action action)
     {

@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenBoard.Core;
 
@@ -16,7 +16,7 @@ public sealed partial class BoardPage
             MinWidth = 28,
             MinHeight = 28, // the style's own minimum is 36 and would win
             Padding = new Thickness(0),
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "", FontSize = 12 },
             Style = (Style)Application.Current.Resources["ObButtonChrome"],
             CornerRadius = new CornerRadius(14),
             Foreground = TryBrush("OpenBoardMutedBrush"),

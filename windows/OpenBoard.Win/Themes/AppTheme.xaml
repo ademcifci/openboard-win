@@ -148,6 +148,10 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="14,0" />
     </Style>
+    <!-- Keyed on purpose: an implicit FontIcon style would break Segoe glyphs in built-in control templates. -->
+    <Style x:Key="ObIconStyle" TargetType="FontIcon">
+        <Setter Property="FontFamily" Value="ms-appx:///Assets/FluentSystemIcons-Resizable.ttf#FluentSystemIcons-Resizable" />
+    </Style>
     <Style x:Key="ObPanelStyle" TargetType="Border">
         <Setter Property="Padding" Value="12" />
         <Setter Property="CornerRadius" Value="{StaticResource ObRadiusPanel}" />

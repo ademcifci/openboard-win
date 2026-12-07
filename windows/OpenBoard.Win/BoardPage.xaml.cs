@@ -1,4 +1,4 @@
-using Microsoft.UI;
+﻿using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -529,7 +529,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 Width = 28,
                 Height = 28,
                 Padding = new Thickness(0),
-                Content = new FontIcon { Glyph = "", FontSize = 12 },
+                Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "", FontSize = 12 },
                 Style = (Style)Application.Current.Resources["ObButtonChrome"],
                 CornerRadius = new CornerRadius(14),
                 Foreground = TryBrush("OpenBoardMutedBrush"),
@@ -686,7 +686,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 Spacing = 7,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE710", FontSize = 12 },
+                    new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue00d", FontSize = 12 },
                     new TextBlock { Text = "Add lane", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
                 },
             },

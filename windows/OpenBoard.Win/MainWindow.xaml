@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Window
     x:Class="OpenBoard_Win.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -32,7 +32,7 @@
                 ToolTipService.ToolTip="Show sidebar (Ctrl+\)"
                 Click="OnMenuToggleSidebarClick"
                 Style="{StaticResource ObButtonChrome}">
-                <FontIcon Glyph="&#xE700;" FontSize="14" />
+                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xec9a;" FontSize="14" />
             </Button>
             <Image
                 Width="16"
@@ -240,10 +240,10 @@
                                     CornerRadius="8">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon
+                                            Style="{StaticResource ObIconStyle}"
                                             Width="22"
                                             VerticalAlignment="Center"
                                             FontSize="14"
-                                            FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid"
                                             Glyph="{x:Bind Glyph}"
                                             Foreground="{StaticResource SidebarPrimaryBrush}"
                                             Visibility="{x:Bind GlyphVisibility}" />

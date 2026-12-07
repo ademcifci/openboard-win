@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenBoard.Core;
 using OpenBoard_Win.Design;
@@ -228,7 +228,8 @@ public sealed partial class OverviewPage : Page
         row.Children.Insert(0, status == "overdue"
             ? new FontIcon
             {
-                Glyph = "",
+                FontFamily = ProjectGlyph.FontFamilyResource,
+                Glyph = "",
                 FontSize = 13,
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardErrorBrush"],
             }

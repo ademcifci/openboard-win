@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -151,8 +151,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         if (item.ContentTemplateRoot is Grid { Children: [FontIcon icon, TextBlock title, TextBlock shortcut] })
         {
             icon.Glyph = row.Icon;
-            if (row.Kind == "Project") icon.FontFamily = ProjectGlyph.FontFamilyResource;
-            else icon.ClearValue(FontIcon.FontFamilyProperty);
+            icon.FontFamily = ProjectGlyph.FontFamilyResource;
             icon.Foreground = row.IsHeader ? muted : foreground;
             icon.Visibility = row.IsHeader ? Visibility.Collapsed : Visibility.Visible;
             title.Text = row.Title;
@@ -277,7 +276,7 @@ public sealed class CommandPaletteDialog : ContentDialog
                     $"{project.Key} — {project.Name}",
                     "Project",
                     new PaletteSelection.Search(project.Id, null),
-                    ProjectGlyph.TryGlyph(project.Icon) ?? "\uF07B"));
+                    ProjectGlyph.TryGlyph(project.Icon) ?? "\ue8eb"));
             }
 
             foreach (var task in snapshot.Tasks)
@@ -287,12 +286,12 @@ public sealed class CommandPaletteDialog : ContentDialog
                     $"{key}-{task.Number}  {task.Title}",
                     "Task",
                     new PaletteSelection.Search(task.ProjectId, task.Id),
-                    "\uE8A5"));
+                    "\uf2b0"));
             }
             foreach (var module in snapshot.Modules)
             {
                 var key = keys.GetValueOrDefault(module.ProjectId, "???");
-                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\uE8F1"));
+                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\ueadb"));
             }
         }
 
@@ -363,35 +362,36 @@ internal static class PaletteCommands
     {
         public string Glyph => Id switch
         {
-            "projects" => "\uE80F",
-            "project-picker" => "\uE8FD",
-            "manage-projects" => "\uE71D",
-            "settings" => "\uE713",
-            "frame" => "\uE740",
-            "theme" => "\uE790",
-            "project-settings" => "\uE713",
-            "change-icon" => "\uE8B9",
-            "rename-project" => "\uE8AC",
-            "export-project" => "\uEDE1",
-            "import" => "\uE896",
-            "export" => "\uEDE1",
-            "new-project" => "\uE8F4",
-            "new-task" => "\uE710",
-            "archived" => "\uE7B8",
-            "refresh-board" => "\uE72C",
-            "sidebar" => "\uE700",
-            "new-module" => "\uE8F1",
-            "archive-project" => "\uE7B8",
-            "layout-kanban" => "\uECA5",
-            "layout-list" => "\uE8FD",
-            "task-done" => "\uE73E",
-            "task-rename" => "\uE8AC",
-            "task-pin" => "\uE718",
-            "task-archive" => "\uE7B8",
-            "task-delete" => "\uE74D",
-            "task-next-lane" => "\uE72A",
-            "task-prev-lane" => "\uE72B",
-            _ when Id.StartsWith("tab-", StringComparison.Ordinal) => "\uE80F",
+            "projects" => "\uea32",
+            "project-picker" => "\ueb7a",
+            "manage-projects" => "\ue909",
+            "settings" => "\uf00f",
+            "frame" => "\ue951",
+            "theme" => "\ued12",
+            "project-settings" => "\uf00f",
+            "change-icon" => "\ue849",
+            "rename-project" => "\uef5d",
+            "export-project" => "\ue0ef",
+            "import" => "\ue111",
+            "export" => "\ue0ef",
+            "new-project" => "\ue8ed",
+            "new-task" => "\ue00d",
+            "sample" => "\ue64d",
+            "archived" => "\ue085",
+            "refresh-board" => "\ue171",
+            "sidebar" => "\uec9a",
+            "new-module" => "\ueadb",
+            "archive-project" => "\ue085",
+            "layout-kanban" => "\ue235",
+            "layout-list" => "\ueb7a",
+            "task-done" => "\ue460",
+            "task-rename" => "\uef5d",
+            "task-pin" => "\uee75",
+            "task-archive" => "\ue085",
+            "task-delete" => "\ue66d",
+            "task-next-lane" => "\ue141",
+            "task-prev-lane" => "\ue115",
+            _ when Id.StartsWith("tab-", StringComparison.Ordinal) => "\uea32",
             _ => string.Empty,
         };
     }

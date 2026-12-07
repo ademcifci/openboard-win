@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -46,7 +46,7 @@ public sealed partial class TaskPanelPage : Page
         };
         Loaded += (_, _) =>
         {
-            ToolTipService.SetToolTip(PinButton, "Pin to sidebar");
+            SetPinLabel(false);
             ToolTipService.SetToolTip(OpenButton, "Open full editor");
             ToolTipService.SetToolTip(CloseButton, "Close inspector");
             if (NotesHost.Children.Count == 0)
@@ -429,6 +429,16 @@ public sealed partial class TaskPanelPage : Page
         }
     }
 
+    // Filled pin for pinned, outline for not. The glyph alone must never carry the state,
+    // so the tooltip and accessible name say it too (WCAG 2.2 AA, 1.4.1 Use of Colour).
+    private void SetPinLabel(bool pinned)
+    {
+        var label = pinned ? "Unpin from sidebar" : "Pin to sidebar";
+        PinIcon.Glyph = pinned ? "" : "";
+        ToolTipService.SetToolTip(PinButton, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PinButton, label);
+    }
+
     private async Task UpdatePinButtonAsync(ProjectNavigationArgs project, string taskId)
     {
         try
@@ -436,13 +446,11 @@ public sealed partial class TaskPanelPage : Page
             var pins = await Task.Run(() =>
                 StoreClient.LoadPins(project.StorePath, project.Project.Id));
             var pinned = pins.Any(pin => pin.Kind == "task" && pin.ItemId == taskId);
-            PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
-            ToolTipService.SetToolTip(PinButton, pinned ? "Unpin from sidebar" : "Pin to sidebar");
+            SetPinLabel(pinned);
         }
         catch
         {
-            PinIcon.Glyph = "\uE718";
-            ToolTipService.SetToolTip(PinButton, "Pin to sidebar");
+            SetPinLabel(false);
         }
     }
 
@@ -703,7 +711,7 @@ public sealed partial class TaskPanelPage : Page
             Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "", FontSize = 12 },
             Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
             Flyout = _checklist.CreateFlyout(),
         };

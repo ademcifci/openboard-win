@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -317,7 +317,8 @@ internal static class DialogChrome
             Padding = new Thickness(0),
             Content = new FontIcon
             {
-                Glyph = "\uE711",
+                Glyph = "\ue6d3",
+                FontFamily = ProjectGlyph.FontFamilyResource,
                 FontSize = 12,
                 Foreground = ObTheme.Brush(ObTheme.PageText(theme)),
                 HorizontalAlignment = HorizontalAlignment.Center,

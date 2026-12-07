@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml.Controls;
+﻿using Microsoft.UI.Xaml.Controls;
 
 namespace OpenBoard_Win;
 
@@ -60,7 +60,7 @@ internal static class BoardDisplayMenu
         {
             Text = label,
             Icon = AppPreferences.DoneWindow == value
-                ? new FontIcon { Glyph = "\uE73E" }
+                ? new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue460" }
                 : null,
         };
         item.Click += (_, _) => AppPreferences.DoneWindow = value;

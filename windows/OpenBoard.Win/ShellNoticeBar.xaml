@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="OpenBoard_Win.ShellNoticeBar"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -22,7 +22,7 @@
         CornerRadius="6"
         Visibility="Collapsed">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-            <FontIcon x:Name="Icon" FontSize="14" VerticalAlignment="Center" />
+            <FontIcon Style="{StaticResource ObIconStyle}" x:Name="Icon" FontSize="14" VerticalAlignment="Center" />
             <TextBlock
                 x:Name="Line"
                 Grid.Column="1"
@@ -40,7 +40,7 @@
                 AutomationProperties.Name="Close notice"
                 Click="OnCloseClick"
                 Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon FontSize="10" Glyph="&#xE711;" />
+                <FontIcon Style="{StaticResource ObIconStyle}" FontSize="10" Glyph="&#xe6d3;" />
             </Button>
         </Grid>
     </Border>

@@ -24,8 +24,8 @@
       (checked by a real uninstall).
     -->
     <!--
-      ICE60 fires on the bundled Font Awesome .otf files: they are app-private content assets, not
-      system-installed fonts, so the missing Language column is harmless.
+      ICE60 fires on the bundled Fluent UI System Icons font: it is an app-private content asset, not
+      a system-installed font, so the missing Language column is harmless.
     -->
     <SuppressIces>ICE03;ICE38;ICE60;ICE64;ICE91</SuppressIces>
   </PropertyGroup>

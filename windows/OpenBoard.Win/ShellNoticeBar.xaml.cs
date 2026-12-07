@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -71,7 +71,7 @@ public sealed partial class ShellNoticeBar : UserControl
         var error = _severity == InfoBarSeverity.Error;
         Root.Background = (Brush)Resources[error ? "ErrorBackground" : "SuccessBackground"];
         Icon.Foreground = (Brush)Resources[error ? "ErrorIcon" : "SuccessIcon"];
-        Icon.Glyph = error ? "" : ""; // error badge, completed check
+        Icon.Glyph = error ? "" : ""; // error badge, completed check
         Line.Inlines.Clear();
         Line.Inlines.Add(new Run { Text = _title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         if (_message.Length > 0)

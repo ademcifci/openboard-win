@@ -32,9 +32,8 @@
     <Content Include="Assets\StoreLogo.png" />
     <Content Include="Assets\AppIcon.ico" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
-    <Content Include="Assets\fa-solid-900.otf" />
-    <Content Include="Assets\fa-regular-400.otf" />
-    <Content Include="Assets\FontAwesome-LICENSE.txt" />
+    <Content Include="Assets\FluentSystemIcons-Resizable.ttf" />
+    <Content Include="Assets\FluentSystemIcons-LICENSE.txt" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="OpenBoard_Win.LabelsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -79,7 +79,7 @@
                             AutomationProperties.Name="Label actions"
                             Style="{StaticResource ObSubtleButtonStyle}"
                             ToolTipService.ToolTip="More actions">
-                            <FontIcon FontSize="14" Glyph="&#xE712;" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" FontSize="14" Glyph="&#xec72;" />
                             <Button.Flyout>
                                 <MenuFlyout>
                                 <MenuFlyoutItem Click="OnRenameLabelClick" Tag="{x:Bind}" Text="Rename…" />

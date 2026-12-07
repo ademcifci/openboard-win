@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -43,7 +43,7 @@ public static class LaneChrome
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE710", FontSize = 11 },
+                    new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue00d", FontSize = 11 },
                     new TextBlock { Text = "Add work item" },
                 },
             },

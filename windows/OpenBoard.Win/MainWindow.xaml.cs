@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -1266,16 +1266,16 @@ public sealed partial class MainWindow : Window
     {
         var serial = Interlocked.Increment(ref _sidebarBuildSerial);
         SidebarNavList.Children.Clear();
-        AddSidebarNavRow("Home", Symbol.Home, _activeProject is null, () => ShowHome());
+        AddSidebarNavRow("Home", "\uea32", _activeProject is null, () => ShowHome());
         if (_activeProject is null)
         {
             return;
         }
 
-        AddSidebarNavRow("Overview", Symbol.View, _activeTab == ProjectPageTab.Overview, () => SwitchTab(ProjectPageTab.Overview));
-        AddSidebarNavRow("Board", Symbol.ViewAll, _activeTab == ProjectPageTab.Board, () => SwitchTab(ProjectPageTab.Board));
-        AddSidebarNavRow("Modules", Symbol.Library, _activeTab == ProjectPageTab.Modules, () => SwitchTab(ProjectPageTab.Modules));
-        AddSidebarNavRow("Labels", Symbol.Tag, _activeTab == ProjectPageTab.Labels, () => SwitchTab(ProjectPageTab.Labels));
+        AddSidebarNavRow("Overview", "\ue883", _activeTab == ProjectPageTab.Overview, () => SwitchTab(ProjectPageTab.Overview));
+        AddSidebarNavRow("Board", "\ue235", _activeTab == ProjectPageTab.Board, () => SwitchTab(ProjectPageTab.Board));
+        AddSidebarNavRow("Modules", "\ueadb", _activeTab == ProjectPageTab.Modules, () => SwitchTab(ProjectPageTab.Modules));
+        AddSidebarNavRow("Labels", "\uf283", _activeTab == ProjectPageTab.Labels, () => SwitchTab(ProjectPageTab.Labels));
         _ = FinishSidebarNavAsync(serial);
     }
 
@@ -1390,9 +1390,9 @@ public sealed partial class MainWindow : Window
 
     private void AddSidebarUtilityButton(string title, Func<Task> action)
     {
-        var symbol = title.StartsWith("Theme", StringComparison.Ordinal)
-            ? Symbol.Edit
-            : Symbol.Setting;
+        var glyph = title.StartsWith("Theme", StringComparison.Ordinal)
+            ? "\ued12"
+            : "\uf00f";
         var button = new Button
         {
             Tag = title,
@@ -1402,7 +1402,7 @@ public sealed partial class MainWindow : Window
                 Spacing = 8,
                 Children =
                 {
-                    new SymbolIcon(symbol),
+                    new FontIcon { Glyph = glyph, FontFamily = ProjectGlyph.FontFamilyResource, FontSize = 16 },
                     new TextBlock { Text = title.TrimEnd('…') },
                 },
             },
@@ -1488,7 +1488,8 @@ public sealed partial class MainWindow : Window
     {
         var chevron = new FontIcon
         {
-            Glyph = expanded ? "\uE70D" : "\uE76C",
+            Glyph = expanded ? "\ue488" : "\ue48e",
+            FontFamily = ProjectGlyph.FontFamilyResource,
             FontSize = 10,
             Margin = new Thickness(0, 0, 6, 0),
             Foreground = (Brush)Application.Current.Resources["SidebarSecondaryBrush"],
@@ -1572,7 +1573,7 @@ public sealed partial class MainWindow : Window
 
     private void AddSidebarPinRow(string title, PinSummary pin, IReadOnlyList<PinSummary> allPins)
     {
-        var icon = new SymbolIcon(Symbol.Pin) { Margin = new Thickness(0, 0, 8, 0) };
+        var icon = new FontIcon { Glyph = "\uee75", FontFamily = ProjectGlyph.FontFamilyResource, FontSize = 16, Margin = new Thickness(0, 0, 8, 0) };
         var row = new Button
         {
             Tag = pin,
@@ -1683,9 +1684,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void AddSidebarNavRow(string title, Symbol symbol, bool selected, Action action)
+    private void AddSidebarNavRow(string title, string glyph, bool selected, Action action)
     {
-        var icon = new FontIcon { Glyph = ((char)(int)symbol).ToString(), FontSize = 16, Margin = new Thickness(0, 0, 10, 0) };
+        var icon = new FontIcon { Glyph = glyph, FontFamily = ProjectGlyph.FontFamilyResource, FontSize = 16, Margin = new Thickness(0, 0, 10, 0) };
         var row = new Button
         {
             Tag = title,

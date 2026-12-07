@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="OpenBoard_Win.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -73,7 +73,7 @@
                         Click="OnSearchClick"
                         Style="{StaticResource BoardToolbarButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE721;" FontSize="13" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xefd7;" FontSize="13" />
                             <TextBlock Text="Search" />
                         </StackPanel>
                     </Button>
@@ -145,7 +145,7 @@
                     <Border x:Name="OverdueCard" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xf071;" FontSize="14" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" Foreground="{StaticResource OpenBoardErrorBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xf561;" FontSize="14" Foreground="{StaticResource OpenBoardErrorBrush}" />
                                 <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Overdue" />
                                 <TextBlock x:Name="OverdueCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
                             </StackPanel>
@@ -161,7 +161,7 @@
                     <Border x:Name="DueWeekCard" Grid.Column="1" VerticalAlignment="Top" Style="{StaticResource OpenBoardStatCardStyle}">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xf073;" FontSize="14" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" Foreground="{StaticResource LaneAccentDoingBrush}" />
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe35e;" FontSize="14" Foreground="{StaticResource LaneAccentDoingBrush}" />
                                 <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Due this week" />
                                 <TextBlock x:Name="DueWeekCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
                             </StackPanel>
@@ -180,7 +180,7 @@
                 <Border Style="{StaticResource OpenBoardStatCardStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xf252;" FontSize="14" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" Foreground="{StaticResource LaneAccentDoingBrush}" />
+                            <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xea48;" FontSize="14" Foreground="{StaticResource LaneAccentDoingBrush}" />
                             <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="In progress" />
                             <TextBlock x:Name="InProgressCount" Style="{StaticResource OpenBoardStatLabelStyle}" VerticalAlignment="Center" />
                         </StackPanel>
@@ -197,7 +197,7 @@
                 <!-- Projects -->
                 <StackPanel Spacing="10">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xf07b;" FontSize="14" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                        <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe8eb;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                         <TextBlock Style="{StaticResource OpenBoardSectionLabelStyle}" Text="Projects" />
                     </StackPanel>
                     <ItemsControl x:Name="ProjectTiles">
@@ -220,8 +220,8 @@
                                         <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <FontIcon
+                                                    Style="{StaticResource ObIconStyle}"
                                                     FontSize="16"
-                                                    FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid"
                                                     Glyph="{x:Bind Glyph}"
                                                     Foreground="{StaticResource OpenBoardMutedBrush}"
                                                     VerticalAlignment="Center"

@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
@@ -140,22 +140,22 @@ public sealed partial class ProjectPage : Page, IContentPage
 
         var session = (App.MainWindowInstance as MainWindow)?.Session;
         var layout = ToolbarMenuButton(
-            session?.BoardListView == true ? "\uE8FD" : "\uECA5",
+            session?.BoardListView == true ? "\ueb7a" : "\ue235",
             session?.BoardListView == true ? "List" : "Kanban");
         var layoutMenu = new MenuFlyout();
-        layoutMenu.Items.Add(MenuItem("Kanban", "\uECA5", () =>
+        layoutMenu.Items.Add(MenuItem("Kanban", "\ue235", () =>
         {
             session?.SetBoardDisplay(false, session.BoardFilter);
             BuildTabActions(ProjectPageTab.Board);
         }));
-        layoutMenu.Items.Add(MenuItem("List", "\uE8FD", () =>
+        layoutMenu.Items.Add(MenuItem("List", "\ueb7a", () =>
         {
             session?.SetBoardDisplay(true, session.BoardFilter);
             BuildTabActions(ProjectPageTab.Board);
         }));
         layout.Flyout = layoutMenu;
 
-        var filter = CircleToolbarButton("\uE71C", "Filter tasks");
+        var filter = CircleToolbarButton("\ue8a7", "Filter tasks");
         if (session is not null && session.BoardFilter != "all"
             && Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accent))
         {
@@ -181,7 +181,7 @@ public sealed partial class ProjectPage : Page, IContentPage
             var filterValue = value;
             var item = MenuItem(
                 title,
-                session?.BoardFilter == value ? "\uE73E" : null,
+                session?.BoardFilter == value ? "\ue460" : null,
                 () => session?.SetBoardDisplay(session.BoardListView, filterValue));
             filterMenu.Items.Add(item);
         }
@@ -192,7 +192,7 @@ public sealed partial class ProjectPage : Page, IContentPage
             Width = 36,
             Height = 36,
             Padding = new Thickness(0),
-            Content = new FontIcon { Glyph = "\uE9E9", FontSize = 14 },
+            Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\uecfa", FontSize = 14 },
             Style = (Style)Application.Current.Resources["BoardCircleButtonStyle"],
         };
         ToolTipService.SetToolTip(display, "Display options");
@@ -214,7 +214,7 @@ public sealed partial class ProjectPage : Page, IContentPage
                 Spacing = 7,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE710", FontSize = 12 },
+                    new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue00d", FontSize = 12 },
                     new TextBlock { Text = "Add work item" },
                 },
             },
@@ -245,7 +245,7 @@ public sealed partial class ProjectPage : Page, IContentPage
                 Spacing = 7,
                 Children =
                 {
-                    new FontIcon { Glyph = glyph, FontSize = 13 },
+                    new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = glyph, FontSize = 13 },
                     new TextBlock
                     {
                         Text = title,
@@ -268,7 +268,7 @@ public sealed partial class ProjectPage : Page, IContentPage
             Width = 36,
             Height = 36,
             Padding = new Thickness(0),
-            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
+            Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = glyph, FontSize = 14 },
             Style = (Style)Application.Current.Resources["BoardCircleButtonStyle"],
         };
         ToolTipService.SetToolTip(button, tooltip);
@@ -281,7 +281,7 @@ public sealed partial class ProjectPage : Page, IContentPage
         var item = new MenuFlyoutItem { Text = title };
         if (!string.IsNullOrEmpty(glyph))
         {
-            item.Icon = new FontIcon { Glyph = glyph };
+            item.Icon = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = glyph };
         }
         item.Click += (_, _) => action();
         return item;

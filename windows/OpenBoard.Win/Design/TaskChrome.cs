@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -10,10 +10,10 @@ public static class TaskChrome
 {
     public static string KindSymbol(string kind) => kind.ToLowerInvariant() switch
     {
-        "bug" => "\uE90F",
-        "feature" => "\uE734",
-        "improvement" => "\uE70E",
-        _ => "\uE7C3",
+        "bug" => "\ue2f0",
+        "feature" => "\uf15d",
+        "improvement" => "\ue1a7",
+        _ => "\ue6e9",
     };
 
     public static string PriorityLabel(string priority) => priority.ToLowerInvariant() switch
@@ -37,6 +37,7 @@ public static class TaskChrome
             Child = new FontIcon
             {
                 Glyph = KindSymbol(kind),
+                FontFamily = ProjectGlyph.FontFamilyResource,
                 FontSize = 10,
                 Foreground = new SolidColorBrush(color),
             },
@@ -83,7 +84,8 @@ public static class TaskChrome
         {
             grid.Children.Add(new FontIcon
             {
-                Glyph = "",
+                FontFamily = ProjectGlyph.FontFamilyResource,
+                Glyph = "",
                 FontSize = size * 0.6,
                 Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
             });
@@ -136,7 +138,8 @@ public static class TaskChrome
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         panel.Children.Add(new FontIcon
         {
-            Glyph = "\uE787",
+            Glyph = "\ue35e",
+            FontFamily = ProjectGlyph.FontFamilyResource,
             FontSize = 10,
             Foreground = foreground,
             VerticalAlignment = VerticalAlignment.Center,
