@@ -1,6 +1,6 @@
 # Next session
 
-OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1; 0.4.0 is the latest published release) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
+OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1, published) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
 
 ## Done since the last handoff
 
@@ -14,7 +14,7 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1; 0.4.0 is
 - Warnings are errors; an ARM64 build is wired up (`build.ps1 -Arch arm64`) but never built.
 - **Repository is Windows-only.** The Mac app (SwiftUI sources, `build.sh`, `Package.swift`, the Mac tools, the website `site/`, and the Mac release and website workflows) was archived with `git mv` into `mac-reference/`, reference only (see its README); its code map moved to `mac-reference/AGENTS.md`. `core/`, `samples/`, `LICENSE` and the root `AGENTS.md` stay: the core is shared, and `core/src/agent.rs` embeds `AGENTS.md`. Nothing in `windows/` or `core/` depends on the archive.
 - Docs: the README is now Windows-first (credit to Igor Syrbu kept at the top), plus `windows/PARITY.md`, `CONTRIBUTING.md`, `CLAUDE.md` (rule 3: never edit or build `mac-reference/`) and this file.
-- Branch `refactor/shell-layer` (3 commits plus one test fix, not yet merged to main):
+- Shell refactor, merged to main via PR #1 (https://github.com/ademcifci/openboard-win/pull/1):
   - MainWindow refactor done: new `OpenBoard.Shell` project (`AppSession`, `ShellNav`, `ShellProjects`, `ShellTaskCommands`, `StorePollPolicy`); `MainWindow.xaml.cs` is about 375 lines, the rest is in `MainWindow.*.cs` partials. Log and checks in `windows/REFACTOR-SHELL.md`.
   - `windows/tests/OpenBoard.Shell.Tests` (xunit, 22 tests) runs over the real Rust core via `StoreClient`; `tools/test-windows.ps1` runs the whole gate.
   - Card menu and task actions are reliable under UI automation: `Get-TaskActionsButtonForCard` picked the first card because WinUI panels have no automation peers (the UIA parent was the whole lane), so it now picks the nearest "Task actions" button by position. Task operations flush the inspector (`FlushInspectorAsync`) instead of refusing, mark done/archive/delete reset its dirty state (`ResetInspectorDirty`), menu actions use the card's own task, and `TaskPanelPage.ReloadCoreAsync` clears dirty flags set by deferred CalendarView/ComboBox events.
@@ -23,8 +23,14 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1; 0.4.0 is
 
 ## Pick up next
 
-0. **Open a PR for `refactor/shell-layer`** (not merged to main). The full gate passed on 2026-12-08 (cargo fmt/clippy/test, Shell tests, PresetCheck, BackupCheck, win-smoke, win-keys default/-SeedTwo/-Narrow, MCP smoke, corrupt store); 0.4.1 was packaged from this branch (zip, exe, MSI) but not published or run through `win-installers.ps1`. The user starts the PR by typing `/ship`. A stale stash `phase1-wip` (pre-Phase-1 WIP, superseded by the commits) can probably be dropped after a diff check.
-1. **0.4.0 is the latest published release** (https://github.com/ademcifci/openboard-win/releases/tag/v0.4.0). For the next release: build, run `win-installers.ps1` on a clean account (it refuses when OpenBoard is installed on the account), `gh release create vX.Y.Z`. Fill the placeholders in `windows/dist/winget/OpenBoard.Wininstaller.yaml` if you want winget. Installers are unsigned.
+0. **Check and fix the review follow-ups from PR #1** (found by an automated review after the full test run; none confirmed yet, so reproduce each first):
+   - Ctrl+[ / Ctrl+] at the first or last lane may show a "No adjacent lane." alert; before the refactor it did nothing (`ShellTaskCommands.NudgeLane` throws, `MainWindow.Tasks.cs` shows it).
+   - Ctrl+Enter may be registered twice (`BoardPage` and `RootGrid`), so one keypress could mark done twice.
+   - `TaskPanelPage.ReloadCoreAsync` clears changes made during the `Task.Yield` right after a load; a very fast real edit could be dropped. Keeping `_suppressAutosave` on across the yield would fix it.
+   - `OnRootPreviewKeyDown` (Ctrl+[ / Ctrl+]) doesn't exclude AltGr or Shift and has no `IsTyping()` check, so it can swallow characters on some layouts.
+   - `ShellProjects.Reload` empties its list on failure while `MainWindow._projects` keeps the old one, so View > Next/Previous project does nothing until a reload succeeds. A failed `DefaultStorePath` now shows an error and clears the sidebar where it used to return quietly.
+   - Minor: the self-test export hook (`OPENBOARD_SELFTEST_EXPORT_PATH`) skips the Save dialog in the shipping app; `HideToTray`'s doc comment sits above `OnStorePollTick`; `win-corrupt-store.ps1` leaves its temp folder behind.
+1. **0.4.1 is the latest published release** (https://github.com/ademcifci/openboard-win/releases/tag/v0.4.1; MSI installed by hand and works; `win-installers.ps1` not run). For the next release: bump `windows/VERSION`, `package.ps1 -Installer -Msi`, run `win-installers.ps1` on a clean account (it refuses when OpenBoard is installed on the account), update `dist/SHA256SUMS.txt`, `gh release create vX.Y.Z --target <full sha>`. Fill the placeholders in `windows/dist/winget/OpenBoard.Wininstaller.yaml` if you want winget. Installers are unsigned.
 2. **Hands-on pass** over what only automation could not judge (list below), at 100, 125 and 150 % scaling, light and dark.
 3. **Measure** the Windows app's idle CPU and memory and its installed size; the README says they are not measured yet.
 4. **Accessibility pass** with Narrator, Windows contrast themes and enlarged system text. Automated checks cover selected contrast pairs and common dialogs only.
