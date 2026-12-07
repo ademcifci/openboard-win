@@ -69,7 +69,7 @@ public static class ObTheme
         darkSidebar ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(96, 255, 255, 255);
 
     public static Color SidebarTintFillHover(bool darkSidebar) =>
-        darkSidebar ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(96, 255, 255, 255);
+        darkSidebar ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
 
     public static Color SidebarTintFillPressed(bool darkSidebar) =>
         darkSidebar ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255);

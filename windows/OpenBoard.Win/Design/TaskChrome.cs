@@ -116,7 +116,7 @@ public static class TaskChrome
         return CreateChip(new TextBlock
         {
             Text = text,
-            FontSize = 11,
+            FontSize = 12,
             FontWeight = muted
                 ? Microsoft.UI.Text.FontWeights.Normal
                 : Microsoft.UI.Text.FontWeights.SemiBold,
@@ -144,7 +144,7 @@ public static class TaskChrome
         panel.Children.Add(new TextBlock
         {
             Text = dueDate,
-            FontSize = 11,
+            FontSize = 12,
             Foreground = foreground,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -164,7 +164,7 @@ public static class TaskChrome
         panel.Children.Add(new TextBlock
         {
             Text = text,
-            FontSize = 11,
+            FontSize = 12,
             Foreground = TryBrush("OpenBoardMutedBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Gray),
             MaxWidth = 120,
             TextTrimming = TextTrimming.CharacterEllipsis,

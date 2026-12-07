@@ -634,6 +634,8 @@ public sealed partial class MainWindow : Window
             TaskPanelColumn.MinWidth = 0;
             SetContentHostColumnSpan(dockedInspector: false);
             InspectorScrim.Visibility = Visibility.Visible;
+            TaskPanelHost.XYFocusKeyboardNavigation = Microsoft.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled;
+            TaskPanelHost.TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle;
             Grid.SetColumn(TaskPanelHost, 1);
             Grid.SetColumnSpan(TaskPanelHost, 1);
             TaskPanelHost.HorizontalAlignment = HorizontalAlignment.Right;
@@ -644,6 +646,8 @@ public sealed partial class MainWindow : Window
         }
 
         InspectorScrim.Visibility = Visibility.Collapsed;
+        TaskPanelHost.XYFocusKeyboardNavigation = Microsoft.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Disabled;
+        TaskPanelHost.TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Local;
         RestoreDockedInspectorLayout();
         TaskPanelColumn.Width = new GridLength(panel);
         TaskPanelColumn.MinWidth = 260;
@@ -1206,20 +1210,29 @@ public sealed partial class MainWindow : Window
         foreach (var project in _projects)
         {
             var active = _activeProject?.Id == project.Id;
+            var dotSize = active ? 12.0 : 9.0;
             var dot = new Button
             {
-                Width = active ? 12 : 9,
-                Height = active ? 12 : 9,
+                Width = 24,
+                Height = 24,
                 Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
                 CornerRadius = new CornerRadius(99),
-                Background = ProjectTheme.ProjectDotBrush(project),
-                BorderThickness = new Thickness(active ? 2 : 0),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
-                Opacity = active ? 1 : 0.72,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
                 Tag = project,
+                Content = new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = dotSize,
+                    Height = dotSize,
+                    Fill = ProjectTheme.ProjectDotBrush(project),
+                    Stroke = active ? new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)) : null,
+                    StrokeThickness = active ? 2 : 0,
+                    Opacity = active ? 1 : 0.72,
+                },
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot, $"{project.Key} · {project.Name}");
             ToolTipService.SetToolTip(dot, $"{project.Key} · {project.Name}");
             dot.Click += (_, _) => OpenProject(project);
             SpaceDotsHost.Children.Add(dot);

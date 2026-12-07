@@ -44,7 +44,7 @@
                                         <DoubleAnimation
                                             Storyboard.TargetName="Root"
                                             Storyboard.TargetProperty="Opacity"
-                                            To="0.45"
+                                            To="0.65"
                                             Duration="0" />
                                     </Storyboard>
                                 </VisualState>
@@ -132,7 +132,7 @@
                                         <DoubleAnimation
                                             Storyboard.TargetName="Root"
                                             Storyboard.TargetProperty="Opacity"
-                                            To="0.5"
+                                            To="0.65"
                                             Duration="0" />
                                     </Storyboard>
                                 </VisualState>
@@ -193,7 +193,7 @@
                                         <DoubleAnimation
                                             Storyboard.TargetName="Root"
                                             Storyboard.TargetProperty="Opacity"
-                                            To="0.5"
+                                            To="0.65"
                                             Duration="0" />
                                     </Storyboard>
                                 </VisualState>

@@ -170,7 +170,7 @@
                                 PlaceholderText="YYYY-MM-DD"
                                 Style="{StaticResource OpenBoardFieldStyle}"
                                 TextChanged="OnFieldChanged" />
-                            <Button x:Name="DuePresetsButton" Grid.Column="2" AutomationProperties.Name="Quick due dates" Content="&#xE70D;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" />
+                            <Button x:Name="DuePresetsButton" Grid.Column="2" AutomationProperties.Name="Quick due dates" Content="&#xf078;" FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid" VerticalAlignment="Center" />
                         </Grid>
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">

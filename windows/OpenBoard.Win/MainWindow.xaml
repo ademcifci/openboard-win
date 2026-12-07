@@ -315,7 +315,7 @@
                         Grid.Row="7"
                         HorizontalAlignment="Center"
                         Orientation="Horizontal"
-                        Spacing="6" />
+                        Spacing="2" />
                 </Grid>
             </Grid>
 
