@@ -31,7 +31,14 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
-$proc = [System.Diagnostics.Process]::Start($psi)
+# Why: .NET Framework uses [Console]::InputEncoding for child stdin; on CP 65001 that emits a BOM and breaks the first JSON line.
+$savedInputEncoding = [Console]::InputEncoding
+try {
+    [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $proc = [System.Diagnostics.Process]::Start($psi)
+} finally {
+    [Console]::InputEncoding = $savedInputEncoding
+}
 if (-not $proc) { throw "Could not start openboard mcp." }
 
 try {

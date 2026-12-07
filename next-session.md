@@ -1,6 +1,6 @@
 # Next session
 
-OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.0) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
+OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1; 0.4.0 is the latest published release) covers the Mac app's features: `windows/PARITY.md` lists every one, where it lives on Windows, and how it is tested. Keep the app native to Windows: do not reproduce macOS-only gestures or window styling (`CLAUDE.md`: Opus plans, Sonnet implements). The user does not want a web-based editor or further icon work (the app icon is the Mac's Columns style, done). Keep Windows CI manual-only; do not add automatic CI triggers. The READMEs credit Igor Syrbu (`igorsyrbu/openboard`), who created OpenBoard; keep that.
 
 ## Done since the last handoff
 
@@ -23,7 +23,7 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.0) covers t
 
 ## Pick up next
 
-0. **Open a PR for `refactor/shell-layer`** (not merged to main). First run the gate in `windows/REFACTOR-SHELL.md`: `test-windows.ps1`, `-Ui`, `-Ui -Narrow`, `-CorruptStore`. The user starts the PR by typing `/ship`. A stale stash `phase1-wip` (pre-Phase-1 WIP, superseded by the commits) can probably be dropped after a diff check.
+0. **Open a PR for `refactor/shell-layer`** (not merged to main). The full gate passed on 2026-12-08 (cargo fmt/clippy/test, Shell tests, PresetCheck, BackupCheck, win-smoke, win-keys default/-SeedTwo/-Narrow, MCP smoke, corrupt store); 0.4.1 was packaged from this branch (zip, exe, MSI) but not published or run through `win-installers.ps1`. The user starts the PR by typing `/ship`. A stale stash `phase1-wip` (pre-Phase-1 WIP, superseded by the commits) can probably be dropped after a diff check.
 1. **0.4.0 is the latest published release** (https://github.com/ademcifci/openboard-win/releases/tag/v0.4.0). For the next release: build, run `win-installers.ps1` on a clean account (it refuses when OpenBoard is installed on the account), `gh release create vX.Y.Z`. Fill the placeholders in `windows/dist/winget/OpenBoard.Wininstaller.yaml` if you want winget. Installers are unsigned.
 2. **Hands-on pass** over what only automation could not judge (list below), at 100, 125 and 150 % scaling, light and dark.
 3. **Measure** the Windows app's idle CPU and memory and its installed size; the README says they are not measured yet.
@@ -40,6 +40,8 @@ Still manual: card menu Labels/Pin/Rename/Delete actions, pin and board drag, 15
 
 ## Gotchas learned
 
+- **`win-mcp-smoke.ps1` and the console code page:** Windows PowerShell 5.1 gives a child process's stdin `[Console]::InputEncoding`; on code page 65001 that is UTF-8 with a BOM, and `openboard mcp` rejects the first line ("Parse error: expected value at line 1 column 1"). The script switches to BOM-less UTF-8 just around `Process.Start`. Any new script that pipes JSON into `openboard` needs the same.
+- **UIA flake:** `FindAll` can throw an empty COM exception while the tree changes; one `win-keys` step failed that way once and passed on rerun. Rerun before chasing it.
 - **Plain Alt shortcuts are ignored while a text box has focus** (Alt+N and the other plain-Alt ones). UI tests must call `Focus-BoardSurface` after any step that types, or the shortcut silently does nothing. `-Only "<fragment>"` runs a step alone and can hide focus left over from earlier steps; confirm with a full run. Rebuild with `-p:Platform=x64` before UI runs (the test uses `bin\x64\Release`; a stale build gave a misleading result).
 - **UI tests use the real mouse and keyboard.** Leave the machine alone while `win-keys.ps1` runs; steps fail if something else takes focus (it refuses to type then). `tools/test-app.ps1` records the test copy's process and closes it on cleanup or at the next run, and never closes an app you started. The task panel refuses to switch tasks until autosave (about 2 s) has run, so tests wait. The notes-autosave self-test failed once under load and passed on rerun.
 - **Change detection:** SQLite's `PRAGMA data_version` only means something on a connection that stays open. The Windows FFI opens a new connection per call, so one long-lived connection per store is kept just for that pragma. Do not "simplify" it away; `board_version_changes_when_another_connection_writes_and_only_then` guards it.
