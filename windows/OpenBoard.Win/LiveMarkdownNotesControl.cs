@@ -12,7 +12,6 @@ public sealed class LiveMarkdownNotesControl : UserControl
     private readonly TextBox _editor;
     private readonly StackPanel _previewHost;
     private readonly Border _previewChrome;
-    private readonly ScrollViewer _toolbar;
     private readonly Grid _toolbarHost;
     private bool _suppressEvents;
     private bool _toolbarOnFocus;
@@ -42,16 +41,35 @@ public sealed class LiveMarkdownNotesControl : UserControl
         };
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        AddTool(tools, "H1", "Heading 1", () => PrefixLines("# "));
-        AddTool(tools, "H2", "Heading 2", () => PrefixLines("## "));
-        AddTool(tools, "B", "Bold (Ctrl+B)", () => WrapSelection("**", "**"));
-        AddTool(tools, "I", "Italic (Ctrl+I)", () => WrapSelection("*", "*"));
-        AddTool(tools, "• List", "Bulleted list", () => PrefixLines("- "));
-        AddTool(tools, "1. List", "Numbered list", () => PrefixLines("1. ", numbered: true));
-        AddTool(tools, "☐ List", "Checklist", () => PrefixLines("- [ ] "));
-        AddTool(tools, "Quote", "Quote", () => PrefixLines("> "));
-        AddTool(tools, "Code", "Inline code", () => WrapSelection("`", "`"));
-        AddTool(tools, "Link", "Link", InsertLink);
+        var h1 = new Button
+        {
+            Content = new TextBlock { Text = "H1", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Bold },
+            Width = 32, Height = 28, MinWidth = 0, Padding = new Thickness(0),
+            Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
+        };
+        AutomationProperties.SetName(h1, "Heading 1");
+        ToolTipService.SetToolTip(h1, "Heading 1");
+        h1.Click += (_, _) => PrefixLines("# ");
+        tools.Children.Add(h1);
+
+        var h2 = new Button
+        {
+            Content = new TextBlock { Text = "H2", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            Width = 32, Height = 28, MinWidth = 0, Padding = new Thickness(0),
+            Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
+        };
+        AutomationProperties.SetName(h2, "Heading 2");
+        ToolTipService.SetToolTip(h2, "Heading 2");
+        h2.Click += (_, _) => PrefixLines("## ");
+        tools.Children.Add(h2);
+        AddTool(tools, "", "Bold (Ctrl+B)", () => WrapSelection("**", "**"));
+        AddTool(tools, "", "Italic (Ctrl+I)", () => WrapSelection("*", "*"));
+        AddTool(tools, "", "Bulleted list", () => PrefixLines("- "));
+        AddTool(tools, "", "Numbered list", () => PrefixLines("1. ", numbered: true));
+        AddTool(tools, "", "Checklist", () => PrefixLines("- [ ] "));
+        AddTool(tools, "", "Quote", () => PrefixLines("> "));
+        AddTool(tools, "", "Code", () => WrapSelection("`", "`"));
+        AddTool(tools, "", "Link", InsertLink);
         // Roving tabindex: toolbar is one Tab stop, arrows move between buttons
         foreach (var child in tools.Children.OfType<Button>())
             child.IsTabStop = false;
@@ -59,43 +77,41 @@ public sealed class LiveMarkdownNotesControl : UserControl
             first.IsTabStop = true;
         tools.PreviewKeyDown += OnToolbarKeyDown;
         AutomationProperties.SetName(tools, "Notes formatting");
-        _toolbar = new ScrollViewer
+        var overflow = new Button
         {
-            Name = "MarkdownToolbarScroll",
-            Content = tools,
-            HorizontalScrollMode = ScrollMode.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-        };
-        var more = new Button
-        {
-            Name = "MarkdownToolbarMore",
-            Content = "More ›",
-            Padding = new Thickness(9, 0, 9, 0),
-            Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
-            Visibility = Visibility.Collapsed,
-            Margin = new Thickness(4, 0, 0, 0),
+            Content = new FontIcon
+            {
+                Glyph = "",
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(IconFont),
+                FontSize = 13,
+            },
+            Width = 28,
+            Height = 28,
+            MinWidth = 0,
+            Padding = new Thickness(0),
             IsTabStop = false,
+            Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
         };
-        AutomationProperties.SetName(more, "More formatting options");
-        ToolTipService.SetToolTip(more, "More formatting options");
-        void UpdateMore()
-        {
-            var visibility = _toolbar.ScrollableWidth > 1 ? Visibility.Visible : Visibility.Collapsed;
-            if (more.Visibility != visibility) more.Visibility = visibility;
-            var label = _toolbar.HorizontalOffset >= _toolbar.ScrollableWidth - 1 ? "‹ Start" : "More ›";
-            if (!Equals(more.Content, label)) more.Content = label;
-        }
-        more.Click += (_, _) => _toolbar.ChangeView(
-            _toolbar.HorizontalOffset >= _toolbar.ScrollableWidth - 1 ? 0 : _toolbar.ScrollableWidth, null, null);
-        _toolbar.SizeChanged += (_, _) => UpdateMore();
-        _toolbar.ViewChanged += (_, _) => UpdateMore();
-        _toolbar.LayoutUpdated += (_, _) => UpdateMore();
-        _toolbarHost = new Grid { Margin = new Thickness(0, 0, 0, 6), ColumnDefinitions =
-            { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
-        _toolbarHost.Children.Add(_toolbar);
-        Grid.SetColumn(more, 1);
-        _toolbarHost.Children.Add(more);
+        AutomationProperties.SetName(overflow, "More formatting");
+        ToolTipService.SetToolTip(overflow, "More formatting");
+        var overflowMenu = new MenuFlyout();
+        overflowMenu.Items.Add(MakeFlyoutItem("Heading 1", () => PrefixLines("# ")));
+        overflowMenu.Items.Add(MakeFlyoutItem("Heading 2", () => PrefixLines("## ")));
+        overflowMenu.Items.Add(new MenuFlyoutSeparator());
+        overflowMenu.Items.Add(MakeFlyoutItem("Bold", () => WrapSelection("**", "**")));
+        overflowMenu.Items.Add(MakeFlyoutItem("Italic", () => WrapSelection("*", "*")));
+        overflowMenu.Items.Add(new MenuFlyoutSeparator());
+        overflowMenu.Items.Add(MakeFlyoutItem("Bulleted list", () => PrefixLines("- ")));
+        overflowMenu.Items.Add(MakeFlyoutItem("Numbered list", () => PrefixLines("1. ", numbered: true)));
+        overflowMenu.Items.Add(MakeFlyoutItem("Checklist", () => PrefixLines("- [ ] ")));
+        overflowMenu.Items.Add(MakeFlyoutItem("Quote", () => PrefixLines("> ")));
+        overflowMenu.Items.Add(new MenuFlyoutSeparator());
+        overflowMenu.Items.Add(MakeFlyoutItem("Code", () => WrapSelection("`", "`")));
+        overflowMenu.Items.Add(MakeFlyoutItem("Link", InsertLink));
+        overflow.Flyout = overflowMenu;
+        tools.Children.Add(overflow);
+        _toolbarHost = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        _toolbarHost.Children.Add(tools);
         _editor.SizeChanged += (_, _) =>
         {
             if (_editor.ActualWidth > 0) _toolbarHost.Width = _editor.ActualWidth;
@@ -254,16 +270,33 @@ public sealed class LiveMarkdownNotesControl : UserControl
         buttons[focused].IsTabStop = false;
         buttons[next].IsTabStop = true;
         buttons[next].Focus(FocusState.Programmatic);
+        buttons[next].StartBringIntoView();
         e.Handled = true;
     }
 
-    private static void AddTool(StackPanel toolbar, string label, string description, Action action)
+    private const string IconFont = "ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid";
+
+    private static MenuFlyoutItem MakeFlyoutItem(string text, Action action)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static void AddTool(StackPanel toolbar, string glyph, string description, Action action)
     {
         var button = new Button
         {
-            Content = label,
-            MinWidth = 36,
-            Padding = new Thickness(9, 0, 9, 0),
+            Content = new FontIcon
+            {
+                Glyph = glyph,
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(IconFont),
+                FontSize = 13,
+            },
+            Width = 32,
+            Height = 28,
+            MinWidth = 0,
+            Padding = new Thickness(0),
             Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
         };
         AutomationProperties.SetName(button, description);

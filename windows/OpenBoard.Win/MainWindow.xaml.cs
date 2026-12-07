@@ -2558,11 +2558,10 @@ public sealed partial class MainWindow : Window
             elements = Descendants(host).OfType<FrameworkElement>().ToList(); // toolbar buttons are only realized once shown
             if (!((NewTaskDialog)dialog).Notes.ToolbarVisible)
                 throw new InvalidOperationException("Markdown toolbar did not appear when the notes got focus.");
-            var toolbarScroll = elements.OfType<ScrollViewer>().First(item => item.Name == "MarkdownToolbarScroll");
-            var toolbarMore = elements.OfType<Button>().First(item => item.Name == "MarkdownToolbarMore");
-            if (!InsideHorizontalBounds(toolbarScroll, host)
-                || (toolbarScroll.ScrollableWidth > 1 && !InsideHorizontalBounds(toolbarMore, host)))
-                throw new InvalidOperationException($"Markdown toolbar is clipped: host={host.ActualWidth}, toolbar={toolbarScroll.ActualWidth}, extent={toolbarScroll.ExtentWidth}, viewport={toolbarScroll.ViewportWidth}, more={toolbarMore.Visibility}.");
+            var toolbarMore = elements.OfType<Button>().First(item =>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item) == "More formatting");
+            if (!InsideHorizontalBounds(toolbarMore, host))
+                throw new InvalidOperationException($"Markdown toolbar overflow button is clipped: host={host.ActualWidth}.");
             if (pickers.Count != 6)
                 throw new InvalidOperationException($"Expected six task property dropdowns, found {pickers.Count}.");
             var titleField = elements.OfType<TextBox>().FirstOrDefault(box => box.PlaceholderText == "What needs doing?");
