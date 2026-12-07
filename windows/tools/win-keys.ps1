@@ -1083,6 +1083,7 @@ try {
     if ($SeedTwo) {
         Step "Alt+2 jumps to the second project" {
             Ensure-BoardOpen
+            Focus-BoardSurface  # plain Alt+N is ignored while typing; previous step leaves focus in the title box
             Send "%2"
             Start-Sleep -Milliseconds 900
             $app.Refresh()
