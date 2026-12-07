@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 using Windows.Foundation;
 using Windows.System;

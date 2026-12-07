@@ -11,7 +11,8 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
   (backups, stale saves, a damaged data file), `win-smoke` (`tools/win-smoke.ps1`: build, CLI, and the in-app
   self-test of navigation, dialogs, notes, shell layout), `win-installers` (`tools/win-installers.ps1`: real
   installs, upgrades and uninstalls), or `Manual only`.
-- Win-keys covers: Ctrl+, (and not twice), Ctrl+K and Esc, Alt+1, right-click on a card (does nothing), clicking the
+- Win-keys covers: Ctrl+, (and not twice), Ctrl+K and Esc, Alt+1, Ctrl+0 home, Ctrl+1/Ctrl+2 tabs, right-click on a
+  card (does nothing), clicking the
   selected card's title (renames), the palette's task commands, the card `...` menu items, Delete (asks first, Esc
   keeps) and Delete in the title field (does nothing), F2, ticking a checklist box saves the note, the small round
   buttons are square, Enter continues lists, and a task added with the command line appears.
@@ -150,7 +151,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | `openboard` command (JSON output, same rules) | yes | Same (shared Rust core) | `windows/build.ps1` ships `openboard.exe` | win-smoke (CLI) |
 | `openboard mcp` server | yes | Same (shared core) | same binary | win-smoke (CLI) |
 | Put CLI on PATH | the Mac build.sh links ~/.local/bin | Windows-native (button in Settings) | `CliPath.cs`, `AppSettingsDialog.cs` | PresetCheck (PATH logic) |
-| Default store location | `~/Library/Application Support` | Windows-native | `AppSession.cs` | win-smoke |
+| Default store location | `~/Library/Application Support` | Windows-native | `OpenBoard.Shell/`, `MainWindow.Store.cs` | win-smoke |
 
 ## Keyboard shortcuts
 

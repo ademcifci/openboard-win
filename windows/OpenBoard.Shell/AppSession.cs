@@ -1,6 +1,6 @@
 using OpenBoard.Core;
 
-namespace OpenBoard_Win;
+namespace OpenBoard.Shell;
 
 /// <summary>Shared project/board selection between pages (like <c>AppModel</c> on macOS).</summary>
 public sealed class AppSession
@@ -71,6 +71,19 @@ public sealed class AppSession
         ModuleFilterId = null;
         LabelFilterIds.Clear();
         _pendingExternalRefresh = false;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Updates navigation args for the same project without clearing board, selection, or filters.</summary>
+    public void SyncProjectContext(ProjectNavigationArgs args)
+    {
+        if (Project?.Project.Id != args.Project.Id)
+        {
+            SetProject(args);
+            return;
+        }
+
+        Project = args;
         Changed?.Invoke();
     }
 
@@ -179,6 +192,7 @@ public sealed class AppSession
         {
             LabelFilterIds.Add(labelId);
         }
+
         BoardDisplayChanged?.Invoke();
     }
 

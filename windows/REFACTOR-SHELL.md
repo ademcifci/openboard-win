@@ -11,8 +11,8 @@ Branch: `refactor/shell-layer`
 | Logic tools | `dotnet run --project windows/tools/PresetCheck` and `BackupCheck` |
 | Build | `cd windows && .\build.ps1` |
 | In-app self-test | `.\tools\win-smoke.ps1` |
-| UI automation | `.\tools\win-keys.ps1 -Debug` |
-| Manual shell pass | See checklist below |
+| UI automation | `.\tools\win-keys.ps1` (leave machine idle; drives foreground window) |
+| Manual shell pass | Checklist below |
 
 Shortcut: `.\tools\test-windows.ps1` (add `-Ui` for smoke + win-keys after build).
 
@@ -20,21 +20,28 @@ Shortcut: `.\tools\test-windows.ps1` (add `-Ui` for smoke + win-keys after build
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 0 Harness | in progress | Branch, test-windows.ps1, Shell.Tests |
-| 1 OpenBoard.Shell move | | AppSession, ProjectNavigationArgs |
-| 2 MainWindow partials | | |
-| 3 ShellProjects | | |
-| 4 ShellNavigation | | |
-| 5 ShellTaskCommands | | |
-| 6 StorePollPolicy | | |
-| 7 Docs + nav self-test | | |
-| 8 Final gate | | |
+| 0 Harness | done | `test-windows.ps1`, xUnit project, solution |
+| 1 OpenBoard.Shell | done | `AppSession`, `ProjectNavigationArgs` |
+| 2 MainWindow partials | done | `extract_mainwindow_partials.py`; coordinator ~398 lines |
+| 3 ShellProjects | done | `ReloadProjectsAsync` |
+| 4 ShellNavigation | done | `ShellNav`, `SyncProjectContext`, win-keys nav steps |
+| 5 ShellTaskCommands | done | Task menu store ops |
+| 6 StorePollPolicy | done | `OnStorePollTick` |
+| 7 Docs + nav self-test | done | PARITY, UI-HANDOFF, other-windows-port; `shell-nav` log line |
+| 8 Final gate | done | See metrics below |
 
-## Target file map
+## Metrics (phase 8)
 
-- `OpenBoard.Shell/` — session, navigation, project list, task commands, poll policy
-- `OpenBoard.Win/MainWindow*.cs` — thin WinUI partials
-- `tests/OpenBoard.Shell.Tests/` — xUnit over shell behavior
+| Item | Result |
+|------|--------|
+| `MainWindow.xaml.cs` | ~398 lines (ctor + accelerators in main file) |
+| Largest partial | `MainWindow.SelfTest.cs` ~893 lines |
+| `OpenBoard.Shell.Tests` | 19 tests (AppSession, navigation, projects, tasks, poll policy) |
+| `win-smoke.ps1` | Passed (all themes/widths) |
+
+## What stayed in WinUI
+
+`MainWindow.*.cs` partials: frames, sidebar chrome, dialogs, inspector layout, title-bar notice regions, keyboard wiring, nav self-test harness.
 
 ## Manual shell pass (10–15 min)
 

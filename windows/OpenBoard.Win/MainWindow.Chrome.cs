@@ -1,0 +1,215 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using OpenBoard.Core;
+using OpenBoard.Shell;
+using OpenBoard_Win.Design;
+using Windows.System;
+using Windows.UI;
+
+namespace OpenBoard_Win;
+
+public sealed partial class MainWindow
+{
+    internal void ApplyWindowAppearance(ElementTheme elementTheme)
+    {
+        RootGrid.RequestedTheme = elementTheme;
+        ApplyProjectTheme(ShellNav.ActiveProject);
+        RefreshNavigationChrome();
+    }
+
+    private bool _refreshingNavigationChrome;
+
+    internal void RefreshNavigationChrome()
+    {
+        if (_refreshingNavigationChrome)
+        {
+            return;
+        }
+
+        _refreshingNavigationChrome = true;
+        try
+        {
+            RefreshNavigationChromeCore();
+        }
+        finally
+        {
+            _refreshingNavigationChrome = false;
+        }
+    }
+
+    private void RefreshNavigationChromeCore()
+    {
+        var windowTheme = RootGrid.ActualTheme;
+        RefreshTaskPanelTheme();
+        if (RootFrame.Content is MainPage home)
+        {
+            home.SyncChromeFromShell(windowTheme);
+        }
+        else if (RootFrame.Content is ProjectPage project)
+        {
+            project.SyncChromeFromShell(windowTheme);
+        }
+
+        if (TaskPanelFrame.Content is TaskPanelPage panel)
+        {
+            panel.SyncChromeFromShell(windowTheme);
+        }
+
+        ShellDialogs.RefreshOpenDialog();
+    }
+
+    internal void RefreshTaskPanelTheme()
+    {
+        var theme = ObTheme.PageChromeTheme(ShellNav.ActiveProject, RootGrid.ActualTheme);
+        TaskPanelHost.RequestedTheme = theme;
+        TaskPanelFrame.RequestedTheme = theme;
+        ObChrome.ApplyTaskPanelChrome(TaskPanelCard, ShellNav.ActiveProject, RootGrid.ActualTheme);
+    }
+    public void ApplyProjectTheme(ProjectSummary? project)
+    {
+        ObChrome.ApplyWindowShell(
+            RootGrid.ActualTheme,
+            project,
+            SidebarHost,
+            ContentHost,
+            PageCard,
+            SidebarGradient,
+            SidebarGrain,
+            RootGrid);
+        ApplyPageFrame();
+    }
+
+    public void TogglePageFrame()
+    {
+        AppPreferences.ShowsPageFrame = !AppPreferences.ShowsPageFrame;
+        ApplyPageFrame();
+    }
+
+    private void ApplyPageFrame()
+    {
+        var inset = AppPreferences.PageFrameInset;
+        if (AppPreferences.ShowsPageFrame)
+        {
+            ContentHost.Padding = new Thickness(inset, inset * 0.8, inset * 1.1, inset * 1.1);
+            PageCardShadow.Visibility = Visibility.Visible;
+            PageCard.CornerRadius = (CornerRadius)Application.Current.Resources["PageCornerRadius"];
+            PageCard.Translation = new System.Numerics.Vector3(0, 0, 4);
+        }
+        else
+        {
+            ContentHost.Padding = new Thickness(0);
+            PageCardShadow.Visibility = Visibility.Collapsed;
+            PageCard.CornerRadius = new CornerRadius(0);
+            PageCard.Translation = new System.Numerics.Vector3(0, 0, 0);
+        }
+    }
+
+    public void PreviewProjectTheme(ProjectSummary project) =>
+        ObChrome.ApplyWindowShell(
+            RootGrid.ActualTheme,
+            project,
+            SidebarHost,
+            ContentHost,
+            PageCard,
+            SidebarGradient,
+            SidebarGrain,
+            RootGrid,
+            refreshPageTextBrushes: false);
+
+    public async Task OpenThemeEditorAsync()
+    {
+        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath))
+        {
+            return;
+        }
+
+        var dialog = new ThemeEditorDialog(_storePath, ShellNav.ActiveProject) { XamlRoot = Content.XamlRoot };
+        await ShellDialogs.ShowAsync(dialog);
+        var refreshed = _projects.FirstOrDefault(project => project.Id == ShellNav.ActiveProject.Id);
+        if (refreshed is not null)
+        {
+            ShellNav.ReplaceActiveProject(refreshed);
+            ApplyProjectTheme(ShellNav.ActiveProject);
+            RefreshSidebarProjects();
+            RebuildSpaceDots();
+        }
+    }
+    private Microsoft.UI.Xaml.DispatcherTimer? _noticeTimer;
+
+    private void ShowShellNotice(string title, string message)
+    {
+        ShellNotice.Title = title;
+        ShellNotice.Message = message;
+        ShellNotice.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success;
+        ShellNotice.IsOpen = true;
+        _noticeTimer?.Stop();
+        _noticeTimer = new Microsoft.UI.Xaml.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(6),
+        };
+        _noticeTimer.Tick += (_, _) =>
+        {
+            ShellNotice.IsOpen = false;
+            _noticeTimer?.Stop();
+        };
+        _noticeTimer.Start();
+    }
+
+    private void ShowShellError(string title, string message)
+    {
+        ShellNotice.Title = title;
+        ShellNotice.Message = message;
+        ShellNotice.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error;
+        ShellNotice.IsOpen = true;
+        _noticeTimer?.Stop();
+    }
+
+    private readonly List<Windows.Graphics.RectInt32> _noticeRegions = [];
+
+    /// <summary>
+    /// Keeps the notice in the title bar's free middle (clear of the menu and the window buttons) and, while it
+    /// is open, marks its area clickable; the rest of the title bar keeps dragging the window. The area is removed
+    /// again when it closes.
+    /// </summary>
+    private void UpdateNoticePlacement()
+    {
+        if (RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        var scale = RootGrid.XamlRoot.RasterizationScale;
+        var menuRight = ShellMenuBar.TransformToVisual(RootGrid)
+            .TransformPoint(new Windows.Foundation.Point(ShellMenuBar.ActualWidth, 0)).X;
+        var windowButtons = AppWindow.TitleBar.RightInset / scale;
+        ShellNotice.Margin = new Thickness(menuRight + 12, 0, windowButtons + 12, 0);
+
+        var source = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        // What the title bar published (the menu), without our own earlier area.
+        var regions = source.GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough)
+            .Where(rect => !_noticeRegions.Contains(rect)).ToList();
+        _noticeRegions.Clear();
+        if (ShellNotice.IsOpen && ShellNotice.ActualWidth > 0)
+        {
+            var bounds = ShellNotice.TransformToVisual(RootGrid).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, ShellNotice.ActualWidth, ShellNotice.ActualHeight));
+            var region = new Windows.Graphics.RectInt32(
+                (int)Math.Floor(bounds.X * scale), (int)Math.Floor(bounds.Y * scale),
+                (int)Math.Ceiling(bounds.Width * scale), (int)Math.Ceiling(bounds.Height * scale));
+            _noticeRegions.Add(region);
+            regions.Add(region);
+        }
+
+        source.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, regions.ToArray());
+    }
+
+    private bool CanLeaveDirtyInspector()
+    {
+        if (!Session.InspectorHasUnsavedChanges) return true;
+        ShowShellError("Unsaved work item", "Save or correct the work item before leaving this project.");
+        return false;
+    }
+}

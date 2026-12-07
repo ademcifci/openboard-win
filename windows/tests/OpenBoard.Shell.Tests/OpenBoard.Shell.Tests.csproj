@@ -18,4 +18,7 @@
     <ProjectReference Include="..\..\OpenBoard.Shell\OpenBoard.Shell.csproj" />
     <ProjectReference Include="..\..\OpenBoard.Core\OpenBoard.Core.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <OpenBoardNativeRid>win-x64</OpenBoardNativeRid>
+  </PropertyGroup>
 </Project>

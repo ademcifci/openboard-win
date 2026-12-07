@@ -1,0 +1,797 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using OpenBoard.Core;
+using OpenBoard.Shell;
+using OpenBoard_Win.Design;
+using Windows.System;
+using Windows.UI;
+
+namespace OpenBoard_Win;
+
+public sealed partial class MainWindow
+{
+    private async void OnCreateProjectClick(object sender, RoutedEventArgs e) => await CreateProjectAsync();
+
+    private async void OnNewProjectKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            await CreateProjectAsync();
+            e.Handled = true;
+        }
+    }
+
+    private async void OnGlobalNewTaskRequested() => await ShowNewTaskDialogAsync();
+
+    public async Task ShowTaskEditorAsync()
+    {
+        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath) || Session.SelectedTask is not { } task
+            || !CanLeaveDirtyInspector())
+        {
+            return;
+        }
+
+        try
+        {
+            var board = Session.Board ?? await Task.Run(() =>
+                StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+            var context = await Task.Run(() =>
+                StoreClient.LoadProjectContext(_storePath, ShellNav.ActiveProject.Id));
+            var taskId = task.Id;
+            Session.SelectTask(null);
+            var dialog = new NewTaskDialog(_storePath, ShellNav.ActiveProject.Id, board, context, task)
+            {
+                XamlRoot = Content.XamlRoot,
+            };
+            await ShellDialogs.ShowAsync(dialog);
+            if (dialog.SavedTask is not { } saved)
+            {
+                var restore = board.Tasks.FirstOrDefault(t => t.Id == taskId);
+                if (restore is not null)
+                {
+                    Session.SelectTask(restore);
+                }
+
+                return;
+            }
+
+            var snapshot = await Task.Run(() => StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+            Session.SetBoard(snapshot);
+            var updated = snapshot.Tasks.FirstOrDefault(t => t.Id == saved.Id) ?? saved;
+            Session.SelectTask(updated);
+        }
+        catch
+        {
+            // Best-effort.
+        }
+    }
+
+    public async Task ShowNewTaskDialogAsync()
+    {
+        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath))
+        {
+            return;
+        }
+
+        if (ShellNav.ActiveTab != ProjectPageTab.Board)
+        {
+            SwitchTab(ProjectPageTab.Board);
+        }
+
+        try
+        {
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+            if (board.Lanes.Count == 0)
+            {
+                return;
+            }
+
+            var context = await Task.Run(() =>
+                StoreClient.LoadProjectContext(_storePath, ShellNav.ActiveProject.Id));
+            NewTaskDialog dialog;
+            do
+            {
+                dialog = new NewTaskDialog(_storePath, ShellNav.ActiveProject.Id, board, context)
+                {
+                    XamlRoot = Content.XamlRoot,
+                };
+                await ShellDialogs.ShowAsync(dialog);
+                if (dialog.SavedTask is null)
+                {
+                    return;
+                }
+
+                board = await Task.Run(() => StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+                Session.SetBoard(board);
+            }
+            while (dialog.CreateMore);
+
+            Session.SelectTask(board.Tasks.FirstOrDefault(t => t.Id == dialog.SavedTask.Id) ?? dialog.SavedTask);
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                var log = global::System.IO.Path.Combine(global::System.IO.Path.GetTempPath(), "OpenBoard-win-crash.log");
+                global::System.IO.File.AppendAllText(log, $"{DateTimeOffset.Now:u} ShowNewTaskDialog: {error}\n\n");
+            }
+            catch
+            {
+                // Best-effort only.
+            }
+            ShowShellError("Could not create work item", error.Message);
+        }
+    }
+
+    private async Task CreateProjectAsync()
+    {
+        var name = NewProjectBox.Text.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_storePath))
+        {
+            _storePath = StoreClient.DefaultStorePath();
+        }
+
+        CreateProjectButton.IsEnabled = false;
+        try
+        {
+            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name))).ToList();
+            await UiThread.InvokeAsync(DispatcherQueue, () =>
+            {
+                _projects = createdList;
+                NewProjectBox.Text = string.Empty;
+                HideSpaceComposer();
+                var created = _projects.FirstOrDefault(project =>
+                    project.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    ?? _projects.LastOrDefault();
+                if (created is not null)
+                {
+                    OpenProject(created);
+                }
+                else
+                {
+                    RefreshSidebarProjects();
+                    RebuildSpaceDots();
+                }
+            });
+        }
+        finally
+        {
+            CreateProjectButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnPaletteShortcutClick(object sender, RoutedEventArgs e) =>
+        await ShowPaletteAsync();
+
+    private async void OnAllSpacesClick(object sender, RoutedEventArgs e) =>
+        await ShowProjectPickerAsync();
+
+    private async void OnManageSpacesClick(object sender, RoutedEventArgs e) =>
+        await ShowManageProjectsAsync();
+
+    public async Task ShowPaletteAsync()
+    {
+        if (string.IsNullOrEmpty(_storePath))
+        {
+            try
+            {
+                _storePath = StoreClient.DefaultStorePath();
+            }
+            catch
+            {
+                return;
+            }
+        }
+
+        var onBoard = ShellNav.ActiveProject is not null;
+        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null) { XamlRoot = Content.XamlRoot };
+        var result = await ShellDialogs.ShowAsync(dialog);
+        if (result != ContentDialogResult.Primary || dialog.Selection is null)
+        {
+            return;
+        }
+
+        await RoutePaletteSelectionAsync(dialog.Selection, onBoard);
+    }
+
+    private async Task RoutePaletteSelectionAsync(PaletteSelection selection, bool onBoard)
+    {
+        switch (selection)
+        {
+            case PaletteSelection.Command command:
+                if (await TryRunShellPaletteCommandAsync(command.Id))
+                {
+                }
+                else if (command.Id is "project-picker")
+                {
+                    await ShowProjectPickerAsync();
+                }
+                else if (command.Id is "settings")
+                {
+                    await ShowSettingsAsync();
+                }
+                else if (command.Id is "manage-projects")
+                {
+                    await ShowManageProjectsAsync();
+                }
+                else if (command.Id is "frame")
+                {
+                    TogglePageFrame();
+                    SyncPageFrameMenuLabel();
+                }
+                else if (onBoard)
+                {
+                    if (command.Id is "new-task")
+                    {
+                        await ShowNewTaskDialogAsync();
+                    }
+                    else if (command.Id is "theme")
+                    {
+                        await OpenThemeEditorAsync();
+                    }
+                    else if (command.Id is "project-settings")
+                    {
+                        await OpenProjectSettingsAsync();
+                    }
+                    else if (command.Id is "change-icon")
+                    {
+                        await OpenChangeIconAsync();
+                    }
+                    else if (command.Id is "rename-project")
+                    {
+                        await BeginRenameProjectAsync();
+                    }
+                    else if (command.Id is "export-project")
+                    {
+                        await ExportActiveProjectAsync();
+                    }
+                    else
+                    {
+                        if (ShellNav.ActiveTab != ProjectPageTab.Board)
+                        {
+                            SwitchTab(ProjectPageTab.Board);
+                        }
+
+                        if (TryGetBoardPage(out var boardPage))
+                        {
+                            await boardPage.RunPaletteCommandAsync(command.Id);
+                        }
+                    }
+                }
+                else
+                {
+                    await RunHomePaletteCommandAsync(command.Id);
+                }
+
+                break;
+            case PaletteSelection.Search search:
+                var projects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
+                var project = projects.FirstOrDefault(project => project.Id == search.ProjectId);
+                if (project is null)
+                {
+                    return;
+                }
+
+                OpenProject(project, search.TaskId);
+                break;
+            case PaletteSelection.Module module:
+                var moduleProjects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
+                var moduleProject = moduleProjects.FirstOrDefault(item => item.Id == module.ProjectId);
+                if (moduleProject is not null)
+                {
+                    OpenProject(moduleProject);
+                    FocusBoardWithModule(module.ModuleId);
+                }
+                break;
+        }
+    }
+
+    /// <summary>Palette commands that call the same actions as the menus; false when the id is not one of them.</summary>
+    private async Task<bool> TryRunShellPaletteCommandAsync(string id)
+    {
+        switch (id)
+        {
+            case "sidebar": ToggleSidebar(); break;
+            case "new-module": OnMenuNewModuleClick(this, new RoutedEventArgs()); break;
+            case "archive-project": OnMenuArchiveProjectClick(this, new RoutedEventArgs()); break;
+            case "tab-overview": SwitchTab(ProjectPageTab.Overview); break;
+            case "tab-board": SwitchTab(ProjectPageTab.Board); break;
+            case "tab-modules": SwitchTab(ProjectPageTab.Modules); break;
+            case "tab-labels": SwitchTab(ProjectPageTab.Labels); break;
+            case "layout-kanban":
+            case "layout-list":
+                SwitchTab(ProjectPageTab.Board);
+                Session.SetBoardDisplay(id == "layout-list", Session.BoardFilter);
+                break;
+            case "task-done": await MarkSelectedTaskDoneAsync(); break;
+            case "task-rename":
+                // The dialog is closing; focus the title once the panel has settled.
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusSelectedTaskTitle);
+                break;
+            case "task-pin":
+                if (Session.SelectedTask is { } task && TryGetBoardPage(out var board))
+                {
+                    await board.TogglePinAsync(task);
+                }
+
+                break;
+            case "task-next-lane": await NudgeSelectedTaskLaneAsync(1); break;
+            case "task-prev-lane": await NudgeSelectedTaskLaneAsync(-1); break;
+            case "task-archive": await ArchiveSelectedTaskAsync(); break;
+            case "task-delete": await DeleteSelectedTaskAsync(); break;
+            default: return false;
+        }
+
+        return true;
+    }
+
+    private async Task RunHomePaletteCommandAsync(string id)
+    {
+        if (id == "project-picker")
+        {
+            await ShowProjectPickerAsync();
+            return;
+        }
+
+        if (RootFrame.Content is MainPage home)
+        {
+            await home.RunPaletteCommandAsync(id);
+        }
+    }
+
+    public async Task ShowProjectPickerAsync()
+    {
+        await ReloadProjectsAsync();
+        if (_projects.Count == 0)
+        {
+            return;
+        }
+
+        var dialog = new ProjectPickerDialog(_projects) { XamlRoot = Content.XamlRoot };
+        var result = await ShellDialogs.ShowAsync(dialog);
+        if (result == ContentDialogResult.Primary && dialog.PickedProject is { } project)
+        {
+            OpenProject(project);
+        }
+    }
+
+    public async Task ShowManageProjectsAsync()
+    {
+        if (!CanLeaveDirtyInspector()) return;
+        if (string.IsNullOrEmpty(_storePath))
+        {
+            _storePath = StoreClient.DefaultStorePath();
+        }
+
+        var dialog = new ManageProjectsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+        await ShellDialogs.ShowAsync(dialog);
+        var activeId = ShellNav.ActiveProject?.Id;
+        await ReloadProjectsAsync();
+        if (activeId is not null && _projects.All(project => project.Id != activeId))
+        {
+            ShowHome();
+        }
+    }
+
+    public async Task ShowSettingsAsync()
+    {
+        if (string.IsNullOrEmpty(_storePath))
+        {
+            try
+            {
+                _storePath = StoreClient.DefaultStorePath();
+            }
+            catch
+            {
+                return;
+            }
+        }
+
+        var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+        await ShellDialogs.ShowAsync(dialog);
+    }
+
+    private bool TryGetBoardPage(out BoardPage page)
+    {
+        page = null!;
+        if (RootFrame.Content is not ProjectPage projectPage)
+        {
+            return false;
+        }
+
+        if (!projectPage.TryGetBoardPage(out var boardPage) || boardPage is null)
+        {
+            return false;
+        }
+
+        page = boardPage;
+        return true;
+    }
+
+    private void EnsureStorePath()
+    {
+        if (string.IsNullOrEmpty(_storePath))
+        {
+            _storePath = StoreClient.DefaultStorePath();
+        }
+    }
+
+    public async Task ExportAllDataAsync()
+    {
+        EnsureStorePath();
+        var json = await Task.Run(() => StoreClient.ExportJson(_storePath));
+        var path = await DataTransferHelper.ExportJsonAsync(this, json);
+        if (path is not null)
+        {
+            ShowShellNotice("Export saved", path);
+        }
+    }
+
+    public async Task ImportDataAsync()
+    {
+        if (!CanLeaveDirtyInspector()) return;
+        EnsureStorePath();
+        var json = await DataTransferHelper.PickImportJsonAsync(this);
+        if (json is null)
+        {
+            return;
+        }
+
+        await ImportPickedJsonAsync(json);
+    }
+
+    private async Task ImportPickedJsonAsync(string json)
+    {
+        var modeDialog = new ImportJsonDialog { XamlRoot = Content.XamlRoot };
+        if (await ShellDialogs.ShowAsync(modeDialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var mode = modeDialog.Mode;
+        if (mode == "replace")
+        {
+            var confirm = DialogChrome.Confirm(
+                "Replace all data?",
+                "Every project and task in this store will be deleted before import. This cannot be undone.",
+                "Replace everything",
+                destructive: true);
+            confirm.XamlRoot = Content.XamlRoot;
+            if (await ShellDialogs.ShowAsync(confirm) != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+
+        if (!CanLeaveDirtyInspector()) return;
+        var summary = await Task.Run(() => StoreClient.ImportJson(_storePath, json, mode));
+        await ReloadProjectsAsync();
+        ShowHome();
+        ShowShellNotice("Import complete", $"Imported {summary.Projects} project(s), {summary.Tasks} work item(s).");
+    }
+
+    public async Task ExportActiveProjectAsync()
+    {
+        if (ShellNav.ActiveProject is null)
+        {
+            return;
+        }
+
+        EnsureStorePath();
+        var json = await Task.Run(() => StoreClient.ExportProjectJson(_storePath, ShellNav.ActiveProject.Id));
+        var path = await DataTransferHelper.ExportJsonAsync(this, json);
+        if (path is not null)
+        {
+            ShowShellNotice("Project export saved", path);
+        }
+    }
+
+    public async Task ArchiveActiveProjectAsync()
+    {
+        if (ShellNav.ActiveProject is null || !CanLeaveDirtyInspector())
+        {
+            return;
+        }
+
+        EnsureStorePath();
+        var id = ShellNav.ActiveProject.Id;
+        await Task.Run(() => StoreClient.SetProjectArchived(_storePath, id, true));
+        await ReloadProjectsAsync();
+        ShowHome();
+    }
+
+    public async Task DeleteActiveProjectAsync()
+    {
+        if (ShellNav.ActiveProject is null || !CanLeaveDirtyInspector())
+        {
+            return;
+        }
+
+        var dialog = DialogChrome.Confirm(
+            "Delete project",
+            $"Delete “{ShellNav.ActiveProject.Name}” and all of its work items? This cannot be undone.",
+            "Delete",
+            destructive: true);
+        dialog.XamlRoot = Content.XamlRoot;
+        if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        EnsureStorePath();
+        await Task.Run(() => StoreClient.DeleteProject(_storePath, ShellNav.ActiveProject.Id));
+        await ReloadProjectsAsync();
+        ShowHome();
+    }
+
+    public async Task ShowArchivedTasksForActiveProjectAsync()
+    {
+        if (ShellNav.ActiveProject is null)
+        {
+            return;
+        }
+
+        EnsureStorePath();
+        var projectId = ShellNav.ActiveProject.Id;
+        var dialog = new ArchivedTasksDialog(_storePath, projectId, ShellNav.ActiveProject.Key)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await ShellDialogs.ShowAsync(dialog) == ContentDialogResult.Primary && dialog.RestoredTaskId is { } taskId)
+        {
+            try
+            {
+                var snapshot = await Task.Run(() => StoreClient.RestoreTask(_storePath, projectId, taskId));
+                if (ShellNav.ActiveProject?.Id == projectId) Session.SetBoard(snapshot);
+            }
+            catch (Exception error)
+            {
+                ShowShellError("Could not restore work item", error.Message);
+            }
+        }
+    }
+
+    private void OnMenuNewTaskClick(object sender, RoutedEventArgs e) => App.RequestNewTask();
+
+    private void OnMenuNewProjectClick(object sender, RoutedEventArgs e) => FocusNewProjectComposer();
+
+    private async void OnMenuImportClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ImportDataAsync();
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
+    private async void OnMenuExportClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ExportAllDataAsync();
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
+    private async void OnMenuSettingsClick(object sender, RoutedEventArgs e) => await ShowSettingsAsync();
+
+    private async void OnMenuChangeIconClick(object sender, RoutedEventArgs e) => await OpenChangeIconAsync();
+
+    private async void OnMenuRenameProjectClick(object sender, RoutedEventArgs e) => await BeginRenameProjectAsync();
+
+    private async void OnMenuProjectSettingsClick(object sender, RoutedEventArgs e) => await OpenProjectSettingsAsync();
+
+    public async Task OpenChangeIconAsync()
+    {
+        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath))
+        {
+            return;
+        }
+
+        var picker = new IconPickerDialog { XamlRoot = Content.XamlRoot };
+        await ShellDialogs.ShowAsync(picker);
+        if (picker.PickedIcon is not { } icon)
+        {
+            return;
+        }
+
+        var request = ProjectUpdateRequest(ShellNav.ActiveProject, icon: icon);
+        var projects = await Task.Run(() => StoreClient.UpdateProject(_storePath, request));
+        ShellNav.ReplaceActiveProject(projects.FirstOrDefault(project => project.Id == request.ProjectId) ?? ShellNav.ActiveProject!);
+        await ReloadProjectsAsync();
+        ApplyProjectTheme(ShellNav.ActiveProject);
+        RebuildSidebarNav();
+    }
+
+    public async Task BeginRenameProjectAsync()
+    {
+        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath))
+        {
+            return;
+        }
+
+        var box = new TextBox
+        {
+            Text = ShellNav.ActiveProject.Name,
+            Header = "Project name",
+        };
+        DialogChrome.StyleField(box);
+        var dialog = new ContentDialog
+        {
+            Title = "Rename project",
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            XamlRoot = Content.XamlRoot,
+            Content = DialogChrome.Panel(DialogChrome.EnsureLabeled(box)),
+        };
+        if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var name = box.Text.Trim();
+        if (name.Length == 0)
+        {
+            return;
+        }
+
+        var request = ProjectUpdateRequest(ShellNav.ActiveProject, name: name);
+        var projects = await Task.Run(() => StoreClient.UpdateProject(_storePath, request));
+        ShellNav.ReplaceActiveProject(projects.FirstOrDefault(project => project.Id == request.ProjectId) ?? ShellNav.ActiveProject!);
+        Title = $"{ShellNav.ActiveProject.Name} — OpenBoard";
+        await ReloadProjectsAsync();
+        RebuildSidebarNav();
+    }
+
+    private static UpdateProjectThemeRequest ProjectUpdateRequest(
+        ProjectSummary project,
+        string? name = null,
+        string? icon = null) =>
+        new()
+        {
+            ProjectId = project.Id,
+            Name = name ?? project.Name,
+            Key = project.Key,
+            Icon = icon ?? project.Icon,
+            Notes = project.Notes,
+            ThemeColors = project.ThemeColors,
+            ThemeIntensity = project.ThemeIntensity,
+            ThemeGrain = project.ThemeGrain,
+            ThemeMode = project.ThemeMode,
+        };
+
+    private async void OnMenuEditThemeClick(object sender, RoutedEventArgs e) => await OpenThemeEditorAsync();
+
+    private void OnMenuNewModuleClick(object sender, RoutedEventArgs e)
+    {
+        if (ShellNav.ActiveProject is null) return;
+        if (ShellNav.ActiveTab != ProjectPageTab.Modules) SwitchTab(ProjectPageTab.Modules);
+        if (RootFrame.Content is ProjectPage projectPage) projectPage.FocusNewModule();
+    }
+
+    private async void OnMenuExportProjectClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ExportActiveProjectAsync();
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
+    private async void OnMenuArchivedTasksClick(object sender, RoutedEventArgs e) =>
+        await ShowArchivedTasksForActiveProjectAsync();
+
+    private async void OnMenuManageProjectsClick(object sender, RoutedEventArgs e) => await ShowManageProjectsAsync();
+
+    private async void OnMenuArchiveProjectClick(object sender, RoutedEventArgs e)
+    {
+        if (ShellNav.ActiveProject is null)
+        {
+            return;
+        }
+
+        var dialog = DialogChrome.Confirm(
+            "Archive project",
+            $"Archive “{ShellNav.ActiveProject.Name}”? You can restore it from Manage projects.",
+            "Archive");
+        dialog.XamlRoot = Content.XamlRoot;
+        if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        try
+        {
+            await ArchiveActiveProjectAsync();
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
+    private async void OnMenuDeleteProjectClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await DeleteActiveProjectAsync();
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
+    private async void OnMenuSearchClick(object sender, RoutedEventArgs e) => await ShowPaletteAsync();
+
+    private void OnMenuHomeClick(object sender, RoutedEventArgs e) => ShowHome();
+
+    private void OnMenuOverviewClick(object sender, RoutedEventArgs e) => SwitchTab(ProjectPageTab.Overview);
+
+    private void OnMenuBoardClick(object sender, RoutedEventArgs e) => SwitchTab(ProjectPageTab.Board);
+
+    private void OnMenuModulesClick(object sender, RoutedEventArgs e) => SwitchTab(ProjectPageTab.Modules);
+
+    private void OnMenuLabelsClick(object sender, RoutedEventArgs e) => SwitchTab(ProjectPageTab.Labels);
+
+    private void OnMenuNextProjectClick(object sender, RoutedEventArgs e) => CycleProject(1);
+
+    private void OnMenuPrevProjectClick(object sender, RoutedEventArgs e) => CycleProject(-1);
+
+    private void OnMenuToggleSidebarClick(object sender, RoutedEventArgs e) => ToggleSidebar();
+
+    private void OnMenuTogglePageFrameClick(object sender, RoutedEventArgs e)
+    {
+        TogglePageFrame();
+        SyncPageFrameMenuLabel();
+    }
+
+    public void SyncPageFrameMenuLabel()
+    {
+        if (MenuTogglePageFrameItem is not null)
+        {
+            MenuTogglePageFrameItem.Text = AppPreferences.ShowsPageFrame
+                ? "Hide page frame"
+                : "Show page frame";
+        }
+    }
+
+    private void OnMenuTaskOpenClick(object sender, RoutedEventArgs e) => _ = ShowTaskEditorAsync();
+
+    private void OnMenuTaskRenameClick(object sender, RoutedEventArgs e) => FocusSelectedTaskTitle();
+
+    internal void FocusSelectedTaskTitle()
+    {
+        if (TaskPanelFrame.Content is TaskPanelPage panel)
+        {
+            panel.FocusTitleField();
+        }
+    }
+
+    private void OnMenuTaskNextLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(1);
+
+    private void OnMenuTaskPrevLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(-1);
+
+    private void OnMenuTaskDoneClick(object sender, RoutedEventArgs e) => _ = MarkSelectedTaskDoneAsync();
+
+    private void OnMenuTaskArchiveClick(object sender, RoutedEventArgs e) => _ = ArchiveSelectedTaskAsync();
+
+    private async void OnMenuTaskDeleteClick(object sender, RoutedEventArgs e) => await DeleteSelectedTaskAsync();
+}

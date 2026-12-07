@@ -127,6 +127,21 @@ try {
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Alt+1." }
     }
 
+    Step "Ctrl+0 returns to Home" {
+        Send "^{0}"
+        Start-Sleep -Milliseconds 700
+        if ($app.MainWindowTitle -ne "OpenBoard") { throw "Window title was not 'OpenBoard' after Ctrl+0 (got '$($app.MainWindowTitle)')." }
+        Send "%1"
+        if (-not (Find-Text "Backlog" 5000)) { throw "Could not reopen a project after Ctrl+0." }
+    }
+
+    Step "Ctrl+1 opens Overview then Ctrl+2 returns to Board" {
+        Send "^1"
+        if (-not (Find-Text "Recently completed" 5000)) { throw "Overview tab not shown after Ctrl+1." }
+        Send "^2"
+        if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Ctrl+2." }
+    }
+
     Step "Right-clicking a card does not open the side panel" {
         if (Find-Text "Properties" 800) { throw "The side panel was already open; the check would prove nothing." }
         Click-Card "Keys test task" -Right
