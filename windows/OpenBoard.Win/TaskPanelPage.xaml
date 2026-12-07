@@ -185,18 +185,10 @@
 
                 <Border Style="{StaticResource ObPanelStyle}">
                     <StackPanel Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock
-                                Style="{StaticResource OpenBoardSectionLabelStyle}"
-                                Text="Notes"
-                                VerticalAlignment="Center" />
-                            <ToggleButton
-                                x:Name="NotesPreviewOnlyToggle"
-                                Grid.Column="1"
-                                Click="OnNotesModeClick"
-                                Content="Preview"
-                                Style="{StaticResource InspectorTabStyle}" />
-                        </Grid>
+                        <TextBlock
+                            Style="{StaticResource OpenBoardSectionLabelStyle}"
+                            Text="Notes"
+                            VerticalAlignment="Center" />
                         <StackPanel x:Name="NotesHost" />
                     </StackPanel>
                 </Border>

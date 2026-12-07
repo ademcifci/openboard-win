@@ -11,7 +11,7 @@ namespace OpenBoard_Win;
 
 public sealed partial class TaskPanelPage : Page
 {
-    private readonly LiveMarkdownNotesControl NotesEditor = new() { AutoPreview = true };
+    private readonly LiveMarkdownNotesControl NotesEditor = new();
 
     private MainWindow? Shell => App.MainWindowInstance as MainWindow;
     private Microsoft.UI.Xaml.DispatcherTimer? _autosaveTimer;
@@ -44,11 +44,6 @@ public sealed partial class TaskPanelPage : Page
             if (NotesHost.Children.Count == 0)
             {
                 NotesEditor.TextChanged += OnNotesChanged;
-                NotesEditor.PreviewModeChanged += (_, _) =>
-                {
-                    NotesPreviewOnlyToggle.IsChecked = NotesEditor.PreviewOnly;
-                    NotesPreviewOnlyToggle.Content = NotesEditor.PreviewOnly ? "Edit" : "Preview";
-                };
                 NotesHost.Children.Add(NotesEditor);
             }
 
@@ -258,17 +253,6 @@ public sealed partial class TaskPanelPage : Page
     }
 
     private void OnNotesChanged(object? sender, EventArgs e) => MarkDirty();
-
-    private void OnNotesModeClick(object sender, RoutedEventArgs e)
-    {
-        NotesEditor.PreviewOnly = NotesPreviewOnlyToggle.IsChecked == true;
-        if (!NotesEditor.PreviewOnly)
-        {
-            NotesEditor.FocusEditor();
-        }
-
-        NotesPreviewOnlyToggle.Content = NotesEditor.PreviewOnly ? "Edit" : "Preview";
-    }
 
     private void OnFieldChanged(object sender, TextChangedEventArgs e) => MarkDirty();
 

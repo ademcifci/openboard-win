@@ -81,23 +81,8 @@ public sealed class NewTaskDialog : ContentDialog
             }
         };
         DialogChrome.StyleField(_titleBox);
-        _notesBox = new LiveMarkdownNotesControl { Text = editing?.Notes ?? string.Empty };
-        var notesMode = new ToggleButton { Content = "Preview", Style = (Style)Application.Current.Resources["InspectorTabStyle"] };
-        notesMode.Click += (_, _) => _notesBox.PreviewOnly = notesMode.IsChecked == true;
-        _notesBox.PreviewModeChanged += (_, _) =>
-        {
-            notesMode.IsChecked = _notesBox.PreviewOnly;
-            notesMode.Content = _notesBox.PreviewOnly ? "Edit" : "Preview";
-        };
-        var notesHeader = new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
-        notesHeader.Children.Add(DialogChrome.Section("Notes"));
-        Grid.SetColumn(notesMode, 1);
-        notesHeader.Children.Add(notesMode);
-        // Create dialog: toolbar and Preview stay hidden until the notes are focused, so the box keeps its height.
-        _notesBox.ToolbarOnFocus = true;
-        notesMode.Visibility = Visibility.Collapsed;
-        _notesBox.FocusWithinChanged += (_, _) =>
-            notesMode.Visibility = _notesBox.HasFocusWithin ? Visibility.Visible : Visibility.Collapsed;
+        _notesBox = new LiveMarkdownNotesControl { Text = editing?.Notes ?? string.Empty, ToolbarOnFocus = true };
+        var notesHeader = DialogChrome.Section("Notes");
         var notesGroup = new StackPanel { Spacing = 0, Children = { notesHeader, _notesBox } };
         _dueCalendar = new CalendarView { SelectionMode = CalendarViewSelectionMode.Single };
         var presets = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };

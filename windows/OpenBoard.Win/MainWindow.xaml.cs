@@ -2258,20 +2258,13 @@ public sealed partial class MainWindow : Window
             || host.Children[2] is not TextBlock identifier
             || string.Concat(identifier.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Select(run => run.Text)) != "normal_identifier")
             throw new InvalidOperationException("Markdown headings or underscore emphasis were not rendered correctly.");
-        var editor = new LiveMarkdownNotesControl { Text = "Notes" };
-        var modeChanges = 0;
-        editor.PreviewModeChanged += (_, _) => modeChanges++;
-        editor.PreviewOnly = true;
-        editor.PreviewOnly = false;
-        if (editor.Text != "Notes" || modeChanges != 2)
-            throw new InvalidOperationException("Markdown preview mode did not preserve text and notify its host.");
         var checklist = new LiveMarkdownNotesControl { Text = "- [ ] a\n- [ ] b" };
         var tickedBox = Descendants(checklist).OfType<CheckBox>().FirstOrDefault(box => box.IsChecked == false)
             ?? throw new InvalidOperationException("Checklist preview has no check boxes.");
         tickedBox.IsChecked = true; // raises Checked, the same event assistive technology and a click both reach
         if (checklist.Text.Replace("\r", "\n") != "- [x] a\n- [ ] b") // the editor stores line breaks as CR
             throw new InvalidOperationException($"Ticking a checklist box did not update the note (text is now '{checklist.Text}').");
-        return "Markdown: lists, headings, emphasis, code highlighting, checklists, and preview mode passed.";
+        return "Markdown: lists, headings, emphasis, code highlighting, and checklists passed.";
     }
 
     private async Task<string> CheckPanelAutosaveAsync()
@@ -2485,22 +2478,16 @@ public sealed partial class MainWindow : Window
         var other = Descendants(panel!).OfType<TextBox>().First(box => box.Name == "InspectorTitleBox");
         notes!.Text = "Notes **preview** check";
         await Task.Delay(300);
-        if (notes.EditorBox.Visibility != Visibility.Collapsed || notes.PreviewBox.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Unfocused notes did not show only the formatted preview.");
-        notes.PreviewBox.Focus(FocusState.Keyboard); // Tab into the preview
+        if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Unfocused notes did not show the editor and the formatted preview.");
+        notes.EditorBox.Focus(FocusState.Keyboard);
         await Task.Delay(300);
         if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Tabbing into the preview did not open the editor.");
+            throw new InvalidOperationException("Focusing the editor did not hide the preview.");
         other.Focus(FocusState.Programmatic);
         await Task.Delay(400);
-        if (notes.EditorBox.Visibility != Visibility.Collapsed)
+        if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Leaving the editor did not return to the preview.");
-        if (!notes.HandlePreviewKey(Windows.System.VirtualKey.Enter) || notes.EditorBox.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Enter on the preview did not open the editor.");
-        other.Focus(FocusState.Programmatic);
-        await Task.Delay(400);
-        if (!notes.HandlePreviewKey(Windows.System.VirtualKey.Space) || notes.EditorBox.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Space on the preview did not open the editor.");
         var text = "Swapped notes " + Guid.NewGuid().ToString("N");
         notes.EditorBox.Text = text;
         string? saved = null;
@@ -2512,7 +2499,7 @@ public sealed partial class MainWindow : Window
         }
         if (saved != text)
             throw new InvalidOperationException("Notes edited after the preview/editor swap were not autosaved.");
-        return "Notes: preview when unfocused; Tab, Enter and Space open the editor; leaving returns to preview; autosave still works.";
+        return "Notes: editor always visible; preview shows when unfocused; autosave still works.";
     }
 
     private string CheckTitleBarRegions()
@@ -2566,8 +2553,6 @@ public sealed partial class MainWindow : Window
                 throw new InvalidOperationException($"New task dialog needs scrolling while unfocused at {dialog.XamlRoot.Size.Width:F0}x{dialog.XamlRoot.Size.Height:F0} (overflow {unfocusedBody.ScrollableHeight:F0}px).");
             if (((NewTaskDialog)dialog).Notes.EditorBox.ActualHeight < 70)
                 throw new InvalidOperationException("New task notes box is shorter than about three lines.");
-            if (((NewTaskDialog)dialog).Notes.ToolbarVisible)
-                throw new InvalidOperationException("Markdown toolbar is visible before the notes have focus.");
             ((NewTaskDialog)dialog).Notes.EditorBox.Focus(FocusState.Programmatic);
             await Task.Delay(300);
             elements = Descendants(host).OfType<FrameworkElement>().ToList(); // toolbar buttons are only realized once shown
