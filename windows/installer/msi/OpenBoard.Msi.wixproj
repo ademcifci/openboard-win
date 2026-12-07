@@ -23,6 +23,10 @@
       an install to %LOCALAPPDATA% of ~540 files that is the accepted trade-off, and uninstall removes them all
       (checked by a real uninstall).
     -->
-    <SuppressIces>ICE03;ICE38;ICE64;ICE91</SuppressIces>
+    <!--
+      ICE60 fires on the bundled Font Awesome .otf files: they are app-private content assets, not
+      system-installed fonts, so the missing Language column is harmless.
+    -->
+    <SuppressIces>ICE03;ICE38;ICE60;ICE64;ICE91</SuppressIces>
   </PropertyGroup>
 </Project>

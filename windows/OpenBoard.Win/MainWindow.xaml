@@ -243,6 +243,7 @@
                                             Width="22"
                                             VerticalAlignment="Center"
                                             FontSize="14"
+                                            FontFamily="ms-appx:///Assets/fa-solid-900.otf#Font Awesome 6 Free Solid"
                                             Glyph="{x:Bind Glyph}"
                                             Foreground="{StaticResource SidebarPrimaryBrush}"
                                             Visibility="{x:Bind GlyphVisibility}" />

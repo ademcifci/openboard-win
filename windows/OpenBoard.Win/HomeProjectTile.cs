@@ -23,7 +23,7 @@ public sealed class HomeProjectTile
     public string Summary { get; }
     public int DonePercent { get; }
     public string RawIcon { get; }
-    /// <summary>Segoe Fluent glyph, or empty for custom emoji.</summary>
+    /// <summary>Font Awesome glyph, or empty for custom emoji.</summary>
     public string Glyph { get; }
     /// <summary>Custom emoji text, or empty when a glyph is available.</summary>
     public string EmojiText { get; }

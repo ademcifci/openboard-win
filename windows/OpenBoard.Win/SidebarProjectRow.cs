@@ -38,7 +38,7 @@ public sealed class SidebarProjectRow
     public string Key { get; }
     public string Name { get; }
     public string RawIcon { get; }
-    /// <summary>Segoe Fluent glyph code, or empty if the icon is a custom emoji.</summary>
+    /// <summary>Font Awesome glyph code, or empty if the icon is a custom emoji.</summary>
     public string Glyph { get; }
     /// <summary>Custom emoji text, or empty if a glyph is available.</summary>
     public string EmojiText { get; }

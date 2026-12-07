@@ -151,6 +151,8 @@ public sealed class CommandPaletteDialog : ContentDialog
         if (item.ContentTemplateRoot is Grid { Children: [FontIcon icon, TextBlock title, TextBlock shortcut] })
         {
             icon.Glyph = row.Icon;
+            if (row.Kind == "Project") icon.FontFamily = ProjectGlyph.FontFamilyResource;
+            else icon.ClearValue(FontIcon.FontFamilyProperty);
             icon.Foreground = row.IsHeader ? muted : foreground;
             icon.Visibility = row.IsHeader ? Visibility.Collapsed : Visibility.Visible;
             title.Text = row.Title;
@@ -275,7 +277,7 @@ public sealed class CommandPaletteDialog : ContentDialog
                     $"{project.Key} — {project.Name}",
                     "Project",
                     new PaletteSelection.Search(project.Id, null),
-                    ProjectGlyph.TryGlyph(project.Icon) ?? "\uE8B7"));
+                    ProjectGlyph.TryGlyph(project.Icon) ?? "\uF07B"));
             }
 
             foreach (var task in snapshot.Tasks)

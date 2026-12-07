@@ -28,6 +28,7 @@ public sealed partial class ProjectPage : Page, IContentPage
         if (App.MainWindowInstance is MainWindow shell)
         {
             shell.Session.BoardDisplayChanged += OnBoardDisplayChanged;
+            shell.Session.StoreWritten += OnStoreWritten;
         }
 
         AppPreferences.BoardDisplayChanged += OnBoardDisplayChanged;
@@ -38,9 +39,21 @@ public sealed partial class ProjectPage : Page, IContentPage
         if (App.MainWindowInstance is MainWindow shell)
         {
             shell.Session.BoardDisplayChanged -= OnBoardDisplayChanged;
+            shell.Session.StoreWritten -= OnStoreWritten;
         }
 
         AppPreferences.BoardDisplayChanged -= OnBoardDisplayChanged;
+    }
+
+    private void OnStoreWritten()
+    {
+        if (_args is null || App.MainWindowInstance is not MainWindow shell) return;
+        var fresh = shell.ActiveProject;
+        if (fresh is null || fresh.Id != _args.Project.Id) return;
+        ProjectIconHost.Content = ProjectGlyph.Icon(fresh.Icon, 16);
+        if (ProjectIconHost.Content is FontIcon fi)
+            fi.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardPageTextBrush"];
+        ProjectNameText.Text = fresh.Name;
     }
 
     private void OnBoardDisplayChanged() =>

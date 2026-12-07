@@ -959,7 +959,7 @@ public sealed partial class MainWindow : Window
             var item = new MenuFlyoutItem { Text = copy.Name };
             if (ProjectGlyph.TryGlyph(copy.Icon) is { } glyph)
             {
-                item.Icon = new FontIcon { Glyph = glyph, FontSize = 14 };
+                item.Icon = new FontIcon { Glyph = glyph, FontSize = 14, FontFamily = ProjectGlyph.FontFamilyResource };
             }
             item.Click += (_, _) => OpenProject(copy, tab: ProjectPageTab.Board);
             GoToProjectSubItem.Items.Add(item);
