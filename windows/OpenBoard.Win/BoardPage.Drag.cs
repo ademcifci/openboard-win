@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -18,6 +18,22 @@ public sealed partial class BoardPage
     private Point _dragGrabOffset;
     private Point _dragStartHostPoint;
 
+    internal const string SelectionBarTag = "SelectionBar";
+
+    /// <summary>3px accent bar inside the card's left edge (WinUI ListViewItem indicator: 3 wide, radius 1.5, 4px inset), ~55% of the card height.</summary>
+    private static Border CreateSelectionBar(Border card, double pad)
+    {
+        var bar = new Border
+        {
+            Tag = SelectionBarTag, Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4 - pad, 0, 0, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(bar, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        card.SizeChanged += (_, e) => bar.Height = Math.Max(16, Math.Round(e.NewSize.Height * 0.55));
+        return bar;
+    }
+
     private void StyleTaskCard(Border card, bool selected)
     {
         var fill = ObTheme.Brush(ObTheme.CardFill(BoardChromeTheme));
@@ -28,6 +44,15 @@ public sealed partial class BoardPage
         card.Background = fill;
         card.BorderBrush = stroke;
         card.BorderThickness = new Thickness(ring ? 2 : 1);
+        // Selection bar: stays visible while focused, so selection never depends on the stroke or colour alone.
+        if (card.Child is Grid g && g.Children.OfType<Border>().FirstOrDefault(b => b.Tag as string == SelectionBarTag) is { } bar)
+        {
+            bar.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            bar.Background = TryBrush("AccentFillColorDefaultBrush") ?? ObTheme.Brush(Color.FromArgb(255, 44, 71, 196));
+        }
+        DependencyObject up = card; // the card sits under the item's ContentPresenter, so walk up
+        while (up is not null and not BoardFocusItem) up = VisualTreeHelper.GetParent(up);
+        if (up is BoardFocusItem owner) owner.IsSelectedItem = selected;
         card.Translation = selected
             ? new System.Numerics.Vector3(0, -1, 6)
             : new System.Numerics.Vector3(0, 0, 2);
@@ -449,7 +474,7 @@ public sealed partial class BoardPage
         menuButton.VerticalAlignment = VerticalAlignment.Top;
         menuButton.Margin = new Thickness(0, -6, -8, 0);
         menuButton.IsTabStop = false;
-        border.Child = new Grid { Children = { BuildCardContent(task), menuButton } };
+        border.Child = new Grid { Children = { BuildCardContent(task), menuButton, CreateSelectionBar(border, pad) } };
         StyleTaskCard(border, task.Id == _highlightedTaskId);
         border.PointerEntered += (_, _) =>
             border.Translation = new System.Numerics.Vector3(0, -2, 8);
@@ -458,6 +483,7 @@ public sealed partial class BoardPage
         WireTaskCardInteractions(border, task);
         var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner) };
         item.Restyle = () => StyleTaskCard(border, task.Id == _highlightedTaskId);
+        item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
             LabelNamesForTask(task)));

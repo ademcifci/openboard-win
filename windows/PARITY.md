@@ -1,4 +1,4 @@
-# OpenBoard: Mac vs Windows parity
+﻿# OpenBoard: Mac vs Windows parity
 
 How to read this. The Windows port is not a clone of the Mac app (see `CLAUDE.md`). It follows Windows
 guidance and skips Mac-only features on purpose. This list shows where the two differ so gaps are visible.

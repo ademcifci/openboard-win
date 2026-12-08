@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Automation;
@@ -107,11 +107,15 @@ public sealed partial class BoardPage
             CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner),
             Child = grid,
         };
+        var selBar = CreateSelectionBar(border, pad);
+        Grid.SetColumnSpan(selBar, 4);
+        grid.Children.Add(selBar);
         WireTaskCardInteractions(border, task);
         StyleTaskCard(border, task.Id == _highlightedTaskId);
         ToolTipService.SetToolTip(border, $"{task.Label(_args!.Project.Key)} — {task.Title}");
         var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = border.CornerRadius };
         item.Restyle = () => StyleTaskCard(border, task.Id == _highlightedTaskId);
+        item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
             LabelNamesForTask(task)));

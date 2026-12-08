@@ -1,4 +1,4 @@
-# Keyboard focus after board commands
+﻿# Keyboard focus after board commands
 
 The board is rebuilt from scratch on every render, so the element that had keyboard focus is destroyed whenever a
 command changes the board. Without help, focus falls to the window (the menu bar or title bar) and a keyboard or
@@ -66,6 +66,20 @@ An emptied group is not drawn, so deleting its only row lands on the next group'
 Switching layout keeps focus on the same task (captured before the hosts' Visibility changes); a position the new layout
 lacks (the Kanban Add row) falls back to that lane's header; with focus off the board only the roving stop follows.
 `CheckBoardListFocusAfterCommandsAsync` drives it.
+
+## Selection vs focus
+
+Selected and focused are different things, and neither is shown by colour alone:
+
+| State | Shows |
+|-------|-------|
+| Selected only | 2px accent outline plus a 3px accent bar inside the left edge |
+| Focused only | the offset focus ring (2px ring, 2px gap) |
+| Selected and focused | the ring plus the bar; the outline is hidden so there is one ring |
+
+The bar (cards and list rows, `CreateSelectionBar`) matches the sidebar's selected-project pill (3px wide, radius 1.5, 4px inset)
+and is at least 3:1 against the card fill. Screen readers get `SelectionItem.IsSelected` on cards (not lane headers).
+`CheckFocusVisualsAsync` drives all three states in both layouts.
 
 ## Not covered
 

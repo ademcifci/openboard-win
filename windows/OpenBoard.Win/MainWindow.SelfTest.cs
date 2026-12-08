@@ -1249,6 +1249,51 @@ public sealed partial class MainWindow
                 ("inspector tab", tab, false, [shell]),
                 ("combo box", added[4], false, [shell]), ("drop-down button", picker.Button, false, [shell]),
             };
+            // Selection vs focus: a selected card always shows the left bar and exposes UIA SelectionItem; bar, outline and ring stay distinguishable.
+            async Task CheckSelectionAsync(string what)
+            {
+                BoardFocusItem Find(string id)
+                {
+                    var host = Descendants(RootFrame).OfType<FrameworkElement>().First(h => h.Name == (what == "list row" ? "ListHost" : "LanesHost")); // the other layout keeps hidden items
+                    return Descendants(host).OfType<BoardFocusItem>().FirstOrDefault(i => i.TaskId == id && i.IsLoaded && i.ActualHeight > 0)
+                        ?? throw new InvalidOperationException($"{what}: card not found.");
+                }
+                Border Bar(BoardFocusItem i) => Descendants((Border)i.Content).OfType<Border>().First(b => b.Tag as string == "SelectionBar");
+                var task = (TaskSummary)((Border)FindCard().Content).Tag;
+                var peerOf = (BoardFocusItem i) => (Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider?)Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)
+                    .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem);
+                Session.SelectTask(null);
+                await Task.Delay(300);
+                var item = Find(task.Id);
+                if (Bar(item).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: selection bar visible while not selected.");
+                if (peerOf(item) is not { IsSelected: false }) throw new InvalidOperationException($"{what}: SelectionItem missing or IsSelected true while not selected.");
+                Session.SelectTask(task);
+                await Task.Delay(500);
+                item = Find(task.Id);
+                var bar = Bar(item);
+                var outline = (Border)item.Content;
+                if (bar.Visibility != Visibility.Visible || peerOf(item) is not { IsSelected: true }) throw new InvalidOperationException($"{what}: selected but bar/IsSelected not set (bar={bar.Visibility}, peer={peerOf(item)?.IsSelected}, stroke={outline.BorderThickness.Left}, item={item.IsSelectedItem}, matches={Descendants(RootFrame).OfType<BoardFocusItem>().Count(i => i.TaskId == task.Id)}, sel={Session.SelectedTask?.Id == task.Id}).");
+                if (outline.BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: selected outline missing.");
+                item.Inner!.Focus(FocusState.Programmatic);
+                await Task.Delay(150);
+                page.FocusTaskForReturn(task.Id);
+                await Task.Delay(200);
+                item = Find(task.Id);
+                if (page.KeyboardFocusedTask?.Id != task.Id) throw new InvalidOperationException($"{what}: did not take keyboard focus.");
+                if (Bar(item).Visibility != Visibility.Visible) throw new InvalidOperationException($"{what}: bar hidden while selected and focused.");
+                if (((Border)item.Content).BorderThickness.Left != 1) throw new InvalidOperationException($"{what}: outline shown with the focus ring (two rings).");
+                if (item.FocusVisualMargin.Left != -4) throw new InvalidOperationException($"{what}: ring margin {item.FocusVisualMargin.Left}, expected -4.");
+                var barColor = ((SolidColorBrush)Bar(item).Background).Color;
+                var ratio = OpenBoard.Shell.Contrast.Ratio(barColor.R, barColor.G, barColor.B, ObTheme.CardFill(theme).R, ObTheme.CardFill(theme).G, ObTheme.CardFill(theme).B);
+                if (ratio < 3.0) throw new InvalidOperationException($"{what}: selection bar contrast {ratio:0.00} < 3:1 ({theme}).");
+                Session.SelectTask(null);
+                await Task.Delay(400);
+                if (Bar(Find(task.Id)).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: bar still visible after deselect.");
+                if (Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(i => !i.IsCard) is { } header
+                    && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(header).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem) is not null)
+                    throw new InvalidOperationException($"{what}: lane header exposes SelectionItem.");
+                Console.WriteLine($"selection bar ({what}): {bar.Width}x{bar.Height} contrast {ratio:0.00}");
+            }
             // Selecting a task can rebuild the board, so look the card up again afterwards.
             BoardFocusItem FindCard() => Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard && item.IsLoaded)
                 ?? throw new InvalidOperationException("No board card to check.");
@@ -1281,6 +1326,7 @@ public sealed partial class MainWindow
             if (cardBorder.BorderThickness.Left != 2) throw new InvalidOperationException($"Selected stroke did not return after focus left the card. cardFocus={card.FocusState} kbd={card.KeyboardFocused} moved={moved} inner={card.Inner?.FocusState}");
             Session.SelectTask(null);
             await Task.Delay(200);
+            await CheckSelectionAsync("board card");
             if (Descendants(SidebarProjects).OfType<ListViewItem>().FirstOrDefault() is { } projectRow)
                 cases.Add(("sidebar project row", projectRow, true, sidebarStops.ToArray()));
             if (Descendants(SidebarNavList).OfType<Button>().FirstOrDefault() is { } navButton)
@@ -1304,6 +1350,10 @@ public sealed partial class MainWindow
                 && Descendants(listHost).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard) is { } row)
                 cases.Add(("list row", row, true, [cardSurface]));
             else throw new InvalidOperationException("No list row to check.");
+
+            await CheckSelectionAsync("list row");
+            Session.SelectTask(null);
+            await Task.Delay(200);
 
             var plain = new[] { Windows.UI.Color.FromArgb(255, 0, 0, 0), Windows.UI.Color.FromArgb(255, 255, 255, 255) };
             foreach (var (name, control, item, surfaces) in cases)

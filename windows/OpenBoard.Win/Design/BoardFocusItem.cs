@@ -19,6 +19,22 @@ public sealed partial class BoardFocusItem : ContentControl
     /// <summary>Run by the UIA Invoke pattern (screen-reader "activate") on a card.</summary>
     public Action? InvokeAction { get; set; }
 
+    /// <summary>Selected card, set by the board's card styling; exposed through the UIA SelectionItem pattern.</summary>
+    public bool IsSelectedItem
+    {
+        get => _isSelectedItem;
+        set
+        {
+            if (_isSelectedItem == value) return;
+            _isSelectedItem = value;
+            if (IsCard && AutomationPeer.ListenerExists(AutomationEvents.PropertyChanged)
+                && FrameworkElementAutomationPeer.FromElement(this) is BoardFocusItemPeer peer)
+                peer.RaisePropertyChangedEvent(Microsoft.UI.Xaml.Automation.SelectionItemPatternIdentifiers.IsSelectedProperty, !value, value);
+        }
+    }
+
+    private bool _isSelectedItem;
+
     public bool IsCard => TaskId != null;
 
     public BoardFocusItem()
@@ -59,13 +75,24 @@ public sealed partial class BoardFocusItem : ContentControl
 
     protected override AutomationPeer OnCreateAutomationPeer() => new BoardFocusItemPeer(this);
 
-    private sealed partial class BoardFocusItemPeer(BoardFocusItem owner) : FrameworkElementAutomationPeer(owner), IInvokeProvider
+    private sealed partial class BoardFocusItemPeer(BoardFocusItem owner) : FrameworkElementAutomationPeer(owner), IInvokeProvider, ISelectionItemProvider
     {
         protected override AutomationControlType GetAutomationControlTypeCore() =>
             owner.IsCard ? AutomationControlType.ListItem : AutomationControlType.Group;
 
         protected override object? GetPatternCore(PatternInterface pattern) =>
-            pattern == PatternInterface.Invoke && owner.IsCard ? this : base.GetPatternCore(pattern);
+            pattern is PatternInterface.Invoke or PatternInterface.SelectionItem && owner.IsCard ? this : base.GetPatternCore(pattern);
+
+        public bool IsSelected => owner.IsSelectedItem;
+
+        public IRawElementProviderSimple? SelectionContainer => null;
+
+        // Selection is single: adding acts as Select; removing is refused, as a single-select list does.
+        public void Select() => Invoke();
+
+        public void AddToSelection() => Invoke();
+
+        public void RemoveFromSelection() => throw new InvalidOperationException("Selection is single; select another card instead.");
 
         public void Invoke()
         {
