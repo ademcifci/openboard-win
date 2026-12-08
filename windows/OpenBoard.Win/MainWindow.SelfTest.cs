@@ -1286,6 +1286,30 @@ public sealed partial class MainWindow
                 var barColor = ((SolidColorBrush)Bar(item).Background).Color;
                 var ratio = OpenBoard.Shell.Contrast.Ratio(barColor.R, barColor.G, barColor.B, ObTheme.CardFill(theme).R, ObTheme.CardFill(theme).G, ObTheme.CardFill(theme).B);
                 if (ratio < 3.0) throw new InvalidOperationException($"{what}: selection bar contrast {ratio:0.00} < 3:1 ({theme}).");
+                // One indicator for programmatic focus too (dialog close, focus restore): stroke hidden, bar kept; pointer keeps the stroke.
+                var away = Descendants(SidebarNavList).OfType<Button>().First();
+                for (var attempt = 0; attempt < 3 && item.FocusState is not (FocusState.Programmatic or FocusState.Keyboard); attempt++)
+                {
+                    away.Focus(FocusState.Programmatic); // focus must leave the item for a new focus state to register
+                    await Task.Delay(150);
+                    item.Focus(FocusState.Programmatic);
+                    await Task.Delay(150);
+                }
+                if (item.FocusState is FocusState.Programmatic or FocusState.Keyboard) // WinUI sometimes reports Pointer for Focus(Programmatic); then there is no ring to test
+                {
+                    if (((Border)item.Content).BorderThickness.Left != 1) throw new InvalidOperationException($"{what}: {item.FocusState} focus still draws the selected stroke (double border).");
+                    if (Bar(item).Visibility != Visibility.Visible) throw new InvalidOperationException($"{what}: bar hidden under {item.FocusState} focus.");
+                    if (item.FocusVisualMargin.Left != -4) throw new InvalidOperationException($"{what}: ring margin {item.FocusVisualMargin.Left}, expected -4.");
+                    away.Focus(FocusState.Programmatic);
+                    await Task.Delay(150);
+                    if (((Border)item.Content).BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: stroke did not return after focus left.");
+                }
+                else Console.WriteLine($"selection ({what}): programmatic focus reported {item.FocusState}; ring check skipped");
+                item.Focus(FocusState.Pointer);
+                await Task.Delay(150);
+                if (((Border)item.Content).BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: pointer focus lost the selected stroke.");
+                item.Inner!.Focus(FocusState.Programmatic);
+                await Task.Delay(150);
                 Session.SelectTask(null);
                 await Task.Delay(400);
                 if (Bar(Find(task.Id)).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: bar still visible after deselect.");

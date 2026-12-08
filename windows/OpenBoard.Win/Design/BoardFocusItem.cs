@@ -48,7 +48,7 @@ public sealed partial class BoardFocusItem : ContentControl
         Padding = new Thickness(0);
     }
 
-    /// <summary>True while this item itself has keyboard focus: the card hides its selected stroke so only the focus ring shows.</summary>
+    /// <summary>True while this item itself has keyboard or programmatic focus (not pointer): the card hides its selected stroke so only the focus ring shows.</summary>
     public bool KeyboardFocused { get; private set; }
 
     /// <summary>Restyles the card when <see cref="KeyboardFocused"/> changes.</summary>
@@ -57,7 +57,7 @@ public sealed partial class BoardFocusItem : ContentControl
     protected override void OnGotFocus(RoutedEventArgs e)
     {
         base.OnGotFocus(e);
-        if (ReferenceEquals(e.OriginalSource, this)) Set(FocusState == FocusState.Keyboard);
+        if (ReferenceEquals(e.OriginalSource, this)) Set(FocusState is FocusState.Keyboard or FocusState.Programmatic); // WinUI draws the ring for programmatic focus after keyboard input too
     }
 
     protected override void OnLostFocus(RoutedEventArgs e)
