@@ -241,7 +241,6 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Style = (Style)Application.Current.Resources["SidebarNavRowStyle"],
-            Margin = new Thickness(0, 2, 0, 0),
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, title.TrimEnd('…'));
         button.Click += async (_, _) => await action();

@@ -21,15 +21,12 @@ public sealed partial class BoardPage
             Style = (Style)Application.Current.Resources["ObButtonChrome"],
             CornerRadius = new CornerRadius(14),
             Foreground = TryBrush("OpenBoardMutedBrush"),
-            Opacity = 0.7,
         };
         var flyout = BuildTaskMenu(task);
         flyout.Opening += (_, _) => RememberMenuOrigin();
         button.Flyout = flyout;
         ToolTipService.SetToolTip(button, "Task actions");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Task actions");
-        button.PointerEntered += (_, _) => button.Opacity = 1;
-        button.PointerExited += (_, _) => button.Opacity = 0.7;
         // Opened from the keyboard, the menu must not select the card (that opens the panel and steals focus),
         // and Esc puts focus back on this button. The menu's actions use the card's own task.
         var byKeyboard = false;

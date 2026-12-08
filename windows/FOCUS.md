@@ -85,3 +85,20 @@ and is at least 3:1 against the card fill. Screen readers get `SelectionItem.IsS
 
 Everything above, including the archived-restore and delete-lane dialogs and the "Counts as" submenu, is driven by
 `CheckBoardFocusAfterCommandsAsync` and `CheckBoardListFocusAfterCommandsAsync`.
+
+## Hover
+
+One fill for every hover: `ObHoverFillBrush` / `ObPressedFillBrush` (`Themes/ControlStyles.xaml`, Light, Dark and HighContrast
+dictionaries; Light/Dark equal `ObTheme.ControlHover` / `ControlPressed`). Buttons overlay it in their templates; cards and list rows
+swap their fill to `ObTheme.CardFillHover` (the same token over the card, opaque). There is no opacity change, lift or shadow movement.
+
+- Hover changes the fill only, so it never hides the selected stroke, the left bar or the focus ring (they are separate from the fill).
+- The `...` button is always visible at full opacity (it is a tab stop for keyboard users), so hover has nothing to reveal.
+- Dialog text fields keep their fill on hover. At rest they have a 1px border (`ObTheme.FieldBorder`, at least 3:1 on the dialog surface); focused,
+  the border becomes the `ObFocusRingBrush` colour at 2px (`DialogChrome.StyleField`), the only focus indicator.
+- Dialog combo boxes: hover and pressed use the shared fill over the field, the border never changes, and WinUI's accent underline is off in every state,
+  so the system focus ring is the single indicator. Done per instance (resources on the control); implicit ComboBox, DropDownButton and ListViewItem styles crash in WinUI 2.7.
+- HighContrast: hover is the system Highlight colour and pressed is Hotlight. Text colour does not swap (templates do not animate foreground), so check it by eye.
+- Sidebar project rows (a `ListView`) still use WinUI's own hover; sidebar nav buttons use the shared token and 4px spacing so rings do not overlap neighbours.
+
+`CheckFocusVisualsAsync` checks the tokens, hover/rest difference, 4.5:1 text on the hover fill, the dialog field focus and rest contrast in both themes.

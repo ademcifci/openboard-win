@@ -965,7 +965,7 @@ public sealed partial class BoardPage : Page, IContentPage
         Shell?.Session.SelectTask(task);
     }
 
-    private void ClearTaskSelection()
+    internal void ClearTaskSelection()
     {
         _selectedTask = null;
         _highlightedTaskId = null;

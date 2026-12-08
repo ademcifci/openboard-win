@@ -34,9 +34,13 @@ public sealed partial class BoardPage
         return bar;
     }
 
+    // Cards under the pointer; a rebuild-safe flag so a restyle (selection, focus) keeps the hover fill.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, object> HoveredCards = new();
+
     private void StyleTaskCard(Border card, bool selected)
     {
-        var fill = ObTheme.Brush(ObTheme.CardFill(BoardChromeTheme));
+        // Hover is a fill change only (shared token): the stroke, selection bar and focus ring are untouched.
+        var fill = ObTheme.Brush(HoveredCards.TryGetValue(card, out _) ? ObTheme.CardFillHover(BoardChromeTheme) : ObTheme.CardFill(BoardChromeTheme));
         var ring = selected && card.Parent is not BoardFocusItem { KeyboardFocused: true }; // keyboard focus ring replaces the selected stroke
         var stroke = ring
             ? (TryBrush("AccentFillColorDefaultBrush") ?? ObTheme.Brush(Color.FromArgb(255, 44, 71, 196)))
@@ -476,10 +480,6 @@ public sealed partial class BoardPage
         menuButton.IsTabStop = false;
         border.Child = new Grid { Children = { BuildCardContent(task), menuButton, CreateSelectionBar(border, pad) } };
         StyleTaskCard(border, task.Id == _highlightedTaskId);
-        border.PointerEntered += (_, _) =>
-            border.Translation = new System.Numerics.Vector3(0, -2, 8);
-        border.PointerExited += (_, _) =>
-            StyleTaskCard(border, task.Id == _highlightedTaskId);
         WireTaskCardInteractions(border, task);
         var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner) };
         item.Restyle = () => StyleTaskCard(border, task.Id == _highlightedTaskId);

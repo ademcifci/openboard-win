@@ -2,12 +2,16 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- Focus ring: one source of truth per theme. The leaf keys (generic.xaml aliases the parents with StaticResource,
+    <!-- Hover/pressed: ObHoverFillBrush / ObPressedFillBrush are the ONE fill for every hover (buttons, cards, rows, combo boxes); Light/Dark
+         values equal ObTheme.ControlHover/ControlPressed (a self-test checks that). No opacity or lift on hover anywhere.
+         Focus ring: one source of truth per theme. The leaf keys (generic.xaml aliases the parents with StaticResource,
          so only leaves reach controls) alias ObFocusRingBrush / ObFocusRingInnerBrush. FocusRing.Apply (code) only
          changes the Color of ObFocusRingBrush when a user's accent is under 3:1 on an app surface.
          Geometry: CONTROLS use FocusVisualMargin -4 (2px gap), ITEMS (cards, rows, lane headers, list items) also -4 (2px gap so focus is not colour alone), but no inner line: one ring. -->
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="ObHoverFillBrush" Color="#1C000000" />
+            <SolidColorBrush x:Key="ObPressedFillBrush" Color="#30000000" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorDark1}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#FFFFFF" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -20,6 +24,8 @@
             <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="ObHoverFillBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="ObPressedFillBrush" Color="#38FFFFFF" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorLight2}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#242329" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -32,6 +38,8 @@
             <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ObHoverFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ObPressedFillBrush" Color="{ThemeResource SystemColorHotlightColor}" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -47,10 +55,6 @@
 
     <SolidColorBrush x:Key="OpenBoardCardSurfaceBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="OpenBoardCardBorderBrush" Color="#33111222" />
-    <SolidColorBrush x:Key="SidebarHoverBrush" Color="#40FFFFFF" />
-    <SolidColorBrush x:Key="SidebarPressedBrush" Color="#55FFFFFF" />
-    <SolidColorBrush x:Key="OpenBoardControlHoverBrush" Color="#12000000" />
-    <SolidColorBrush x:Key="OpenBoardControlPressedBrush" Color="#1E000000" />
 
     <Style x:Key="ObButtonChrome" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
@@ -96,12 +100,12 @@
                         </VisualStateManager.VisualStateGroups>
                         <Border
                             x:Name="Hover"
-                            Background="{StaticResource SidebarHoverBrush}"
+                            Background="{ThemeResource ObHoverFillBrush}"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <Border
                             x:Name="PressedFill"
-                            Background="{StaticResource SidebarPressedBrush}"
+                            Background="{ThemeResource ObPressedFillBrush}"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <ContentPresenter
@@ -155,20 +159,16 @@
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
                                     <Storyboard>
-                                        <DoubleAnimation
-                                            Storyboard.TargetName="Root"
-                                            Storyboard.TargetProperty="Opacity"
-                                            To="0.92"
-                                            Duration="0:0:0.08" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="1" />
+                                        </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <Storyboard>
-                                        <DoubleAnimation
-                                            Storyboard.TargetName="Root"
-                                            Storyboard.TargetProperty="Opacity"
-                                            To="0.82"
-                                            Duration="0:0:0.06" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PressedFill" Storyboard.TargetProperty="Opacity">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="1" />
+                                        </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
@@ -182,6 +182,16 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="Hover"
+                            Background="{ThemeResource ObHoverFillBrush}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Opacity="0" />
+                        <Border
+                            x:Name="PressedFill"
+                            Background="{ThemeResource ObPressedFillBrush}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Opacity="0" />
                         <ContentPresenter
                             Padding="{TemplateBinding Padding}"
                             HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -246,12 +256,12 @@
                         </VisualStateManager.VisualStateGroups>
                         <Border
                             x:Name="Hover"
-                            Background="{StaticResource OpenBoardControlHoverBrush}"
+                            Background="{ThemeResource ObHoverFillBrush}"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <Border
                             x:Name="PressedFill"
-                            Background="{StaticResource OpenBoardControlPressedBrush}"
+                            Background="{ThemeResource ObPressedFillBrush}"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <ContentPresenter

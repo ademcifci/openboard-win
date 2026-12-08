@@ -68,17 +68,23 @@ public static class ObTheme
     public static Color SidebarTintStroke(bool darkSidebar) =>
         darkSidebar ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(96, 255, 255, 255);
 
-    public static Color SidebarTintFillHover(bool darkSidebar) =>
-        darkSidebar ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
-
-    public static Color SidebarTintFillPressed(bool darkSidebar) =>
-        darkSidebar ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255);
-
     public static Color ControlHover(ElementTheme theme) =>
-        IsDark(theme) ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
+        IsDark(theme) ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
 
     public static Color ControlPressed(ElementTheme theme) =>
-        IsDark(theme) ? Color.FromArgb(76, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
+        IsDark(theme) ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
+
+    /// <summary>Card/list-row fill under the pointer: the shared hover fill (ObHoverFillBrush) over the card, opaque.</summary>
+    public static Color CardFillHover(ElementTheme theme) => FocusRing.Over(ControlHover(theme), CardFill(theme));
+
+    /// <summary>Dialog field/combo fill under the pointer or pressed: the shared fill over the field fill, opaque.</summary>
+    public static Color FieldFillHover(ElementTheme theme) => FocusRing.Over(ControlHover(theme), FieldFill(theme));
+
+    public static Color FieldFillPressed(ElementTheme theme) => FocusRing.Over(ControlPressed(theme), FieldFill(theme));
+
+    /// <summary>Resting border of dialog fields: at least 3:1 against both the field fill and the dialog surface (WCAG 1.4.11).</summary>
+    public static Color FieldBorder(ElementTheme theme) =>
+        IsDark(theme) ? Color.FromArgb(255, 142, 141, 152) : Color.FromArgb(255, 118, 118, 128);
 
     private static bool IsSystemDark() => WindowAppearance.SystemIsDark();
 

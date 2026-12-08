@@ -64,8 +64,6 @@ public static class ObChrome
         SetBrush("SidebarSecondaryBrush", ObTheme.SidebarTextSecondary(darkSidebar));
         SetBrush("SidebarSelectionBrush", ObTheme.SidebarTintFill(darkSidebar, selected: true));
         SetBrush("SidebarStrokeBrush", ObTheme.SidebarTintStroke(darkSidebar));
-        SetBrush("SidebarHoverBrush", ObTheme.SidebarTintFillHover(darkSidebar));
-        SetBrush("SidebarPressedBrush", ObTheme.SidebarTintFillPressed(darkSidebar));
 
         if (sidebarGrain is not null)
         {
@@ -94,15 +92,9 @@ public static class ObChrome
             dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(38, 255, 255, 255));
         SetBrush("OpenBoardCardSurfaceBrush", ObTheme.CardFill(theme));
         SetBrush("OpenBoardCardBorderBrush", ObTheme.CardStroke(theme));
-        SetBrush("OpenBoardControlHoverBrush", ObTheme.ControlHover(theme));
-        SetBrush("OpenBoardControlPressedBrush", ObTheme.ControlPressed(theme));
         SetBrush("OpenBoardErrorBrush", dark
             ? Color.FromArgb(255, 255, 180, 171)
             : Color.FromArgb(255, 170, 35, 25));
-        if (!darkSidebar)
-        {
-            SetBrush("SidebarHoverBrush", ObTheme.SidebarTintFillHover(false));
-        }
     }
 
     private static void SetBrush(string key, Color color)

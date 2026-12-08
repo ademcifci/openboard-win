@@ -124,6 +124,9 @@ public sealed partial class BoardPage
 
     private void WireTaskCardInteractions(Border border, TaskSummary task)
     {
+        border.PointerEntered += (_, _) => { HoveredCards.AddOrUpdate(border, border); StyleTaskCard(border, task.Id == _highlightedTaskId); };
+        border.PointerExited += (_, _) => { HoveredCards.Remove(border); StyleTaskCard(border, task.Id == _highlightedTaskId); };
+        border.PointerCanceled += (_, _) => { HoveredCards.Remove(border); StyleTaskCard(border, task.Id == _highlightedTaskId); };
         border.PointerPressed += OnTaskCardPressed;
         border.PointerMoved += OnTaskCardMoved;
         border.PointerReleased += OnTaskCardReleased;

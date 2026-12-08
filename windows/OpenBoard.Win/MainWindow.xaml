@@ -177,7 +177,7 @@
                         MaxHeight="260"
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="SidebarNavList" Margin="4" Spacing="2" />
+                        <StackPanel x:Name="SidebarNavList" Margin="4" Spacing="4" />
                     </ScrollViewer>
 
                     <StackPanel

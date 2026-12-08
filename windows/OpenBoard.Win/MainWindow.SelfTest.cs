@@ -1262,9 +1262,10 @@ public sealed partial class MainWindow
                 var task = (TaskSummary)((Border)FindCard().Content).Tag;
                 var peerOf = (BoardFocusItem i) => (Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider?)Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)
                     .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem);
-                Session.SelectTask(null);
+                Session.SelectTask(null); ActiveBoardPage?.ClearTaskSelection(); // the page highlight can outlive a session already at null
                 await Task.Delay(300);
                 var item = Find(task.Id);
+                for (var i = 0; i < 20 && Bar(item).Visibility != Visibility.Collapsed; i++) { await Task.Delay(150); item = Find(task.Id); } // selection change reaches the page asynchronously
                 if (Bar(item).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: selection bar visible while not selected.");
                 if (peerOf(item) is not { IsSelected: false }) throw new InvalidOperationException($"{what}: SelectionItem missing or IsSelected true while not selected.");
                 Session.SelectTask(task);
@@ -1410,6 +1411,55 @@ public sealed partial class MainWindow
                 }
             }
 
+            // Shared hover/pressed fill, dialog field focus indicator and combo hover, in BOTH themes (static tokens, so it does not depend on the running theme).
+            double Ratio(Windows.UI.Color a, Windows.UI.Color b) => OpenBoard.Shell.Contrast.Ratio(a.R, a.G, a.B, b.R, b.G, b.B);
+            var hoverReport = new List<string>();
+            foreach (var t in new[] { ElementTheme.Light, ElementTheme.Dark })
+            {
+                var dict = FocusRing.FindThemeDictionary(Application.Current.Resources, t.ToString()) ?? throw new InvalidOperationException($"{t}: theme dictionary missing.");
+                if (!dict.TryGetValue("ObHoverFillBrush", out var hb) || hb is not SolidColorBrush hover || !dict.TryGetValue("ObPressedFillBrush", out var pb) || pb is not SolidColorBrush pressed)
+                    throw new InvalidOperationException($"{t}: ObHoverFillBrush / ObPressedFillBrush missing.");
+                if (hover.Color != ObTheme.ControlHover(t) || pressed.Color != ObTheme.ControlPressed(t))
+                    throw new InvalidOperationException($"{t}: hover/pressed tokens {hover.Color}/{pressed.Color} differ from ObTheme.ControlHover/ControlPressed.");
+                var cardRest = ObTheme.CardFill(t);
+                var cardHover = ObTheme.CardFillHover(t);
+                if (cardHover == cardRest) throw new InvalidOperationException($"{t}: card hover fill equals the resting fill.");
+                var text = FocusRing.Over(ObTheme.PageText(t), cardHover);
+                var muted = FocusRing.Over(ObTheme.MutedText(t), cardHover);
+                var textRatio = Ratio(text, cardHover);
+                var mutedRatio = Ratio(muted, cardHover);
+                var pressedText = Ratio(ObTheme.PageText(t), FocusRing.Over(ObTheme.ControlPressed(t), cardRest));
+                if (textRatio < 4.5 || mutedRatio < 4.5 || pressedText < 4.5)
+                    throw new InvalidOperationException($"{t}: text on hover fill {textRatio:0.00}, muted {mutedRatio:0.00}, pressed {pressedText:0.00}; need 4.5:1.");
+                var step = Ratio(cardHover, cardRest);
+                if (step < 1.05) throw new InvalidOperationException($"{t}: hover fill is not distinguishable from rest ({step:0.00}:1).");
+                // Dialog fields: visible rest border, single accent focus indicator, both >= 3:1 on the field fill and the dialog surface.
+                var surface = ObTheme.DialogSurface(t);
+                var fieldFill = ObTheme.DialogFieldFill(t);
+                var box = new TextBox();
+                DialogChrome.StyleField(box, t);
+                var ringColor = (box.Resources["TextControlBorderBrushFocused"] as SolidColorBrush ?? throw new InvalidOperationException($"{t}: field has no focused border brush.")).Color;
+                if (ringColor != FocusRing.RingBrush(t)!.Color) throw new InvalidOperationException($"{t}: field focus colour {ringColor} is not ObFocusRingBrush.");
+                var ringMin = Math.Min(Ratio(ringColor, surface), Ratio(ringColor, fieldFill));
+                var restMin = Math.Min(Ratio(ObTheme.FieldBorder(t), surface), Ratio(ObTheme.FieldBorder(t), fieldFill));
+                if (ringMin < 3.0 || restMin < 3.0) throw new InvalidOperationException($"{t}: field focus {ringMin:0.00}:1 / rest border {restMin:0.00}:1, need 3:1.");
+                var borderless = new TextBox { Tag = DialogChrome.BorderlessTag };
+                DialogChrome.StyleField(borderless, t);
+                if (borderless.Resources["TextControlBorderBrushFocused"] is not SolidColorBrush { } bf || bf.Color != ringColor)
+                    throw new InvalidOperationException($"{t}: borderless field lost its focus indicator.");
+                var combo = new ComboBox();
+                DialogChrome.StyleCombo(combo, t);
+                if (((SolidColorBrush)combo.Resources["ComboBoxBackgroundPointerOver"]).Color != ObTheme.FieldFillHover(t)
+                    || ((SolidColorBrush)combo.Resources["ComboBoxBorderBrushFocused"]).Color != ObTheme.FieldBorder(t))
+                    throw new InvalidOperationException($"{t}: combo box hover/focus resources do not use the shared fill and a ring-only focus.");
+                hoverReport.Add($"{t} text/hover {textRatio:0.0}:1 muted {mutedRatio:0.0}:1 step {step:0.00}:1 field focus {ringMin:0.0}:1 rest {restMin:0.0}:1");
+            }
+            if (FocusRing.FindThemeDictionary(Application.Current.Resources, "HighContrast") is not { } hcDict || !hcDict.ContainsKey("ObHoverFillBrush") || !hcDict.ContainsKey("ObPressedFillBrush"))
+                throw new InvalidOperationException("HighContrast hover/pressed keys missing.");
+            if (card.Inner is { Opacity: not 1.0 }) throw new InvalidOperationException("Task actions button is dimmed (ad-hoc opacity hover).");
+            if (((Border)card.Content).Translation.Y < -1 && !card.IsSelectedItem) throw new InvalidOperationException("Unselected card is lifted.");
+            if (SidebarNavList.Spacing < 4) throw new InvalidOperationException("Sidebar nav spacing is under the 4px the focus ring needs.");
+
             var contrast = FocusRing.Surfaces(theme).Min(u => OpenBoard.Shell.Contrast.Ratio(FocusRing.Pack(ring.Color), u));
             string[] keys = ["ObFocusRingBrush", "ObFocusRingInnerBrush", "SystemControlFocusVisualPrimaryBrush", "SystemControlFocusVisualSecondaryBrush",
                 "ListViewItemFocusVisualPrimaryBrush", "ListViewItemFocusVisualSecondaryBrush", "GridViewItemFocusVisualPrimaryBrush",
@@ -1422,7 +1472,7 @@ public sealed partial class MainWindow
             var dark = FocusRing.FindThemeDictionary(Application.Current.Resources, "Dark");
             if (keys.Any(key => light?.ContainsKey(key) != true || dark?.ContainsKey(key) != true))
                 throw new InvalidOperationException("Light or Dark focus dictionary is missing a key.");
-            return $"Focus visuals ({theme}): {cases.Count} controls checked, ring {ring.Color} (min {contrast:0.0}:1 on app surfaces), all margin -4 (2px gap, not colour alone), items single ring (card drops selected stroke on keyboard focus), system focus visuals on, HighContrast keys present.";
+            return $"Focus visuals ({theme}): {cases.Count} controls checked, ring {ring.Color} (min {contrast:0.0}:1 on app surfaces), all margin -4 (2px gap, not colour alone), items single ring (card drops selected stroke on keyboard focus), system focus visuals on, HighContrast keys present. Hover: " + string.Join("; ", hoverReport) + ".";
         }
         finally
         {
