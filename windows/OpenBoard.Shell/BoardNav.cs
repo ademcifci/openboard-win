@@ -14,7 +14,7 @@ public readonly record struct BoardFocusRequest(BoardFocus Kind, string? LaneId,
 /// <summary>Pure model for roving-focus keyboard navigation of the board (no WinUI types, so it is unit-testable).</summary>
 public static class BoardNav
 {
-    private const int Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, Space = 0x20, Esc = 0x1B, Home = 0x24, End = 0x23;
+    private const int Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, Space = 0x20, Esc = 0x1B, Home = 0x24, End = 0x23, PageUp = 0x21, PageDown = 0x22;
 
     public static (BoardNavAction Action, BoardPos To) Route(IReadOnlyList<int> cardCounts, BoardPos at, bool onInner, int vk, bool ctrl, bool alt, bool shift)
     {
@@ -68,6 +68,37 @@ public static class BoardNav
             Home => (BoardNavAction.Move, Go(lane, 1)),
             End => (BoardNavAction.Move, Go(lane, Math.Max(n, 1))),
             Esc => (BoardNavAction.Move, Go(lane, 0)),
+            _ => none,
+        };
+    }
+
+    /// <summary>List view: one column, so Left/Right are not handled and groups are reached with PageUp/PageDown. Row 0 = group header, 1..n = tasks; there is no Add row.</summary>
+    public static (BoardNavAction Action, BoardPos To) RouteList(IReadOnlyList<int> cardCounts, BoardPos at, bool onInner, int vk, bool ctrl, bool alt, bool shift)
+    {
+        int L = cardCounts.Count;
+        var none = (BoardNavAction.None, at);
+        if (ctrl || alt || shift || L == 0 || at.Lane < 0 || at.Lane >= L) return none;
+        int n = cardCounts[at.Lane], lane = at.Lane, r = at.Row;
+        if (r < 0 || r > n) return none;
+
+        var move = (BoardNavAction.Move, at);
+        if (onInner)
+        {
+            if (vk == Esc) return move;
+            if (vk is not (Up or Down or PageUp or PageDown or Home or End)) return none;
+        }
+
+        (BoardNavAction, BoardPos) Go(int l, int row) => (BoardNavAction.Move, new BoardPos(l, row));
+        return vk switch
+        {
+            Up => r > 0 ? Go(lane, r - 1) : lane > 0 ? Go(lane - 1, cardCounts[lane - 1]) : move,
+            Down => r < n ? Go(lane, r + 1) : lane < L - 1 ? Go(lane + 1, 0) : move,
+            Home => Go(0, 0),
+            End => Go(L - 1, cardCounts[L - 1]),
+            PageDown => lane < L - 1 ? Go(lane + 1, 0) : move,
+            PageUp => r > 0 ? Go(lane, 0) : lane > 0 ? Go(lane - 1, 0) : move,
+            Enter or Space => r > 0 ? (BoardNavAction.Open, at) : n > 0 ? Go(lane, 1) : move,
+            Esc => r > 0 ? Go(lane, 0) : none,
             _ => none,
         };
     }

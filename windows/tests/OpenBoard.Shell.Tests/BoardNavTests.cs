@@ -170,6 +170,118 @@ public sealed class BoardNavTests
     [Fact] public void Plan_leave_of_other_card_keeps_origin() => Assert.Equal(new BoardFocusRequest(BoardFocus.Keep, "a", "t2", new BoardPos(0, 2)), BoardNav.Plan(BoardFocus.Leave, "t3", "a", Origin));
     [Fact] public void Plan_keep_carries_origin() => Assert.Equal(new BoardFocusRequest(BoardFocus.Keep, "a", "t2", new BoardPos(0, 2)), BoardNav.Plan(BoardFocus.Keep, "t4", "b", Origin));
 
+    // List view
+    private const int PgUp = 0x21, PgDn = 0x22;
+    private static readonly int[] ListCounts = { 2, 0, 3, 0 }; // groups 1 and 3 are empty, last group empty
+
+    private static (BoardNavAction, BoardPos) RL(int lane, int row, int vk, bool onInner = false, int[]? counts = null,
+        bool ctrl = false, bool alt = false, bool shift = false) =>
+        BoardNav.RouteList(counts ?? ListCounts, new BoardPos(lane, row), onInner, vk, ctrl, alt, shift);
+
+    [Theory]
+    [InlineData(0, 0, Down, 0, 1)]
+    [InlineData(0, 2, Down, 1, 0)]  // last row -> next header
+    [InlineData(1, 0, Down, 2, 0)]  // empty group -> next header
+    [InlineData(3, 0, Down, 3, 0)]  // very end stays
+    [InlineData(2, 3, Down, 3, 0)]
+    [InlineData(0, 2, Up, 0, 1)]
+    [InlineData(0, 1, Up, 0, 0)]
+    [InlineData(2, 0, Up, 1, 0)]    // previous group empty -> its header
+    [InlineData(1, 0, Up, 0, 2)]    // previous group's last row
+    [InlineData(0, 0, Up, 0, 0)]    // start stays
+    [InlineData(2, 2, Home, 0, 0)]
+    [InlineData(0, 0, Home, 0, 0)]
+    [InlineData(0, 1, End, 3, 0)]   // empty last group -> its header
+    [InlineData(3, 0, End, 3, 0)]
+    [InlineData(0, 0, PgDn, 1, 0)]
+    [InlineData(0, 2, PgDn, 1, 0)]
+    [InlineData(2, 2, PgDn, 3, 0)]
+    [InlineData(3, 0, PgDn, 3, 0)]  // last group stays
+    [InlineData(2, 2, PgUp, 2, 0)]  // row -> own header
+    [InlineData(2, 0, PgUp, 1, 0)]  // header -> previous header
+    [InlineData(0, 0, PgUp, 0, 0)]  // first group stays
+    [InlineData(0, 0, Enter, 0, 1)]
+    [InlineData(0, 0, Space, 0, 1)]
+    [InlineData(1, 0, Enter, 1, 0)] // empty group
+    [InlineData(1, 0, Space, 1, 0)]
+    [InlineData(0, 2, Esc, 0, 0)]
+    public void List_moves(int lane, int row, int vk, int toLane, int toRow) =>
+        Assert.Equal((BoardNavAction.Move, new BoardPos(toLane, toRow)), RL(lane, row, vk));
+
+    [Theory]
+    [InlineData(Enter)]
+    [InlineData(Space)]
+    public void List_row_enter_space_open(int vk) => Assert.Equal((BoardNavAction.Open, new BoardPos(2, 2)), RL(2, 2, vk));
+
+    [Theory]
+    [InlineData(0, 0, Esc)]
+    [InlineData(1, 0, Esc)]
+    [InlineData(0, 1, Left)]
+    [InlineData(0, 0, Right)]
+    [InlineData(2, 2, Left)]
+    [InlineData(2, 0, Right)]
+    [InlineData(0, 1, 0x41)]
+    public void List_none(int lane, int row, int vk) => Assert.Equal((BoardNavAction.None, new BoardPos(lane, row)), RL(lane, row, vk));
+
+    [Fact] public void List_inner_escape_returns_to_row() => Assert.Equal((BoardNavAction.Move, new BoardPos(2, 2)), RL(2, 2, Esc, onInner: true));
+    [Theory]
+    [InlineData(Down, 2, 3)]
+    [InlineData(Up, 2, 1)]
+    [InlineData(PgUp, 2, 0)]
+    [InlineData(PgDn, 3, 0)]
+    [InlineData(Home, 0, 0)]
+    [InlineData(End, 3, 0)]
+    public void List_inner_arrows_act_as_from_row(int vk, int toLane, int toRow) =>
+        Assert.Equal((BoardNavAction.Move, new BoardPos(toLane, toRow)), RL(2, 2, vk, onInner: true));
+    [Theory]
+    [InlineData(Enter)]
+    [InlineData(Space)]
+    [InlineData(Left)]
+    [InlineData(Right)]
+    public void List_inner_other_keys_none(int vk) => Assert.Equal((BoardNavAction.None, new BoardPos(2, 2)), RL(2, 2, vk, onInner: true));
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void List_modifiers_none(bool ctrl, bool alt, bool shift) =>
+        Assert.Equal((BoardNavAction.None, new BoardPos(0, 1)), RL(0, 1, Down, ctrl: ctrl, alt: alt, shift: shift));
+
+    [Fact] public void List_empty_is_none() => Assert.Equal((BoardNavAction.None, new BoardPos(0, 0)), RL(0, 0, Down, counts: Array.Empty<int>()));
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(-1, 0)]
+    [InlineData(0, 3)]  // n+1 is never valid
+    [InlineData(1, 1)]
+    [InlineData(0, -1)]
+    public void List_bad_position_is_none(int lane, int row) => Assert.Equal((BoardNavAction.None, new BoardPos(lane, row)), RL(lane, row, Down));
+
+    [Fact]
+    public void List_every_position_and_key_stays_valid()
+    {
+        int[] keys = { Left, Up, Right, Down, Enter, Space, Esc, Home, End, PgUp, PgDn, 0x41 };
+        for (int l = 0; l < ListCounts.Length; l++)
+            for (int r = 0; r <= ListCounts[l]; r++)
+                foreach (var vk in keys)
+                    foreach (var inner in new[] { false, true })
+                    {
+                        var (a, to) = RL(l, r, vk, inner);
+                        Assert.InRange(to.Lane, 0, ListCounts.Length - 1);
+                        Assert.InRange(to.Row, 0, ListCounts[to.Lane]);
+                        if (a == BoardNavAction.None || a == BoardNavAction.Open) Assert.Equal(new BoardPos(l, r), to);
+                    }
+    }
+
+    private static readonly IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)> ListBoard =
+        Lanes(("g1", new[] { "t1" }), ("g2", new[] { "t2", "t3" }), ("g3", new[] { "t4" }));
+
+    [Fact] public void List_leave_only_task_group_gone_goes_to_header_at_same_index() =>
+        Assert.Equal(new BoardPos(1, 0), Resolve(BoardFocus.Leave, "gx", "x", new BoardPos(1, 1), ListBoard));
+    [Fact] public void List_leave_only_task_last_group_gone_goes_to_last_group() =>
+        Assert.Equal(new BoardPos(2, 0), Resolve(BoardFocus.Leave, "gx", "x", new BoardPos(3, 1), ListBoard));
+    [Fact] public void List_show_new_task_finds_row_in_group() => Assert.Equal(new BoardPos(1, 2), Resolve(BoardFocus.Show, "g2", "t3", default, ListBoard));
+    [Fact] public void List_keep_follows_task_moved_to_other_group() => Assert.Equal(new BoardPos(2, 1), Resolve(BoardFocus.Keep, "g1", "t4", new BoardPos(0, 1), ListBoard));
+
     // Names
     [Fact] public void CardName_full() => Assert.Equal("WEB-12, Fix login, High, due 2026-12-10, bug", BoardNav.CardName("WEB-12", "Fix login", "high", "2026-12-10", new[] { "bug" }));
     [Fact] public void CardName_priority_none() => Assert.Equal("W-1, T, due 2026-01-01", BoardNav.CardName("W-1", "T", "None", "2026-01-01", Array.Empty<string>()));
