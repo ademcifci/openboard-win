@@ -61,5 +61,5 @@ the menu is remembered when the flyout opens (`RememberMenuOrigin`, valid for 2 
 
 ## Not covered
 
-List layout (no roving focus yet), the archived-restore and delete-lane dialogs in the self-test (they need real
-input), and the "Counts as" submenu.
+List layout (no roving focus yet). Everything else above, including the archived-restore and delete-lane dialogs and the
+"Counts as" submenu, is driven by `CheckBoardFocusAfterCommandsAsync`.

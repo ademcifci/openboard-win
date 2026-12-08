@@ -1889,7 +1889,7 @@ public sealed partial class MainWindow
             await ExpectHeaderAsync(addedLane, "Add lane");
 
             // 9. Lane header menu: Move right and Rename keep focus on that header.
-            async Task LaneMenuAsync(string laneId, string text)
+            async Task LaneMenuAsync(string laneId, string text, string? sub = null)
             {
                 var header = Header(laneId);
                 await FocusAsync(CardIds(laneId)[0]);
@@ -1899,7 +1899,8 @@ public sealed partial class MainWindow
                 var menu = (MenuFlyout)header.ContextFlyout;
                 menu.ShowAt(header);
                 await Task.Delay(300);
-                Invoke(menu.Items.OfType<MenuFlyoutItem>().First(i => i.Text == text));
+                var items = sub is null ? menu.Items : menu.Items.OfType<MenuFlyoutSubItem>().First(s => s.Text == sub).Items;
+                Invoke(items.OfType<MenuFlyoutItem>().First(i => i.Text == text));
             }
 
             await LaneMenuAsync(L1, "Move right");
@@ -1945,7 +1946,47 @@ public sealed partial class MainWindow
             await Task.Delay(400);
             if (!ReferenceEquals(Focused(), titleBox)) throw new InvalidOperationException($"Expired request moved focus to {Describe(Focused())}.");
             ExpectNotLost("Expired request", allowPanel: true);
-            return $"Board focus after commands: delete (key, confirmed, panel, palette, card menu), mark done, archive, pickers, lane nudge, add (composer, dialog, lane), lane header menu, dialog return, no stealing, and expired requests verified ({clock.Elapsed.TotalSeconds:0} s).";
+
+            // 13. Archived-restore: archive from the card menu, restore through the dialog; focus lands on the restored card.
+            Session.SelectTask(null); ResetInspectorDirty(); await Task.Delay(300);
+            AppPreferences.ConfirmDeletes = false;
+            ids = await SeedAsync(L1, 3);
+            var archivedId = ids[1];
+            var archivedTitle = (await StoredAsync(archivedId)).Title;
+            Choose(await OpenCardMenuAsync(archivedId), "Archive");
+            await ExpectCardAsync(ids[2], "Archive before restore");
+            var restoring = ShowArchivedTasksForActiveProjectAsync();
+            var archivedDialog = await WaitDialogAsync<ArchivedTasksDialog>();
+            var archivedList = Descendants(archivedDialog).OfType<ListView>().First();
+            var row = -1;
+            for (var i = 0; i < 40 && row < 0; i++)
+            {
+                await Task.Delay(100);
+                row = archivedList.Items.Select(item => item.ToString() ?? "").ToList().FindIndex(text => text.Contains(archivedTitle));
+            }
+
+            if (row < 0) throw new InvalidOperationException("The archived task did not appear in the archived dialog.");
+            archivedList.SelectedIndex = row;
+            await PressDialogAsync("Restore");
+            await restoring;
+            await ExpectCardAsync(archivedId, "Restore from the archived dialog");
+
+            // 14. Counts as: the lane header keeps focus (reached with Esc from a card).
+            await LaneMenuAsync(L1, "To do", "Counts as");
+            for (var i = 0; i < 40 && (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Lanes.First(l => l.Id == L1).Status != "todo"; i++) await Task.Delay(100);
+            await Task.Delay(400);
+            await ExpectHeaderAsync(L1, "Lane Counts as");
+
+            // 15. Delete lane (empty of the focus target): focus goes to the neighbouring header at the same position.
+            var headerOrder = Items().Where(f => !f.IsCard).Select(f => f.LaneId!).ToList();
+            var at = headerOrder.IndexOf(L2);
+            headerOrder.RemoveAt(at);
+            var neighbour = headerOrder[Math.Min(at, headerOrder.Count - 1)];
+            var deletingLane = LaneMenuAsync(L2, "Delete lane…");
+            await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete"); await deletingLane;
+            for (var i = 0; i < 40 && Items().Any(f => !f.IsCard && f.LaneId == L2); i++) await Task.Delay(100);
+            await ExpectHeaderAsync(neighbour, "Delete lane");
+            return $"Board focus after commands: delete (key, confirmed, panel, palette, card menu), mark done, archive, pickers, lane nudge, add (composer, dialog, lane), lane header menu, archived restore, lane delete, counts as, dialog return, no stealing, and expired requests verified ({clock.Elapsed.TotalSeconds:0} s).";
         }
         finally
         {
