@@ -49,7 +49,7 @@ Deleting a lane falls back to the neighbouring lane's header.
 | Call sites | `MainWindow.Tasks.cs`, `BoardPage.xaml.cs`, `BoardPage.Menu.cs`, `MainWindow.Dialogs.cs` | `CheckBoardFocusAfterCommandsAsync` |
 
 Flyouts: a command started from a card or lane menu would find focus inside the popup, so the board item that opened
-the menu is remembered when the flyout opens (`RememberMenuOrigin`, valid for 2 s).
+the menu is remembered when the flyout opens (`RememberMenuOrigin`, valid for 2 s and only while focus is in the menu or lost, not in the task panel or a text box).
 
 ## Checklist for a new command
 
@@ -59,7 +59,15 @@ the menu is remembered when the flyout opens (`RememberMenuOrigin`, valid for 2 
    and that focus is not on the menu bar. Add policy cases to `BoardNavTests` if the rule is new.
 4. Add a `win-keys` step only if the real-key path differs from what the self-test drives.
 
+## List layout
+
+The list uses the same requests: rows and group headers are the focus items (header row 0, tasks 1..n, no Add row).
+An emptied group is not drawn, so deleting its only row lands on the next group's header, or the last group's.
+Switching layout keeps focus on the same task (captured before the hosts' Visibility changes); a position the new layout
+lacks (the Kanban Add row) falls back to that lane's header; with focus off the board only the roving stop follows.
+`CheckBoardListFocusAfterCommandsAsync` drives it.
+
 ## Not covered
 
-List layout (no roving focus yet). Everything else above, including the archived-restore and delete-lane dialogs and the
-"Counts as" submenu, is driven by `CheckBoardFocusAfterCommandsAsync`.
+Everything above, including the archived-restore and delete-lane dialogs and the "Counts as" submenu, is driven by
+`CheckBoardFocusAfterCommandsAsync` and `CheckBoardListFocusAfterCommandsAsync`.

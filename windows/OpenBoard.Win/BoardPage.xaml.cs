@@ -99,7 +99,8 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void OnSessionBoardUpdated(BoardSnapshot board)
     {
-        if (_args is null || board.DataVersion == _lastDataVersion)
+        // Same version with a focus request waiting: the store poll can draw this board first; draw again to place focus.
+        if (_args is null || (board.DataVersion == _lastDataVersion && _pending is null))
         {
             return;
         }
@@ -466,10 +467,10 @@ public sealed partial class BoardPage : Page, IContentPage
         }
     }
 
-    private void RenderLanes(BoardSnapshot board)
+    private void RenderLanes(BoardSnapshot board, NavFocus? saved = null)
     {
         ClearDragVisuals();
-        var saved = CaptureNavFocus();
+        saved ??= CaptureNavFocus();
         LanesHost.Children.Clear();
         _laneStacks.Clear();
         _navItems.Clear();
@@ -1232,6 +1233,8 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void RenderBoardView(BoardSnapshot board)
     {
+        // Before any Visibility change: collapsing the host that holds focus throws focus away.
+        var saved = CaptureNavFocus();
         ShowScopeFilterStatus();
         var visibleCount = VisibleTasks(board).Count();
         UpdateEmptyState(board, visibleCount);
@@ -1240,14 +1243,14 @@ public sealed partial class BoardPage : Page, IContentPage
             LanesHost.Visibility = Visibility.Collapsed;
             ListHost.Visibility = Visibility.Visible;
             BoardScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            RenderList(board);
+            RenderList(board, saved);
         }
         else
         {
             LanesHost.Visibility = Visibility.Visible;
             ListHost.Visibility = Visibility.Collapsed;
             BoardScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            RenderLanes(board);
+            RenderLanes(board, saved);
         }
 
         RebuildVisibleTaskOrder(board);
@@ -1286,10 +1289,10 @@ public sealed partial class BoardPage : Page, IContentPage
         EmptyStateAddButton.Visibility = filtered ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void RenderList(BoardSnapshot board)
+    private void RenderList(BoardSnapshot board, NavFocus? saved = null)
     {
         ClearDragVisuals();
-        var saved = CaptureNavFocus();
+        saved ??= CaptureNavFocus();
         ListHost.Children.Clear();
         _laneStacks.Clear();
         _navItems.Clear();

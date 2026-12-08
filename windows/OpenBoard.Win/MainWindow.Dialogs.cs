@@ -310,7 +310,8 @@ public sealed partial class MainWindow
             case "tab-labels": SwitchTab(ProjectPageTab.Labels); break;
             case "layout-kanban":
             case "layout-list":
-                SwitchTab(ProjectPageTab.Board);
+                // Re-navigating rebuilds the board page and drops focus (the task panel's title box, say).
+                if (ShellNav.ActiveTab != ProjectPageTab.Board) SwitchTab(ProjectPageTab.Board);
                 Session.SetBoardDisplay(id == "layout-list", Session.BoardFilter);
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;

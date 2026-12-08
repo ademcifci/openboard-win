@@ -99,6 +99,9 @@ public sealed partial class BoardPage
         if (!TryFocusedPos(out var pos, out var onInner))
         {
             if (_menuFrom is not { } m || Environment.TickCount64 > m.Until) return null;
+            // The menu stands in for focus only while focus is in it or lost, not once the user is typing or in the task panel.
+            var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+            if (focused is TextBox or RichEditBox or ComboBox || (focused is not null && Shell?.IsInTaskPanel(focused) == true)) return null;
             _originState = m.State;
             return m.Origin;
         }
@@ -137,10 +140,13 @@ public sealed partial class BoardPage
     private void RestoreNavFocus(NavFocus saved)
     {
         var lanes = _navLanes.Select(l => (l.LaneId, l.TaskIds)).ToList();
+        // A position this layout lacks (the Kanban Add row in the list) falls back to its lane's header.
+        BoardPos Existing(BoardPos p) => _navItems.ContainsKey(p) ? p : p with { Row = 0 };
         if (_pending is { } pending)
         {
             _pending = null;
-            if (Environment.TickCount64 <= pending.Until && BoardNav.Resolve(lanes, pending.Req) is { } to && _navItems.TryGetValue(to, out var item))
+            if (Environment.TickCount64 <= pending.Until && BoardNav.Resolve(lanes, pending.Req) is { } resolved
+                && Existing(resolved) is var to && _navItems.TryGetValue(to, out var item))
             {
                 SetRoving(to);
                 var want = pending.Req.Kind == BoardFocus.Keep && saved.OnInner && item.Inner is not null ? item.Inner : item.Item;
@@ -153,7 +159,7 @@ public sealed partial class BoardPage
             }
         }
 
-        var pos = BoardNav.Restore(lanes, saved.LaneId, saved.TaskId, saved.Pos) ?? new BoardPos(0, 0);
+        var pos = Existing(BoardNav.Restore(lanes, saved.LaneId, saved.TaskId, saved.Pos) ?? new BoardPos(0, 0));
         SetRoving(pos);
         if (!saved.OnBoard || !_navItems.TryGetValue(pos, out var target)) return;
         var control = saved.OnInner && target.Inner is not null ? target.Inner : target.Item;
