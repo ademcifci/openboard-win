@@ -726,6 +726,7 @@ public sealed partial class BoardPage : Page, IContentPage
     private void AttachLaneHeaderMenu(UIElement host, LaneSummary lane)
     {
         var flyout = new MenuFlyout();
+        flyout.Opening += (_, _) => RememberMenuOrigin();
         var rename = new MenuFlyoutItem { Text = "Rename…" };
         rename.Click += async (_, _) => await RenameLaneAsync(lane);
         flyout.Items.Add(rename);

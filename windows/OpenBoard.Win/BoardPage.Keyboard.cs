@@ -87,9 +87,22 @@ public sealed partial class BoardPage
     // shortcut: one remembered state, so two overlapping commands share the latest; fine for one user.
     private FocusState _originState = FocusState.Programmatic;
 
+    // Focus sits in the popup while a card or lane menu is open, so the menu remembers the item it opened from.
+    // shortcut: a fixed 2 s window rather than tracking the menu's close; fine since commands read it at their start.
+    private (BoardFocusRequest Origin, FocusState State, long Until)? _menuFrom;
+
+    internal void RememberMenuOrigin() =>
+        _menuFrom = FocusOrigin() is { } o ? (o, _originState, Environment.TickCount64 + 2000) : null;
+
     internal BoardFocusRequest? FocusOrigin()
     {
-        if (!TryFocusedPos(out var pos, out var onInner)) return null;
+        if (!TryFocusedPos(out var pos, out var onInner))
+        {
+            if (_menuFrom is not { } m || Environment.TickCount64 > m.Until) return null;
+            _originState = m.State;
+            return m.Origin;
+        }
+
         var own = (onInner ? _navItems[pos].Inner! : _navItems[pos].Item).FocusState;
         _originState = own != FocusState.Unfocused ? own : FocusState.Programmatic;
         return new BoardFocusRequest(BoardFocus.Keep, NavIds(pos).LaneId, NavIds(pos).TaskId, pos);

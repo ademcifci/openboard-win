@@ -24,6 +24,7 @@ public sealed partial class BoardPage
             Opacity = 0.7,
         };
         var flyout = BuildTaskMenu(task);
+        flyout.Opening += (_, _) => RememberMenuOrigin();
         button.Flyout = flyout;
         ToolTipService.SetToolTip(button, "Task actions");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Task actions");

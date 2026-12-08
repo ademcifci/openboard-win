@@ -1252,6 +1252,82 @@ try {
         }
     }
 
+    # Focus must land somewhere logical after a command changes the board (windows/FOCUS.md).
+    Step "Board focus: deleting a card with the confirm dialog moves focus to the next card" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        New-KbTasks
+        try {
+            '{"ConfirmDeletes":true}' | Set-Content -Encoding utf8 $confirmPath
+            Focus-KbCard "Kb B" | Out-Null
+            Send "{DELETE}"
+            if (-not (Find-TextContains "permanently" 4000)) { throw "No delete confirmation appeared." }
+            Send "{ENTER}"
+            Start-Sleep -Milliseconds 800
+            Wait-ForFocusClass "BoardCard" "Kb C" | Out-Null
+        }
+        finally {
+            '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+            Dismiss-Overlays
+            Remove-KbTasks
+        }
+    }
+
+    Step "Board focus: deleting from the card ... menu moves focus to the next card" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        New-KbTasks
+        try {
+            '{"ConfirmDeletes":true}' | Set-Content -Encoding utf8 $confirmPath
+            Focus-KbCard "Kb B" | Out-Null
+            Send "{TAB}"
+            Wait-ForFocusClass "" "Task actions" | Out-Null
+            Send "{ENTER}"
+            $item = Find-NameContains "Delete task" 3000
+            if (-not $item) { throw "Delete task menu item not found." }
+            $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            if (-not (Find-TextContains "permanently" 4000)) { throw "No delete confirmation appeared." }
+            Send "{ENTER}"
+            Start-Sleep -Milliseconds 800
+            Wait-ForFocusClass "BoardCard" "Kb C" | Out-Null
+        }
+        finally {
+            '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+            Dismiss-Overlays
+            Remove-KbTasks
+        }
+    }
+
+    Step "Board focus: adding from a lane's Add row focuses the new card" {
+        New-KbTasks
+        try {
+            Focus-KbCard "Kb C" | Out-Null
+            Send "{DOWN}"
+            Wait-ForFocusClass "" "Add work item" | Out-Null
+            Send "{ENTER}"
+            Send "Kb Z"
+            Send "{ENTER}"
+            Start-Sleep -Milliseconds 800
+            Wait-ForFocusClass "BoardCard" "Kb Z" | Out-Null
+        }
+        finally { Remove-KbTasks }
+    }
+
+    Step "Board focus: Ctrl+N focuses the new card" {
+        New-KbTasks
+        try {
+            Focus-KbCard "Kb A" | Out-Null
+            Send "^n"
+            if (-not (Find-Text "New task" 5000)) { throw "New task dialog did not open." }
+            $titleBox = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Title")))
+            if (-not $titleBox) { throw "New task title field not found." }
+            $titleBox.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Kb N")
+            Send "{ENTER}"
+            Start-Sleep -Milliseconds 1200
+            Wait-ForFocusClass "BoardCard" "Kb N" | Out-Null
+        }
+        finally { Remove-KbTasks }
+    }
+
     Step "Ctrl+backtick toggles the sidebar" {
         Ensure-BoardOpen
         if (-not (Find-Text "Home" 3000)) { throw "Sidebar navigation was not visible before toggling." }

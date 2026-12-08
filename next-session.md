@@ -39,6 +39,8 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1, publishe
 
 **Dropped, do not resume unless the user asks:** styling Markdown in place while typing (Obsidian-style) on a `RichEditBox` with Markdig. It worked for the round trip, hidden markers, undo (own stack; the control's records every formatting pass) and typing (3-4 ms a character), but the first styling of a 2,000-line note took 20 s or more because each formatting call costs about 1 ms. If revisited: skip styling above about 300 lines, use fewer calls (one pre-built format per run), and look at it on screen first.
 
+- **Focus after commands** (`windows/FOCUS.md`): delete/archive/done send focus to the next card in the lane, else the previous, else the header; add/restore/new lane focus the new item; keyboard-opened `...` menu no longer opens the panel and Esc returns to the button. Policy in `BoardNav.Plan/Resolve` (unit tested); `CheckBoardFocusAfterCommandsAsync` self-test; four real-key `Board focus` steps in `win-keys` not yet run. Not covered: list layout, archived-restore and delete-lane dialogs, Counts-as submenu.
+
 ## Decisions and open items from the comparison with the other Windows ports
 
 - Skipped on purpose: the `winapp ui` CLI (click, drag and send-keys use real input on WinUI); Ctrl+Tab; `%APPDATA%` for data (we keep `%LOCALAPPDATA%`).

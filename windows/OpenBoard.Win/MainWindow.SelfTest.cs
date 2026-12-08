@@ -113,6 +113,9 @@ public sealed partial class MainWindow
                     var boardFocusResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
                         ? await CheckBoardFocusMechanismAsync() : "Board focus mechanism: skipped.";
+                    var boardCommandFocusResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
+                        && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
+                        ? await CheckBoardFocusAfterCommandsAsync() : "Board focus after commands: skipped.";
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -127,7 +130,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -1603,6 +1606,365 @@ public sealed partial class MainWindow
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
                 catch { } // already deleted by the check
             }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+        }
+    }
+
+    /// <summary>Where focus lands after each board command (delete, done, archive, add, lanes, pickers, dialogs): exact target, never lost.</summary>
+    private async Task<string> CheckBoardFocusAfterCommandsAsync()
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the command focus check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var created = new List<string>();
+        var lanesMade = new List<string>();
+        var previousDialog = AppPreferences.OpenTaskInDialog;
+        var previousConfirm = AppPreferences.ConfirmDeletes;
+        AppPreferences.OpenTaskInDialog = false;
+        Session.SelectTask(null);
+        ResetInspectorDirty();
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var lane0 = board.Lanes[0].Id;
+        try
+        {
+            string L1 = "", L2 = "";
+            foreach (var name in new[] { "L1", "L2" })
+            {
+                board = await Task.Run(() => StoreClient.CreateLane(_storePath, project.Id, $"AF {name} {suffix}", "doing"));
+                var id = board.Lanes.Single(l => l.Name == $"AF {name} {suffix}").Id;
+                lanesMade.Add(id);
+                if (name == "L1") L1 = id; else L2 = id;
+            }
+
+            Session.SetBoard(board);
+            await Task.Delay(500);
+            var lanesHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
+            List<BoardFocusItem> Items() => Descendants(lanesHost).OfType<BoardFocusItem>().ToList();
+            List<string> CardIds(string laneId) => Items().Where(i => i.IsCard && i.LaneId == laneId).Select(i => i.TaskId!).ToList();
+            BoardFocusItem? Card(string id) => Items().FirstOrDefault(i => i.IsCard && i.TaskId == id);
+            BoardFocusItem Header(string laneId) => Items().First(i => !i.IsCard && i.LaneId == laneId);
+            object? Focused() => FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            string Describe(object? f) => $"{f?.GetType().Name} '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f as DependencyObject)}'";
+            async Task<TaskSummary> StoredAsync(string id) =>
+                (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.First(t => t.Id == id);
+
+            // Fails when focus fell off the board: nowhere, the menu bar, the title bar, or any other chrome.
+            void ExpectNotLost(string what, bool allowPanel = false)
+            {
+                var f = Focused() as DependencyObject;
+                if (f is null or MenuBarItem or TitleBar || !(MainWindow.IsInside(f, lanesHost) || (allowPanel && IsInTaskPanel(f))))
+                    throw new InvalidOperationException($"{what}: focus was lost to {Describe(f)}.");
+            }
+
+            // innerOk: the card's own "..." button counts as the card (a picker chosen from that button keeps focus there).
+            async Task ExpectAsync(Func<BoardFocusItem, bool> match, string target, string what, bool innerOk = false)
+            {
+                BoardFocusItem? Current() => Focused() as BoardFocusItem ?? (innerOk ? Items().FirstOrDefault(i => ReferenceEquals(i.Inner, Focused())) : null);
+                for (var i = 0; i < 40 && !(Current() is { } f0 && match(f0)); i++) await Task.Delay(50);
+                ExpectNotLost(what);
+                if (!(Current() is { } f && match(f)))
+                    throw new InvalidOperationException($"{what}: expected {target}, focus is on {Describe(Focused())} (id {(Focused() as BoardFocusItem)?.TaskId}); board cards [{string.Join(", ", Items().Where(i => i.IsCard).Select(i => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(i)))}] expected [{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Card(target.Replace("card ", "")))}].");
+            }
+
+            Task ExpectCardAsync(string id, string what, string? laneId = null, bool innerOk = false) =>
+                ExpectAsync(f => f.IsCard && f.TaskId == id && (laneId is null || f.LaneId == laneId), $"card {id}", what, innerOk);
+            Task ExpectHeaderAsync(string laneId, string what) =>
+                ExpectAsync(f => !f.IsCard && f.LaneId == laneId, $"header of lane {laneId}", what);
+
+            async Task<List<string>> SeedAsync(string laneId, int count)
+            {
+                board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+                foreach (var old in board.Tasks.Where(t => t.LaneId == laneId).ToList())
+                    board = await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, old.Id));
+                for (var i = 0; i < count; i++)
+                {
+                    var title = $"AF {created.Count} {suffix}";
+                    board = await Task.Run(() => StoreClient.CreateTask(_storePath, laneId, title));
+                    created.Add(board.Tasks.Single(t => t.Title == title).Id);
+                }
+
+                Session.SetBoard(board);
+                await Task.Delay(400);
+                var ids = CardIds(laneId);
+                if (ids.Count != count) throw new InvalidOperationException($"Seeded {count} cards, board shows {ids.Count}.");
+                return ids;
+            }
+
+            async Task FocusAsync(string id)
+            {
+                page.FocusTaskForReturn(id);
+                await Task.Delay(80);
+                if (page.KeyboardFocusedTask?.Id != id) throw new InvalidOperationException($"{id} did not get keyboard focus.");
+            }
+
+            static void Invoke(FrameworkElement element)
+            {
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(element);
+                if (peer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider invoke) invoke.Invoke();
+                else if (peer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle) is Microsoft.UI.Xaml.Automation.Provider.IToggleProvider toggle) toggle.Toggle();
+                else throw new InvalidOperationException($"{element.GetType().Name} cannot be invoked.");
+            }
+
+            // Presses a button of the open modal (by its text) and returns the dialog it belonged to.
+            async Task PressDialogAsync(string label)
+            {
+                Button? button = null;
+                for (var i = 0; i < 60 && button is null; i++)
+                {
+                    await Task.Delay(100);
+                    button = ShellDialogs.OpenDialog is { } d ? Descendants(d).OfType<Button>().FirstOrDefault(b => b.Content as string == label && b.IsLoaded) : null;
+                }
+
+                Invoke(button ?? throw new InvalidOperationException($"Dialog button '{label}' did not appear."));
+            }
+
+            async Task<T> WaitDialogAsync<T>(string detail = "") where T : ContentDialog
+            {
+                for (var i = 0; i < 60; i++)
+                {
+                    if (ShellDialogs.OpenDialog is T d && d.IsLoaded) { await Task.Delay(300); return d; }
+                    await Task.Delay(100);
+                }
+
+                throw new InvalidOperationException($"{typeof(T).Name} did not open. {detail}");
+            }
+
+            // The card's "..." button the way a keyboard user presses it; returns the opened menu.
+            async Task<MenuFlyout> OpenCardMenuAsync(string id)
+            {
+                var button = (Button)Card(id)!.Inner!;
+                button.Focus(FocusState.Keyboard);
+                await Task.Delay(80);
+                Invoke(button);
+                await Task.Delay(300);
+                return (MenuFlyout)button.Flyout;
+            }
+
+            void Choose(MenuFlyout menu, string text, string? sub = null)
+            {
+                var items = sub is null ? menu.Items : menu.Items.OfType<MenuFlyoutSubItem>().First(s => s.Text == sub).Items;
+                Invoke(items.OfType<MenuFlyoutItem>().First(i => i.Text == text));
+            }
+
+            async Task<TextBox> PanelTitleAsync(string id)
+            {
+                ResetInspectorDirty();
+                page.SelectTask(await StoredAsync(id));
+                for (var i = 0; i < 40; i++)
+                {
+                    await Task.Delay(100);
+                    if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
+                        && Descendants(panel).OfType<TextBox>().FirstOrDefault(b => b.Name == "InspectorTitleBox") is { } box
+                        && Session.SelectedTask?.Id == id && box.Focus(FocusState.Programmatic)) return box;
+                }
+
+                throw new InvalidOperationException("Task panel title box did not take focus.");
+            }
+
+            // 1. Delete key, confirmation off: middle -> next, last -> previous, first -> new first, only card -> lane header.
+            AppPreferences.ConfirmDeletes = false;
+            var ids = await SeedAsync(L1, 4); // a b c d
+            await FocusAsync(ids[1]); await DeleteKeyAsync();
+            await ExpectCardAsync(ids[2], "Delete a middle card");
+            await FocusAsync(ids[3]); await DeleteKeyAsync();
+            await ExpectCardAsync(ids[2], "Delete the last card");
+            await FocusAsync(ids[0]); await DeleteKeyAsync();
+            await ExpectCardAsync(ids[2], "Delete the first card");
+            await FocusAsync(ids[2]); await DeleteKeyAsync();
+            await ExpectHeaderAsync(L1, "Delete the only card");
+
+            // 2. Delete key, confirmation on: focus comes back from the dialog to the successor (not the menu bar).
+            AppPreferences.ConfirmDeletes = true;
+            ids = await SeedAsync(L1, 3);
+            await FocusAsync(ids[1]);
+            var deleting = DeleteKeyAsync();
+            await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete"); await deleting;
+            await ExpectCardAsync(ids[2], "Confirmed delete of a middle card");
+            await FocusAsync(ids[2]);
+            deleting = DeleteKeyAsync();
+            await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete"); await deleting;
+            await ExpectCardAsync(ids[0], "Confirmed delete of the last card");
+
+            // 3. Mark done: the next card in the old lane.
+            AppPreferences.ConfirmDeletes = false;
+            ids = await SeedAsync(L1, 3);
+            await FocusAsync(ids[0]); await MarkDoneKeyAsync();
+            await ExpectCardAsync(ids[1], "Mark done on the first card", L1);
+
+            // 4. Palette archive and delete act on the selected task; focus stays on the board's successor.
+            ids = await SeedAsync(L1, 3);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[0])); await Task.Delay(350);
+            await FocusAsync(ids[0]);
+            await TryRunShellPaletteCommandAsync("task-archive");
+            await ExpectCardAsync(ids[1], "Palette archive");
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await Task.Delay(350);
+            await FocusAsync(ids[1]);
+            await TryRunShellPaletteCommandAsync("task-delete");
+            await ExpectCardAsync(ids[2], "Palette delete");
+
+            // 5. Card "..." menu opened from the keyboard. Targets come from the order on screen right before each command.
+            await SeedAsync(L1, 5);
+            AppPreferences.ConfirmDeletes = true;
+            var order = CardIds(L1);
+            var before = string.Join(", ", order.Select(x => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Card(x))));
+            Choose(await OpenCardMenuAsync(order[1]), "Delete task…");
+            await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete");
+            try { await ExpectCardAsync(order[2], "Card menu delete"); } catch (InvalidOperationException e) { throw new InvalidOperationException($"before [{before}] {e.Message}"); }
+            AppPreferences.ConfirmDeletes = false;
+            order = CardIds(L1);
+            Choose(await OpenCardMenuAsync(order[1]), "Archive");
+            await ExpectCardAsync(order[2], "Card menu archive");
+            order = CardIds(L1);
+            Choose(await OpenCardMenuAsync(order[^1]), "Mark done");
+            await ExpectCardAsync(order[^2], "Card menu mark done on the last card");
+            var picked = order[^2];
+            Choose(await OpenCardMenuAsync(picked), "high", "Priority");
+            for (var i = 0; i < 40 && (await StoredAsync(picked)).Priority != "high"; i++) await Task.Delay(100);
+            await ExpectCardAsync(picked, "Card menu priority picker", innerOk: true);
+            Choose(await OpenCardMenuAsync(picked), board.Lanes.First(l => l.Id == L2).Name, "Status");
+            for (var i = 0; i < 40 && (await StoredAsync(picked)).LaneId != L2; i++) await Task.Delay(100);
+            await ExpectCardAsync(picked, "Card menu status picker", L2, innerOk: true);
+
+            // 6. Delete from the task panel: panel closes, successor card takes focus.
+            Session.SelectTask(null); ResetInspectorDirty(); await Task.Delay(300);
+            ids = await SeedAsync(L1, 3);
+            async Task OpenPanelAsync(string id)
+            {
+                await FocusAsync(id);
+                if (!page.HandleBoardKey(VirtualKey.Enter, false, false, false)) throw new InvalidOperationException("Enter was not handled.");
+                for (var i = 0; i < 40 && !(Session.SelectedTask?.Id == id && Focused() is TextBox { Name: "InspectorTitleBox" }); i++) await Task.Delay(100);
+                if (Focused() is not TextBox { Name: "InspectorTitleBox" }) throw new InvalidOperationException("Enter did not put focus in the panel title.");
+            }
+
+            await OpenPanelAsync(ids[1]);
+            await DeleteSelectedTaskAsync();
+            await ExpectCardAsync(ids[2], "Delete from the task panel");
+            if (Session.SelectedTask is not null) throw new InvalidOperationException("Delete from the panel left a task selected.");
+            await OpenPanelAsync(ids[2]);
+            await DeleteSelectedTaskAsync();
+            await ExpectCardAsync(ids[0], "Delete the last card from the task panel");
+
+            // 7. Lane nudge follows the card; a picker keeps focus on the card.
+            ids = await SeedAsync(L1, 2);
+            await FocusAsync(ids[0]);
+            NudgeSelectedTaskLaneFromKeyboard(1);
+            await ExpectCardAsync(ids[0], "Lane nudge", L2);
+
+            // 8. Adding: composer, New task dialog, Add lane form.
+            var composerTitle = $"AF composer {suffix}";
+            await page.AddFromComposerForTestAsync(L1, composerTitle);
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var composerId = board.Tasks.First(t => t.Title == composerTitle).Id;
+            created.Add(composerId);
+            await ExpectCardAsync(composerId, "Add from the composer");
+            Session.SelectTask(null);
+
+            var dialogTitle = $"AF dialog {suffix}";
+            var adding = ShowNewTaskDialogAsync();
+            var newTask = await WaitDialogAsync<NewTaskDialog>();
+            Descendants(newTask).OfType<TextBox>().First(b => b.PlaceholderText == "What needs doing?").Text = dialogTitle;
+            await PressDialogAsync("Create");
+            await adding;
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var dialogId = board.Tasks.First(t => t.Title == dialogTitle).Id;
+            created.Add(dialogId);
+            await ExpectCardAsync(dialogId, "Add from the New task dialog");
+
+            Invoke(Descendants(lanesHost).OfType<Button>().First(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Add lane"));
+            await Task.Delay(150);
+            var laneName = $"AF added {suffix}";
+            Descendants(lanesHost).OfType<TextBox>().First(b => b.PlaceholderText == "Name").Text = laneName;
+            Invoke(Descendants(lanesHost).OfType<Button>().First(b => b.Content as string == "Add lane"));
+            string? addedLane = null;
+            for (var i = 0; i < 40 && addedLane is null; i++)
+            {
+                await Task.Delay(100);
+                addedLane = Items().FirstOrDefault(f => !f.IsCard && f.LaneId is not null
+                    && Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f).StartsWith(laneName))?.LaneId;
+            }
+
+            addedLane = addedLane ?? throw new InvalidOperationException("The added lane did not appear.");
+            lanesMade.Add(addedLane);
+            await ExpectHeaderAsync(addedLane, "Add lane");
+
+            // 9. Lane header menu: Move right and Rename keep focus on that header.
+            async Task LaneMenuAsync(string laneId, string text)
+            {
+                var header = Header(laneId);
+                await FocusAsync(CardIds(laneId)[0]);
+                var handled = page.HandleBoardKey(VirtualKey.Escape, false, false, false); await Task.Delay(80); header = Header(laneId);
+                if (!ReferenceEquals(Focused(), header)) throw new InvalidOperationException($"Esc did not focus the lane header (handled={handled}): {Describe(Focused())}.");
+                await Task.Delay(80);
+                var menu = (MenuFlyout)header.ContextFlyout;
+                menu.ShowAt(header);
+                await Task.Delay(300);
+                Invoke(menu.Items.OfType<MenuFlyoutItem>().First(i => i.Text == text));
+            }
+
+            await LaneMenuAsync(L1, "Move right");
+            for (var i = 0; i < 40 && Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L1) < Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L2); i++)
+                await Task.Delay(100);
+            await ExpectHeaderAsync(L1, "Lane Move right");
+            await LaneMenuAsync(L1, "Rename…");
+            var rename = await WaitDialogAsync<ContentDialog>();
+            Descendants(rename).OfType<TextBox>().First().Text = $"AF renamed {suffix}";
+            await PressDialogAsync("Save");
+            for (var i = 0; i < 40 && !Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Header(L1)).StartsWith($"AF renamed"); i++) await Task.Delay(100);
+            await ExpectHeaderAsync(L1, "Lane Rename");
+
+            // 10. A dialog that closes after the board rebuilt returns focus to the card.
+            ids = await SeedAsync(L1, 2);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await Task.Delay(500); ResetInspectorDirty();
+            await FocusAsync(ids[1]);
+            var editing = ShowTaskEditorAsync();
+            var editor = await WaitDialogAsync<ContentDialog>($"selected={Session.SelectedTask?.Id} done={editing.IsCompleted} dirty={Session.InspectorHasUnsavedChanges}");
+            page.RerenderForTest();
+            editor.Hide();
+            await editing;
+            await ExpectCardAsync(ids[1], "Editor dialog closed after a rebuild");
+            Session.SelectTask(null);
+            await Task.Delay(300);
+
+            // 11. Not stealing: an external change rebuilds the board while the panel's title box has focus.
+            ids = await SeedAsync(L1, 2);
+            var titleBox = await PanelTitleAsync(ids[0]);
+            var externalTitle = $"AF external {suffix}";
+            board = await Task.Run(() => StoreClient.CreateTask(_storePath, L1, externalTitle));
+            created.Add(board.Tasks.Single(t => t.Title == externalTitle).Id);
+            Session.SetBoard(board);
+            page.RerenderForTest();
+            await Task.Delay(600);
+            if (!ReferenceEquals(Focused(), titleBox)) throw new InvalidOperationException($"External rebuild stole focus: {Describe(Focused())}.");
+
+            // 12. An expired request does not move focus.
+            page.ExpectBoardFocus(BoardFocus.Leave, ids[1], fromPanel: true);
+            page.ExpireBoardFocusForTest();
+            Session.SetBoard(await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, ids[1])));
+            page.RerenderForTest();
+            await Task.Delay(400);
+            if (!ReferenceEquals(Focused(), titleBox)) throw new InvalidOperationException($"Expired request moved focus to {Describe(Focused())}.");
+            ExpectNotLost("Expired request", allowPanel: true);
+            return $"Board focus after commands: delete (key, confirmed, panel, palette, card menu), mark done, archive, pickers, lane nudge, add (composer, dialog, lane), lane header menu, dialog return, no stealing, and expired requests verified ({clock.Elapsed.TotalSeconds:0} s).";
+        }
+        finally
+        {
+            AppPreferences.OpenTaskInDialog = previousDialog;
+            AppPreferences.ConfirmDeletes = previousConfirm;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
+                catch { } // already deleted or archived by the check
+            }
+
+            foreach (var id in lanesMade)
+            {
+                try { await Task.Run(() => StoreClient.DeleteLane(_storePath, project.Id, id, lane0)); }
+                catch { }
+            }
+
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
         }
     }

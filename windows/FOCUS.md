@@ -1,0 +1,65 @@
+# Keyboard focus after board commands
+
+The board is rebuilt from scratch on every render, so the element that had keyboard focus is destroyed whenever a
+command changes the board. Without help, focus falls to the window (the menu bar or title bar) and a keyboard or
+screen-reader user loses their place. This page is the rule for keeping it.
+
+## The rule
+
+**A command that deletes, moves or adds a card (or lane) must say where focus goes, right before it applies the new
+board.** Do it with `BoardPage.ExpectBoardFocus`; the next render honours the request once.
+
+```csharp
+// 1. At the very start of the command, before any flush, dialog or await:
+var focus = CaptureFocus();                      // MainWindow.Tasks.cs (or page.FocusOrigin() on the board page)
+
+// 2. After the awaits, immediately before Session.SetBoard / ApplyBoard:
+ExpectFocus(BoardFocus.Leave, task.Id, focus);   // or page.ExpectBoardFocus(...)
+Session.SetBoard(updated);
+```
+
+Why capture at the start: a confirm dialog or a flyout holds focus while the command runs, and after a ContentDialog
+closes focus sits on the title bar until `ShellDialogs` puts it back (low priority, possibly after the render).
+
+## Which kind to use
+
+| Kind | Meaning | Focus goes to |
+|---|---|---|
+| `Keep` | The card stays on the board: lane nudge, Status/Priority/Type/Labels, rename, lane move, lane rename, lane status | The same card (or lane header) wherever it is now |
+| `Leave` | The card leaves its lane: delete, archive, mark done | Next card in the old lane; else the previous card; else that lane's header |
+| `Show` | Something new appeared: add card (composer, New task dialog, Ctrl+N), restore from archive, add lane | The new card (or the new lane's header) |
+
+Deleting a lane falls back to the neighbouring lane's header.
+
+## When focus is deliberately left alone
+
+- Focus was not on the board when the command started (palette, task panel, a text box): the request is a no-op.
+  The exception is a command run from the task panel for the selected task (`fromPanel`), which still has a place.
+- The user moved focus themselves (into the task panel, a text box, a flyout or a dialog) before the render.
+- The request is older than 2 seconds (it never got a render, so it must not fire later).
+- A command acting on a card other than the focused one leaves focus where it is (`BoardNav.Plan`).
+
+## How it is built
+
+| Piece | Where | Tested by |
+|---|---|---|
+| Pure policy: `BoardFocus`, `BoardNav.Plan`, `Resolve`, `Restore(follow)` | `OpenBoard.Shell/BoardNav.cs` | `BoardNavTests` (xunit) |
+| Pending request, `ExpectBoardFocus`, `FocusOrigin`, `ReturnFocusIfLost`, `RememberMenuOrigin` | `OpenBoard.Win/BoardPage.Keyboard.cs` | self-test |
+| Dialog return hook | `OpenBoard.Win/ShellDialogs.cs` | self-test (`CheckBoardFocusMechanismAsync`) |
+| Call sites | `MainWindow.Tasks.cs`, `BoardPage.xaml.cs`, `BoardPage.Menu.cs`, `MainWindow.Dialogs.cs` | `CheckBoardFocusAfterCommandsAsync` |
+
+Flyouts: a command started from a card or lane menu would find focus inside the popup, so the board item that opened
+the menu is remembered when the flyout opens (`RememberMenuOrigin`, valid for 2 s).
+
+## Checklist for a new command
+
+1. Pick `Keep`, `Leave` or `Show` from the table.
+2. Capture the focus origin first thing; arm `ExpectBoardFocus` after the awaits, right before the board is applied.
+3. Add a case to `CheckBoardFocusAfterCommandsAsync` (`MainWindow.SelfTest.cs`) that asserts the exact card or header
+   and that focus is not on the menu bar. Add policy cases to `BoardNavTests` if the rule is new.
+4. Add a `win-keys` step only if the real-key path differs from what the self-test drives.
+
+## Not covered
+
+List layout (no roving focus yet), the archived-restore and delete-lane dialogs in the self-test (they need real
+input), and the "Counts as" submenu.
