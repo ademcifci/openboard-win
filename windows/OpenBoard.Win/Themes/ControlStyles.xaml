@@ -12,6 +12,7 @@
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="ObHoverFillBrush" Color="#1C000000" />
             <SolidColorBrush x:Key="ObPressedFillBrush" Color="#30000000" />
+            <SolidColorBrush x:Key="ObHoverOutlineBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorDark1}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#FFFFFF" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -26,6 +27,7 @@
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="ObHoverFillBrush" Color="#24FFFFFF" />
             <SolidColorBrush x:Key="ObPressedFillBrush" Color="#38FFFFFF" />
+            <SolidColorBrush x:Key="ObHoverOutlineBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorLight2}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#242329" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -38,8 +40,9 @@
             <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
-            <SolidColorBrush x:Key="ObHoverFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="ObPressedFillBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+            <SolidColorBrush x:Key="ObHoverFillBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ObHoverOutlineBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+            <SolidColorBrush x:Key="ObPressedFillBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
@@ -100,12 +103,12 @@
                         </VisualStateManager.VisualStateGroups>
                         <Border
                             x:Name="Hover"
-                            Background="{ThemeResource ObHoverFillBrush}"
+                            Background="{ThemeResource ObHoverFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <Border
                             x:Name="PressedFill"
-                            Background="{ThemeResource ObPressedFillBrush}"
+                            Background="{ThemeResource ObPressedFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <ContentPresenter
@@ -184,12 +187,12 @@
                         </VisualStateManager.VisualStateGroups>
                         <Border
                             x:Name="Hover"
-                            Background="{ThemeResource ObHoverFillBrush}"
+                            Background="{ThemeResource ObHoverFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <Border
                             x:Name="PressedFill"
-                            Background="{ThemeResource ObPressedFillBrush}"
+                            Background="{ThemeResource ObPressedFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <ContentPresenter
@@ -256,12 +259,12 @@
                         </VisualStateManager.VisualStateGroups>
                         <Border
                             x:Name="Hover"
-                            Background="{ThemeResource ObHoverFillBrush}"
+                            Background="{ThemeResource ObHoverFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <Border
                             x:Name="PressedFill"
-                            Background="{ThemeResource ObPressedFillBrush}"
+                            Background="{ThemeResource ObPressedFillBrush}" BorderBrush="{ThemeResource ObHoverOutlineBrush}" BorderThickness="2"
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Opacity="0" />
                         <ContentPresenter

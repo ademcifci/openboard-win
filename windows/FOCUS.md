@@ -98,7 +98,7 @@ swap their fill to `ObTheme.CardFillHover` (the same token over the card, opaque
   the border becomes the `ObFocusRingBrush` colour at 2px (`DialogChrome.StyleField`), the only focus indicator.
 - Dialog combo boxes: hover and pressed use the shared fill over the field, the border never changes, and WinUI's accent underline is off in every state,
   so the system focus ring is the single indicator. Done per instance (resources on the control); implicit ComboBox, DropDownButton and ListViewItem styles crash in WinUI 2.7.
-- HighContrast: hover is the system Highlight colour and pressed is Hotlight. Text colour does not swap (templates do not animate foreground), so check it by eye.
+- HighContrast: the fills are transparent (a Highlight fill would hide text, which keeps its own colour) and hover/pressed draw a 2px Hotlight outline instead (`ObHoverOutlineBrush`, transparent in Light and Dark). Check it by eye.
 - Sidebar project rows (a `ListView`) still use WinUI's own hover; sidebar nav buttons use the shared token and 4px spacing so rings do not overlap neighbours.
 
 `CheckFocusVisualsAsync` checks the tokens, hover/rest difference, 4.5:1 text on the hover fill, the dialog field focus and rest contrast in both themes.

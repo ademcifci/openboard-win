@@ -1256,7 +1256,7 @@ public sealed partial class MainWindow
                 {
                     var host = Descendants(RootFrame).OfType<FrameworkElement>().First(h => h.Name == (what == "list row" ? "ListHost" : "LanesHost")); // the other layout keeps hidden items
                     return Descendants(host).OfType<BoardFocusItem>().FirstOrDefault(i => i.TaskId == id && i.IsLoaded && i.ActualHeight > 0)
-                        ?? throw new InvalidOperationException($"{what}: card not found.");
+                        ?? throw new InvalidOperationException($"{what}: card not found (host items {Descendants(host).OfType<BoardFocusItem>().Count()}, with id {Descendants(host).OfType<BoardFocusItem>().Count(i => i.TaskId == id)}, loaded {Descendants(host).OfType<BoardFocusItem>().Count(i => i.TaskId == id && i.IsLoaded)}, host visible {host.Visibility}).");
                 }
                 Border Bar(BoardFocusItem i) => Descendants((Border)i.Content).OfType<Border>().First(b => b.Tag as string == "SelectionBar");
                 var task = (TaskSummary)((Border)FindCard().Content).Tag;
@@ -1264,7 +1264,8 @@ public sealed partial class MainWindow
                     .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem);
                 Session.SelectTask(null); ActiveBoardPage?.ClearTaskSelection(); // the page highlight can outlive a session already at null
                 await Task.Delay(300);
-                var item = Find(task.Id);
+                BoardFocusItem item = null!;
+                for (var tries = 0; ; tries++) { try { item = Find(task.Id); break; } catch (InvalidOperationException) when (tries < 20) { await Task.Delay(150); } } // the board may still be redrawing
                 for (var i = 0; i < 20 && Bar(item).Visibility != Visibility.Collapsed; i++) { await Task.Delay(150); item = Find(task.Id); } // selection change reaches the page asynchronously
                 if (Bar(item).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: selection bar visible while not selected.");
                 if (peerOf(item) is not { IsSelected: false }) throw new InvalidOperationException($"{what}: SelectionItem missing or IsSelected true while not selected.");
@@ -1454,8 +1455,9 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException($"{t}: combo box hover/focus resources do not use the shared fill and a ring-only focus.");
                 hoverReport.Add($"{t} text/hover {textRatio:0.0}:1 muted {mutedRatio:0.0}:1 step {step:0.00}:1 field focus {ringMin:0.0}:1 rest {restMin:0.0}:1");
             }
-            if (FocusRing.FindThemeDictionary(Application.Current.Resources, "HighContrast") is not { } hcDict || !hcDict.ContainsKey("ObHoverFillBrush") || !hcDict.ContainsKey("ObPressedFillBrush"))
-                throw new InvalidOperationException("HighContrast hover/pressed keys missing.");
+            if (FocusRing.FindThemeDictionary(Application.Current.Resources, "HighContrast") is not { } hcDict || !hcDict.ContainsKey("ObHoverFillBrush") || !hcDict.ContainsKey("ObPressedFillBrush") || !hcDict.ContainsKey("ObHoverOutlineBrush"))
+                throw new InvalidOperationException("HighContrast hover/pressed/outline keys missing.");
+            if (hcDict["ObHoverFillBrush"] is not SolidColorBrush { Color.A: 0 }) throw new InvalidOperationException("HighContrast hover fill must be transparent (a system-colour fill would hide text).");
             if (card.Inner is { Opacity: not 1.0 }) throw new InvalidOperationException("Task actions button is dimmed (ad-hoc opacity hover).");
             if (((Border)card.Content).Translation.Y < -1 && !card.IsSelectedItem) throw new InvalidOperationException("Unselected card is lifted.");
             if (SidebarNavList.Spacing < 4) throw new InvalidOperationException("Sidebar nav spacing is under the 4px the focus ring needs.");
