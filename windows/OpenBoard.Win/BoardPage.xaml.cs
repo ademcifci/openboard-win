@@ -1,5 +1,6 @@
 ﻿using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -42,6 +43,7 @@ public sealed partial class BoardPage : Page, IContentPage
     public BoardPage()
     {
         InitializeComponent();
+        LanesHost.PreviewKeyDown += OnLanesPreviewKeyDown;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -174,22 +176,6 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void WireBoardShortcuts()
     {
-        var markDone = new KeyboardAccelerator
-        {
-            Key = VirtualKey.Enter,
-            Modifiers = VirtualKeyModifiers.Control,
-        };
-        markDone.Invoked += (_, _) =>
-        {
-            if (_selectedTask is not null)
-            {
-                _ = MarkTaskDoneAsync(_selectedTask);
-            }
-
-            return;
-        };
-        KeyboardAccelerators.Add(markDone);
-
         var taskNext = new KeyboardAccelerator
         {
             Key = VirtualKey.J,
@@ -244,7 +230,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             foreach (var child in stack.Children)
             {
-                if (child is Border { Tag: TaskSummary task } border && task.Id == taskId)
+                if (CardBorder(child) is { Tag: TaskSummary task } border && task.Id == taskId)
                 {
                     border.StartBringIntoView();
                     return;
@@ -481,11 +467,18 @@ public sealed partial class BoardPage : Page, IContentPage
     private void RenderLanes(BoardSnapshot board)
     {
         ClearDragVisuals();
+        var saved = CaptureNavFocus();
         LanesHost.Children.Clear();
         _laneStacks.Clear();
+        _navItems.Clear();
+        _navLanes.Clear();
         var laneWidth = _laneWidth;
-        foreach (var lane in BoardLanes(board))
+        var lanes = BoardLanes(board).ToList();
+        var laneCount = lanes.Count;
+        var laneIndex = -1;
+        foreach (var lane in lanes)
         {
+            laneIndex++;
             var laneTasks = VisibleTasks(board)
                 .Where(task => task.LaneId == lane.Id)
                 .OrderBy(task => task.SortOrder)
@@ -543,8 +536,16 @@ public sealed partial class BoardPage : Page, IContentPage
             Grid.SetColumn(menuButton, 1);
             header.Children.Add(menuButton);
             var laneCopy = lane;
+            menuButton.IsTabStop = false;
+            var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin };
+            header.Margin = new Thickness(0);
+            AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
+            AutomationProperties.SetPositionInSet(headerItem, laneIndex + 1);
+            AutomationProperties.SetSizeOfSet(headerItem, laneCount);
             header.DoubleTapped += async (_, _) => await RenameLaneAsync(laneCopy);
-            AttachLaneHeaderMenu(header, laneCopy);
+            _navItems[new(laneIndex, 0)] = (headerItem, menuButton);
+            _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
+            AttachLaneHeaderMenu(headerItem, laneCopy);
             AttachLaneHeaderMenu(menuButton, laneCopy);
             menuButton.Click += (_, _) => menuButton.ContextFlyout?.ShowAt(menuButton);
 
@@ -552,7 +553,7 @@ public sealed partial class BoardPage : Page, IContentPage
             _laneStacks[lane.Id] = taskStack;
             if (laneTasks.Count == 0)
             {
-                // Not a Border, so drag hit-testing skips it (only task cards count).
+                // Not a card (see CardBorder), so drag hit-testing skips it.
                 var placeholder = new Grid { Height = 56 };
                 placeholder.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
                 {
@@ -574,9 +575,15 @@ public sealed partial class BoardPage : Page, IContentPage
                 taskStack.Children.Add(placeholder);
             }
 
-            foreach (var task in laneTasks)
+            for (var i = 0; i < laneTasks.Count; i++)
             {
-                taskStack.Children.Add(CreateTaskCard(task));
+                var card = CreateTaskCard(laneTasks[i]);
+                var cardId = laneTasks[i].Id;
+                card.InvokeAction = () => _ = OpenTaskFromKeyboardAsync(cardId);
+                _navItems[new(laneIndex, i + 1)] = (card, card.Inner);
+                AutomationProperties.SetPositionInSet(card, i + 1);
+                AutomationProperties.SetSizeOfSet(card, laneTasks.Count);
+                taskStack.Children.Add(card);
             }
 
             var hiddenDone = HiddenDoneTaskCount(board, lane);
@@ -593,12 +600,16 @@ public sealed partial class BoardPage : Page, IContentPage
             }
 
             var laneId = lane.Id;
-            taskStack.Children.Add(LaneChrome.BuildComposer(
+            var composer = LaneChrome.BuildComposer(
                 laneId,
-                async (id, box) => await CreateTaskInLaneAsync(id, box?.Text ?? string.Empty, laneComposer: box)));
+                async (id, box) => await CreateTaskInLaneAsync(id, box?.Text ?? string.Empty, laneComposer: box));
+            var addButton = (Button)composer.Children[0];
+            addButton.IsTabStop = false;
+            _navItems[new(laneIndex, laneTasks.Count + 1)] = (addButton, null);
+            taskStack.Children.Add(composer);
 
             var laneGrid = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() } };
-            laneGrid.Children.Add(header);
+            laneGrid.Children.Add(headerItem);
             Grid.SetRow(taskStack, 1);
             laneGrid.Children.Add(taskStack);
             LanesHost.Children.Add(new Border
@@ -612,6 +623,7 @@ public sealed partial class BoardPage : Page, IContentPage
         }
 
         AppendAddLaneColumn();
+        RestoreNavFocus(saved);
     }
 
     private void AppendAddLaneColumn()
@@ -1315,7 +1327,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             foreach (var child in stack.Children)
             {
-                if (child is Border card && card.Tag is TaskSummary task)
+                if (CardBorder(child) is { Tag: TaskSummary task } card)
                 {
                     StyleTaskCard(card, task.Id == _highlightedTaskId);
                 }

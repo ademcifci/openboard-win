@@ -16,10 +16,10 @@ public sealed partial class MainWindow
     private void AddShellAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
     {
         var accel = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        accel.Invoked += (_, _) =>
+        accel.Invoked += (_, args) =>
         {
+            args.Handled = true; // else one F11 press toggled full screen twice
             action();
-            return;
         };
         RootGrid.KeyboardAccelerators.Add(accel);
     }
@@ -27,6 +27,10 @@ public sealed partial class MainWindow
     // Plain-key shortcuts must not fire while the user types in a field.
     private bool IsTyping() =>
         FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or RichEditBox or PasswordBox or AutoSuggestBox;
+
+    // The keyboard-focused card wins over the selected task: arrowing between cards does not select.
+    internal TaskSummary? CommandTarget() =>
+        TryGetBoardPage(out var b) && b.KeyboardFocusedTask is { } t ? t : Session.SelectedTask;
 
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -37,19 +41,8 @@ public sealed partial class MainWindow
         var shift = Down(VirtualKey.Shift);
         var rightAlt = Down(VirtualKey.RightMenu);
 
-        // TEMP: remove after the key run
-        if (Environment.GetEnvironmentVariable("OPENBOARD_KEYLOG") is { Length: > 0 } keyLog)
-        {
-            try
-            {
-                global::System.IO.File.AppendAllText(keyLog,
-                    $"{e.Key} ctrl={ctrl} alt={alt} shift={shift} rightAlt={rightAlt} focus={FocusManager.GetFocusedElement(Content.XamlRoot)?.GetType().Name}\n");
-            }
-            catch { }
-        }
-
         switch (ShellKeys.Route((int)e.Key, ctrl, alt, shift, rightAlt, IsTyping(), ShellDialogs.IsDialogOpen,
-                    Session.SelectedTask is not null && TryGetBoardPage(out _)))
+                    CommandTarget() is not null && TryGetBoardPage(out _)))
         {
             case ShellKeyAction.NextProject:
                 e.Handled = true;

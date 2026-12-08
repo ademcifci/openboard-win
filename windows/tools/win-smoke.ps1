@@ -56,9 +56,9 @@ if (-not $SkipUi) {
             Write-Host "Navigation and dialog self-test ($theme, width $width)…"
             $nav = Start-Process -FilePath $ui -PassThru -WindowStyle Hidden
             Register-TestApp $nav
-            if (-not $nav.WaitForExit(35000)) {
+            if (-not $nav.WaitForExit(60000)) {
                 Stop-Process -Id $nav.Id -Force
-                throw "Board navigation self-test timed out after 35 s"
+                throw "Board navigation self-test timed out after 60 s"
             }
             Unregister-TestApp
             if ($nav.ExitCode -ne 0) {

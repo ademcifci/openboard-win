@@ -315,7 +315,7 @@ public sealed partial class MainWindow
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
             case "task-rename":
                 // The dialog is closing; focus the title once the panel has settled.
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, FocusSelectedTaskTitle);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () => FocusSelectedTaskTitle());
                 break;
             case "task-pin":
                 if (Session.SelectedTask is { } task && TryGetBoardPage(out var board))
@@ -780,11 +780,11 @@ public sealed partial class MainWindow
 
     private void OnMenuTaskRenameClick(object sender, RoutedEventArgs e) => FocusSelectedTaskTitle();
 
-    internal void FocusSelectedTaskTitle()
+    internal void FocusSelectedTaskTitle(bool selectAll = true)
     {
         if (TaskPanelFrame.Content is TaskPanelPage panel)
         {
-            panel.FocusTitleField();
+            panel.FocusTitleField(selectAll);
         }
     }
 

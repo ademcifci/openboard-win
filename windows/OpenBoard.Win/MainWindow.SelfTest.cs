@@ -108,6 +108,8 @@ public sealed partial class MainWindow
                     await Task.Delay(400);
                     var fullScreenResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         ? await CheckFullScreenAsync() : "Full screen: skipped.";
+                    var boardKeyResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
+                        ? await CheckBoardKeyboardAsync() : "Board keyboard: skipped.";
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -122,7 +124,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames + "\n");
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -1201,7 +1203,7 @@ public sealed partial class MainWindow
         foreach (var element in roots.SelectMany(item => Descendants(item).Prepend(item)).OfType<FrameworkElement>().Distinct())
         {
             if (element is not (ButtonBase or ListViewItem or TextBox or RichEditBox or PasswordBox or ComboBox or ToggleSwitch
-                    or Slider or CalendarDatePicker or AutoSuggestBox)
+                    or Slider or CalendarDatePicker or AutoSuggestBox or BoardFocusItem)
                 || element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0
                 || IsFrameworkPart(element)) continue;
             checkedCount++;
@@ -1225,6 +1227,252 @@ public sealed partial class MainWindow
         for (var parent = VisualTreeHelper.GetParent(element); parent is not null; parent = VisualTreeHelper.GetParent(parent))
             if (parent is ScrollBar or CalendarView or ComboBox or AutoSuggestBox or CalendarDatePicker or TitleBar) return true;
         return false;
+    }
+
+    /// <summary>Roving-focus board keyboard navigation, driven through BoardPage.HandleBoardKey (the method the key handler calls).</summary>
+    private async Task<string> CheckBoardKeyboardAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the keyboard check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var created = new List<string>();
+        var previousDialog = AppPreferences.OpenTaskInDialog;
+        var previousConfirm = AppPreferences.ConfirmDeletes;
+        AppPreferences.OpenTaskInDialog = false;
+        AppPreferences.ConfirmDeletes = false;
+        Session.SelectTask(null);
+        ResetInspectorDirty();
+        try
+        {
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var lane0 = board.Lanes[0].Id;
+            var lane1 = board.Lanes[1].Id;
+            async Task<string> CreateAsync(string laneId, string name)
+            {
+                var title = $"Kbd {name} {suffix}";
+                board = await Task.Run(() => StoreClient.CreateTask(_storePath, laneId, title));
+                var id = board.Tasks.Single(task => task.Title == title).Id;
+                created.Add(id);
+                return id;
+            }
+
+            await CreateAsync(lane0, "A");
+            await CreateAsync(lane0, "B");
+            await CreateAsync(lane1, "C");
+            Session.SetBoard(board);
+            await Task.Delay(600);
+
+            var lanesHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
+            List<BoardFocusItem> Items() => Descendants(lanesHost).OfType<BoardFocusItem>().ToList();
+            List<BoardFocusItem> Cards(string laneId) => Items().Where(item => item.IsCard && item.LaneId == laneId).ToList();
+            BoardFocusItem Header(string laneId) => Items().First(item => !item.IsCard && item.LaneId == laneId);
+            BoardFocusItem Card(string taskId) => Items().First(item => item.TaskId == taskId);
+            Button AddButton(string laneId) => (Button)((Panel)((FrameworkElement)Cards(laneId)[0]).Parent).Children.OfType<StackPanel>().First().Children[0];
+            object? Focused() => FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            async Task KeyAsync(VirtualKey key)
+            {
+                if (!page.HandleBoardKey(key, false, false, false)) throw new InvalidOperationException($"{key} was not handled.");
+                await Task.Delay(60);
+            }
+
+            // Takes a lookup because the board can rebuild between keys (an external poll or a resize), replacing the elements.
+            void Expect(Func<object?> expected, string what)
+            {
+                if (!ReferenceEquals(Focused(), expected()))
+                {
+                    var f = Focused() as FrameworkElement;
+                    throw new InvalidOperationException($"{what}: focus is on (loaded={f?.IsLoaded}, same-id={(f as BoardFocusItem)?.TaskId == (expected() as BoardFocusItem)?.TaskId}, expected={Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(expected() as DependencyObject)}) {f?.GetType().Name}'{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f)}'.");
+                }
+            }
+
+            void ExpectTabStops(int count, string what)
+            {
+                var stops = Items().Where(item => item.IsTabStop).Count() + Items().Count(item => item.Inner?.IsTabStop == true)
+                    + Descendants(lanesHost).OfType<Button>().Count(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Add work item" && b.IsTabStop);
+                if (stops != count) throw new InvalidOperationException($"{what}: {stops} tab stops, expected {count}.");
+            }
+
+            var cards0 = Cards(lane0);
+            var cards1 = Cards(lane1);
+            if (cards0.Count < 2 || cards1.Count < 1) throw new InvalidOperationException("Seeded cards were not rendered.");
+            var (aId, bId) = (cards0[0].TaskId!, cards0[1].TaskId!);
+
+            // Start on the first card, then Esc to its lane header.
+            page.FocusTaskForReturn(aId);
+            await Task.Delay(60);
+            Expect(() => Card(aId), "focus first card");
+            ExpectTabStops(2, "card focused");
+            await KeyAsync(VirtualKey.Escape);
+            Expect(() => Header(lane0), "Esc from a card");
+            ExpectTabStops(2, "header focused");
+            await KeyAsync(VirtualKey.Down);
+            Expect(() => Card(aId), "Down from header");
+            await KeyAsync(VirtualKey.Down);
+            Expect(() => Card(bId), "Down to second card");
+            await KeyAsync(VirtualKey.Right);
+            var rightRow = Math.Min(2, cards1.Count); // Left/Right keep the row, clamped to the target lane
+            var rightId = cards1[rightRow - 1].TaskId!;
+            Expect(() => Card(rightId), "Right to lane 1");
+            await KeyAsync(VirtualKey.Left);
+            Expect(() => Card(cards0[rightRow - 1].TaskId!), "Left back to lane 0");
+            for (var row = rightRow; row >= 1; row--) await KeyAsync(VirtualKey.Up);
+            Expect(() => Header(lane0), "Up to header");
+            await KeyAsync(VirtualKey.Enter);
+            Expect(() => Card(aId), "Enter on a header");
+            if (Session.SelectedTask is not null) throw new InvalidOperationException("Arrowing selected a task.");
+
+            // Down past the last card reaches the lane's Add row; the roving stop moves there alone.
+            for (var i = 0; i < cards0.Count; i++) await KeyAsync(VirtualKey.Down);
+            Expect(() => AddButton(lane0), "Down past the last card");
+            ExpectTabStops(1, "Add row focused");
+            await KeyAsync(VirtualKey.Down); // edge: handled, no wraparound
+            Expect(() => AddButton(lane0), "Down at the bottom edge");
+            if (Session.SelectedTask is not null) throw new InvalidOperationException("Arrowing selected a task.");
+
+            // Tab order: the card's own Task actions button follows it, and leaves the board's cards afterwards.
+            page.FocusTaskForReturn(aId);
+            await Task.Delay(60);
+            var options = new FindNextElementOptions { SearchRoot = RootGrid.XamlRoot.Content };
+            if (!ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), Card(aId).Inner))
+                throw new InvalidOperationException("Tab from a card did not reach its Task actions button.");
+            Card(aId).Inner!.Focus(FocusState.Keyboard);
+            await Task.Delay(60);
+            var after = FocusManager.FindNextElement(FocusNavigationDirection.Next, options);
+            if (after is BoardFocusItem { IsCard: true } || Items().Any(item => ReferenceEquals(item.Inner, after) && item.IsCard))
+                throw new InvalidOperationException("Tab from Task actions landed on another card stop.");
+            await KeyAsync(VirtualKey.Escape);
+            Expect(() => Card(aId), "Esc from an inner button");
+
+            // Rebuilds keep keyboard focus on the same task: a store change, then a direct re-render.
+            page.FocusTaskForReturn(bId);
+            await Task.Delay(60);
+            var keepId = bId;
+            await CreateAsync(lane1, "D");
+            Session.SetBoard(board);
+            await Task.Delay(500);
+            Expect(() => Card(keepId), "after a board update");
+            if (Card(keepId).FocusState != FocusState.Keyboard) throw new InvalidOperationException("Focus lost its Keyboard state after a board update.");
+            ExpectTabStops(2, "after a board update");
+            page.RerenderForTest();
+            await Task.Delay(300);
+            Expect(() => Card(keepId), "after a direct re-render");
+            ExpectTabStops(2, "after a direct re-render");
+
+            // Enter opens the panel with the caret in the title; closing it returns focus to the card.
+            Session.SelectTask(null);
+            await Task.Delay(100);
+            page.FocusTaskForReturn(aId);
+            await Task.Delay(60);
+            await KeyAsync(VirtualKey.Enter);
+            TextBox? title = null;
+            for (var attempt = 0; attempt < 40; attempt++)
+            {
+                await Task.Delay(100);
+                title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
+                    ? Descendants(panel).OfType<TextBox>().FirstOrDefault(box => box.Name == "InspectorTitleBox")
+                    : null;
+                if (title is not null && ReferenceEquals(Focused(), title)) break;
+            }
+
+            Expect(() => title, "Enter on a card");
+            if (Session.SelectedTask?.Id != aId) throw new InvalidOperationException("Enter did not select the card's task.");
+            Session.SelectTask(null);
+            await Task.Delay(300);
+            Expect(() => Card(aId), "closing the panel");
+
+            // Screen-reader Invoke opens the card too.
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(Card(aId));
+            var invoke = peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
+                ?? throw new InvalidOperationException("Card has no Invoke provider.");
+            invoke.Invoke();
+            for (var attempt = 0; attempt < 30 && Session.SelectedTask?.Id != aId; attempt++) await Task.Delay(100);
+            if (Session.SelectedTask?.Id != aId) throw new InvalidOperationException("Invoking the card did not select its task.");
+
+            // Commands act on the keyboard-focused card, not on a different selected task.
+            Session.SelectTask(null);
+            ResetInspectorDirty();
+            var ids = new Dictionary<string, string>();
+            foreach (var name in new[] { "CA", "CB", "CC", "CD", "CE", "CF" }) ids[name] = await CreateAsync(lane0, name);
+            Session.SetBoard(board);
+            await Task.Delay(600);
+            async Task<TaskSummary?> StoredAsync(string name) =>
+                (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.FirstOrDefault(t => t.Id == ids[name]);
+            async Task SelectAsync(string name)
+            {
+                ResetInspectorDirty();
+                page.SelectTask((await StoredAsync(name))!);
+                await Task.Delay(350);
+            }
+            async Task FocusAsync(string name)
+            {
+                page.FocusTaskForReturn(ids[name]);
+                await Task.Delay(100);
+                if (page.KeyboardFocusedTask?.Id != ids[name]) throw new InvalidOperationException($"{name} did not get keyboard focus.");
+            }
+
+            await SelectAsync("CA");
+            await FocusAsync("CB");
+            await DeleteKeyAsync();
+            if (await StoredAsync("CB") is not null || await StoredAsync("CA") is null)
+                throw new InvalidOperationException("Delete key did not delete only the focused card.");
+            if (Session.SelectedTask?.Id != ids["CA"]) throw new InvalidOperationException("Delete key on another card changed the selection.");
+            await Task.Delay(250);
+
+            await FocusAsync("CC");
+            await MarkDoneKeyAsync();
+            if ((await StoredAsync("CC"))?.CompletedAt is null || (await StoredAsync("CA"))?.CompletedAt is not null
+                || (await StoredAsync("CD"))?.CompletedAt is not null)
+                throw new InvalidOperationException("Ctrl+Enter did not complete only the focused card.");
+            await Task.Delay(250);
+
+            await FocusAsync("CD");
+            await RenameKeyAsync();
+            for (var attempt = 0; attempt < 40; attempt++)
+            {
+                await Task.Delay(100);
+                title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } p2
+                    ? Descendants(p2).OfType<TextBox>().FirstOrDefault(box => box.Name == "InspectorTitleBox")
+                    : null;
+                if (title is not null && ReferenceEquals(Focused(), title) && Session.SelectedTask?.Id == ids["CD"]) break;
+            }
+            Expect(() => title, "F2 on a focused card");
+            if (Session.SelectedTask?.Id != ids["CD"]) throw new InvalidOperationException("F2 did not select the focused card.");
+
+            // Dirty selected task (CD), focused other card (CE): Delete saves the edit and removes only CE.
+            var cdTitle = (await StoredAsync("CD"))!.Title;
+            for (var attempt = 0; attempt < 40 && title!.Text != cdTitle; attempt++) await Task.Delay(50);
+            await Task.Delay(300);
+            title!.Text = $"Edited {cdTitle}";
+            for (var attempt = 0; attempt < 20 && !Session.InspectorHasUnsavedChanges; attempt++) await Task.Delay(25);
+            if (!Session.InspectorHasUnsavedChanges) throw new InvalidOperationException("Editing the title did not make the task panel dirty.");
+            await FocusAsync("CE");
+            await DeleteKeyAsync();
+            if (await StoredAsync("CE") is not null || (await StoredAsync("CD"))?.Title != $"Edited {cdTitle}")
+                throw new InvalidOperationException("Delete key lost the selected task's unsaved edit or the wrong card.");
+            await Task.Delay(250);
+
+            // Lane nudge moves the focused card, not the selected one.
+            await SelectAsync("CA");
+            await FocusAsync("CF");
+            NudgeSelectedTaskLaneFromKeyboard(1);
+            for (var attempt = 0; attempt < 30 && (await StoredAsync("CF"))?.LaneId == lane0; attempt++) await Task.Delay(100);
+            if ((await StoredAsync("CF"))?.LaneId == lane0 || (await StoredAsync("CA"))?.LaneId != lane0)
+                throw new InvalidOperationException("Lane nudge did not move only the focused card.");
+            return "Board keyboard: roving focus, edges, Esc, tab stops, rebuild focus, Enter-to-open and return, Invoke, and Delete/Ctrl+Enter/F2/lane nudge on the focused card verified.";
+        }
+        finally
+        {
+            AppPreferences.OpenTaskInDialog = previousDialog;
+            AppPreferences.ConfirmDeletes = previousConfirm;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
+                catch { } // already deleted by the check
+            }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+        }
     }
 
     private static bool InsideHorizontalBounds(FrameworkElement element, FrameworkElement host)

@@ -1,0 +1,101 @@
+namespace OpenBoard.Shell;
+
+public enum BoardNavAction { None, Move, Open }
+
+/// <summary>Row 0 = lane header, 1..n = cards, n+1 = the lane's "Add work item" row.</summary>
+public readonly record struct BoardPos(int Lane, int Row);
+
+/// <summary>Pure model for roving-focus keyboard navigation of the board (no WinUI types, so it is unit-testable).</summary>
+public static class BoardNav
+{
+    private const int Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, Space = 0x20, Esc = 0x1B, Home = 0x24, End = 0x23;
+
+    public static (BoardNavAction Action, BoardPos To) Route(IReadOnlyList<int> cardCounts, BoardPos at, bool onInner, int vk, bool ctrl, bool alt, bool shift)
+    {
+        int L = cardCounts.Count;
+        var none = (BoardNavAction.None, at);
+        if (ctrl || alt || shift || L == 0 || at.Lane < 0 || at.Lane >= L) return none;
+        int n = cardCounts[at.Lane], lane = at.Lane, r = at.Row;
+        if (r < 0 || r > n + 1) return none;
+
+        bool arrow = vk is Left or Up or Right or Down;
+        if (onInner)
+        {
+            if (vk == Esc) return (BoardNavAction.Move, at);
+            if (!arrow) return none;
+        }
+
+        var move = (BoardNavAction.Move, at);
+        BoardPos Go(int l, int row) => new(l, row);
+        int t = Math.Clamp(lane + (vk == Left ? -1 : 1), 0, L - 1);
+        int tn = cardCounts[t];
+
+        if (r == 0)
+            return vk switch
+            {
+                Left or Right => (BoardNavAction.Move, Go(t, 0)),
+                Down or Enter or Space => (BoardNavAction.Move, Go(lane, 1)),
+                Up => move,
+                Home => (BoardNavAction.Move, Go(0, 0)),
+                End => (BoardNavAction.Move, Go(L - 1, 0)),
+                _ => none,
+            };
+
+        if (r <= n)
+            return vk switch
+            {
+                Up => (BoardNavAction.Move, Go(lane, r - 1)),
+                Down => (BoardNavAction.Move, Go(lane, r + 1)),
+                Left or Right => t == lane ? move : (BoardNavAction.Move, Go(t, tn == 0 ? 0 : Math.Min(r, tn))),
+                Enter or Space => (BoardNavAction.Open, at),
+                Home => (BoardNavAction.Move, Go(lane, 1)),
+                End => (BoardNavAction.Move, Go(lane, n)),
+                Esc => (BoardNavAction.Move, Go(lane, 0)),
+                _ => none,
+            };
+
+        return vk switch
+        {
+            Up => (BoardNavAction.Move, Go(lane, n)),
+            Down => move,
+            Left or Right => t == lane ? move : (BoardNavAction.Move, Go(t, tn + 1)),
+            Home => (BoardNavAction.Move, Go(lane, 1)),
+            End => (BoardNavAction.Move, Go(lane, Math.Max(n, 1))),
+            Esc => (BoardNavAction.Move, Go(lane, 0)),
+            _ => none,
+        };
+    }
+
+    public static BoardPos? Restore(IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)> lanes, string? laneId, string? taskId, BoardPos previous)
+    {
+        if (lanes.Count == 0) return null;
+        if (taskId != null)
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                int k = lanes[i].TaskIds.ToList().IndexOf(taskId);
+                if (k >= 0) return new(i, k + 1);
+            }
+        if (laneId != null)
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                if (lanes[i].LaneId != laneId) continue;
+                int c = lanes[i].TaskIds.Count;
+                if (previous.Row == 0) return new(i, 0);
+                if (taskId == null) return new(i, c + 1); // Add row: its index is ambiguous after a rebuild
+                return new(i, c == 0 ? 0 : Math.Min(previous.Row, c)); // task deleted
+            }
+        return new(Math.Min(previous.Lane, lanes.Count - 1), 0);
+    }
+
+    public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels)
+    {
+        var parts = new List<string> { id, title };
+        if (!string.IsNullOrEmpty(priority) && !priority.Equals("none", StringComparison.OrdinalIgnoreCase))
+            parts.Add(char.ToUpperInvariant(priority[0]) + priority[1..]);
+        if (!string.IsNullOrEmpty(due)) parts.Add($"due {due}");
+        parts.AddRange(labels);
+        return string.Join(", ", parts);
+    }
+
+    public static string LaneName(string name, int count) => $"{name}, {count} work item{(count == 1 ? "" : "s")}";
+}

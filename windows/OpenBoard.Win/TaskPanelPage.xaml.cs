@@ -79,10 +79,11 @@ public sealed partial class TaskPanelPage : Page
     internal void ReloadFromSession() => OnSessionChanged();
     internal Task<bool> SavePendingAsync() => FlushSaveIfNeededAsync();
 
-    public void FocusTitleField()
+    public void FocusTitleField(bool selectAll = true)
     {
         InspectorTitleBox.Focus(FocusState.Programmatic);
-        InspectorTitleBox.SelectAll();
+        if (selectAll) InspectorTitleBox.SelectAll();
+        else InspectorTitleBox.Select(InspectorTitleBox.Text.Length, 0);
     }
 
     private void OnSessionChanged()

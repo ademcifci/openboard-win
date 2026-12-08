@@ -81,6 +81,14 @@ $app = $null
 $savedWidth = $null
 $savedKeysHarness = $null
 
+# FindAll throws an empty COM exception when the board rebuilds mid-walk; retry before giving up.
+function Find-AllSafe($condition) {
+    for ($try = 0; ; $try++) {
+        try { return @($script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) }
+        catch { if ($try -ge 4) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
+
 function Find-Text([string] $name, [int] $timeoutMs = 4000) {
     $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
@@ -95,8 +103,7 @@ function Find-Text([string] $name, [int] $timeoutMs = 4000) {
 function Find-TextContains([string] $fragment, [int] $timeoutMs = 4000) {
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        $hits = $script:main.FindAll([Windows.Automation.TreeScope]::Descendants,
-            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)))
+        $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
         foreach ($hit in $hits) {
             $label = $hit.Current.Name
             if ($label -and $label.Contains($fragment)) { return $hit }
@@ -110,7 +117,7 @@ function Find-NameContains([string] $fragment, [int] $timeoutMs = 4000) {
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     $trueCond = [Windows.Automation.Condition]::TrueCondition
     do {
-        foreach ($hit in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $trueCond)) {
+        foreach ($hit in (Find-AllSafe $trueCond)) {
             $label = $hit.Current.Name
             if ($label -and $label.Contains($fragment)) { return $hit }
         }
@@ -156,7 +163,7 @@ function Focus-NotesEditor() {
         $editCond = New-Object Windows.Automation.AndCondition(
             (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)),
             (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsKeyboardFocusableProperty, $true)))
-        $found = $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $editCond)
+        $found = (Find-AllSafe $editCond)
         $all = if ($null -eq $found) { @() } else { @($found) }
         foreach ($candidate in $all) {
             if ($candidate.Current.Name -eq "Task notes") { $editor = $candidate; break }
@@ -216,12 +223,15 @@ function Invoke-DesktopMenuItem([string] $name) {
 # Board card titles in UI Automation look like "ST-3  Keys test task"; match on title fragment.
 function Find-CardTitleElement([string] $titleFragment) {
     $textType = [Windows.Automation.ControlType]::Text
-    foreach ($hit in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+    $first = $null
+    foreach ($hit in (Find-AllSafe ([Windows.Automation.Condition]::TrueCondition))) {
         if ($hit.Current.ControlType -ne $textType) { continue }
         $label = $hit.Current.Name
-        if ($label -and ($label -eq $titleFragment -or $label.Contains($titleFragment))) { return $hit }
+        if (-not ($label -and ($label -eq $titleFragment -or $label.Contains($titleFragment)))) { continue }
+        if ($hit.Current.BoundingRectangle.Width -gt 1) { return $hit }
+        if (-not $first) { $first = $hit }
     }
-    return $null
+    return $first
 }
 
 function Invoke-ClickCardElement($card, [switch] $Right) {
@@ -270,7 +280,7 @@ function Get-TaskActionsButtonForCard($cardTitleElement) {
     # FindFirst returns the first card's button. Pick the nearest button right of the title instead.
     $t = $cardTitleElement.Current.BoundingRectangle
     $best = $null; $bestDist = [double]::MaxValue
-    foreach ($btn in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $taskActions)) {
+    foreach ($btn in (Find-AllSafe $taskActions)) {
         $b = $btn.Current.BoundingRectangle
         if ($b.Width -le 0 -or $b.X -lt $t.X) { continue }
         $dist = [Math]::Abs(($b.Y + $b.Height / 2) - ($t.Y + $t.Height / 2)) + ($b.X - $t.Right) / 10
@@ -298,9 +308,20 @@ function Invoke-TaskActionsForCard([string] $cardTitle) {
 
 function Focus-BoardSurface() {
     # Lane headers keep the selected task; clicking the lanes host itself clears selection.
-    $lane = Find-Text "To Do" 1500
-    if (-not $lane) { $lane = Find-Text "In Progress" 1500 }
-    if (-not $lane) { $lane = Find-Text "Backlog" 1500 }
+    # Lane names also name other (zero-size) elements now, so take the first one that is on screen.
+    $lane = $null
+    $laneEnd = [DateTime]::Now.AddMilliseconds(3000)
+    do {
+        foreach ($n in "To Do", "In Progress", "Backlog") {
+            $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $n)
+            foreach ($hit in (Find-AllSafe $cond)) {
+                $b = $hit.Current.BoundingRectangle
+                if ($b.Width -gt 1 -and -not [double]::IsNaN($b.X)) { $lane = $hit; break }
+            }
+            if ($lane) { break }
+        }
+        if (-not $lane) { Start-Sleep -Milliseconds 200 }
+    } while (-not $lane -and [DateTime]::Now -lt $laneEnd)
     if (-not $lane) {
         $list = Find-NameContains "Board list" 1500
         if ($list) {
@@ -512,7 +533,7 @@ function Click-Card([string] $titleFragment, [switch] $Right) {
 }
 
 function Step([string] $name, [scriptblock] $body) {
-    if ($script:Only -and $name -notlike "*$($script:Only)*") { return }
+    if ($script:Only -and -not (@($script:Only -split "\|") | Where-Object { $name -like "*$_*" })) { return } # -Only "a|b" runs several
     try { & $body; Write-Host "PASS $name" }
     catch { Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name; try { Send "{ESC}" } catch { } }
 }
@@ -530,6 +551,73 @@ function Add-BoardTask([string] $title) {
     $task = & $script:cli --store $script:store add $script:key $title | ConvertFrom-Json
     if ((Wait-ForCard $title) -lt 0) { throw "Card '$title' did not appear after adding it." }
     return $task
+}
+
+function Get-FocusedInfo() {
+    $c = [Windows.Automation.AutomationElement]::FocusedElement.Current
+    return [pscustomobject]@{ ClassName = $c.ClassName; Name = $c.Name }
+}
+
+function Wait-ForFocusClass([string] $class, [string] $nameFragment, [int] $timeoutMs = 3000) {
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $f = Get-FocusedInfo
+        if ((-not $class -or $f.ClassName -eq $class) -and (-not $nameFragment -or $f.Name.Contains($nameFragment))) { return $f }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    throw "Expected focus on class '$class' name containing '$nameFragment', but focus is on class '$($f.ClassName)' name '$($f.Name)'."
+}
+
+function Test-InBoard($f) {
+    return $f.ClassName -in "BoardLane", "BoardCard" -or $f.Name -in "Task actions", "Lane actions", "Add work item"
+}
+
+# Moves keyboard focus onto the board's roving stop: click outside the cards, then Tab until a lane or card has focus.
+function Enter-Board() {
+    Ensure-BoardOpen
+    Dismiss-TaskPanel
+    Focus-BoardSurface
+    for ($i = 0; $i -lt 40; $i++) {
+        if ((Get-FocusedInfo).ClassName -in "BoardLane", "BoardCard") { return }
+        Send "{TAB}"
+    }
+    throw "Tab never reached the board."
+}
+
+# Keyboard-only walk: Down through each lane's cards; from the Add row Esc goes to the header and Right to the next lane.
+function Focus-KbCard([string] $title) {
+    Enter-Board
+    # The roving stop remembers where it was: go back to the first lane's header.
+    if ((Get-FocusedInfo).ClassName -ne "BoardLane") { Send "{ESC}" }
+    Send "{HOME}"
+    Start-Sleep -Milliseconds 150
+    $seen = @()
+    for ($i = 0; $i -lt 80; $i++) {
+        $f = Get-FocusedInfo
+        $seen += "$($f.ClassName)|$($f.Name)"
+        if ($f.ClassName -eq "BoardCard" -and $f.Name -like "*, *$title*") { return $f }
+        if ($f.ClassName -in "BoardLane", "BoardCard") { Send "{DOWN}"; continue }
+        Send "{ESC}"
+        $header = (Wait-ForFocusClass "BoardLane" "").Name
+        Send "{RIGHT}"
+        Start-Sleep -Milliseconds 150
+        if ((Get-FocusedInfo).Name -eq $header) { throw "Card '$title' not reachable by keyboard (last lane '$header'). Visited: $($seen -join ' ; ')" }
+    }
+    throw "Card '$title' not reached by keyboard."
+}
+
+function New-KbTasks() {
+    Ensure-BoardOpen
+    Dismiss-TaskPanel
+    Remove-KbTasks # leftovers from an earlier failed run would hide a wrong delete
+    foreach ($t in "Kb A", "Kb B", "Kb C") { Add-BoardTask $t | Out-Null }
+    Start-Sleep -Milliseconds 800 # let the new cards finish layout before clicking them
+}
+
+function Remove-KbTasks() {
+    foreach ($t in (& $script:cli --store $script:store tasks $script:key | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.title -like "*Kb ?" }) {
+        & $script:cli --store $script:store delete $t.id --yes | Out-Null
+    }
 }
 
 function Invoke-DuePreset([string] $cardTitle, [string] $presetButtonName, [string] $expectedYmd, [string] $taskId) {
@@ -1035,6 +1123,115 @@ try {
         Start-Sleep -Milliseconds 400
         Wait-ForTitleField
         Focus-BoardSurface
+    }
+
+    Step "Board keyboard: Tab enters the board once" {
+        New-KbTasks
+        try {
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            $wr = $main.Current.BoundingRectangle
+            Ensure-Foreground
+            [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($wr.X + $wr.Width / 2), [int]($wr.Y + 48))
+            [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 400
+            $visited = @(); $stops = 0; $entered = $false; $left = $false
+            for ($i = 0; $i -lt 40 -and -not $left; $i++) {
+                Send "{TAB}"
+                $f = Get-FocusedInfo
+                $visited += "$($f.ClassName)|$($f.Name)"
+                if (Test-InBoard $f) {
+                    $entered = $true
+                    if ($f.ClassName -in "BoardLane", "BoardCard") { $stops++ }
+                }
+                elseif ($entered) { $left = $true }
+            }
+            if (-not $entered) { throw "Tab never reached a lane or card. Visited: $($visited -join ' ; ')" }
+            if (-not $left) { throw "Tab never left the board. Visited: $($visited -join ' ; ')" }
+            if ($stops -ne 1) { throw "Tab stopped on $stops lanes/cards, expected 1. Visited: $($visited -join ' ; ')" }
+        }
+        finally { Remove-KbTasks }
+    }
+
+    Step "Board keyboard: arrows move between lanes and cards without selecting" {
+        New-KbTasks
+        try {
+            Focus-KbCard "Kb A" | Out-Null
+            Send "{ESC}"
+            $h = Wait-ForFocusClass "BoardLane" ""
+            Send "{RIGHT}"
+            $next = Wait-ForFocusClass "BoardLane" ""
+            if ($next.Name -eq $h.Name) { throw "Right did not move to another lane header (still '$($h.Name)')." }
+            Send "{LEFT}"
+            Wait-ForFocusClass "BoardLane" $h.Name | Out-Null
+            Send "{ENTER}"
+            Wait-ForFocusClass "BoardCard" "" | Out-Null
+            Send "{DOWN}"
+            Wait-ForFocusClass "BoardCard" "" | Out-Null
+            Send "{RIGHT}"
+            $f = Get-FocusedInfo
+            if ($f.ClassName -notin "BoardCard", "BoardLane") { throw "Right from a card landed on '$($f.ClassName)' '$($f.Name)'." }
+            if (Find-NameContains "Close task panel" 800) { throw "Arrow keys selected a task and opened the panel." }
+        }
+        finally { Remove-KbTasks }
+    }
+
+    Step "Board keyboard: Tab goes into the card and out of the board" {
+        New-KbTasks
+        try {
+            $card = Focus-KbCard "Kb A"
+            Send "{TAB}"
+            Wait-ForFocusClass "" "Task actions" | Out-Null
+            Send "{TAB}"
+            $f = Get-FocusedInfo
+            if (Test-InBoard $f) { throw "Second Tab stayed in the board on '$($f.ClassName)' '$($f.Name)'." }
+            Send "+{TAB}"
+            Send "+{TAB}"
+            $back = Get-FocusedInfo
+            if ($back.ClassName -ne "BoardCard" -or $back.Name -ne $card.Name) {
+                throw "Shift+Tab twice landed on '$($back.ClassName)' '$($back.Name)', expected card '$($card.Name)'."
+            }
+        }
+        finally { Remove-KbTasks }
+    }
+
+    Step "Board keyboard: Enter opens the task and focus returns on close" {
+        New-KbTasks
+        try {
+            $card = Focus-KbCard "Kb A"
+            Send "{ENTER}"
+            Wait-ForTitleField
+            Dismiss-TaskPanel
+            $f = Wait-ForFocusClass "BoardCard" ""
+            if ($f.Name -ne $card.Name) { throw "Focus returned to '$($f.Name)', expected '$($card.Name)'." }
+            Send "{ESC}"
+            Wait-ForFocusClass "BoardLane" "" | Out-Null
+        }
+        finally { Remove-KbTasks }
+    }
+
+    Step "Board keyboard: Delete acts on the focused card, not the selected one" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        New-KbTasks
+        try {
+            '{"ConfirmDeletes":true}' | Set-Content -Encoding utf8 $confirmPath
+            Click-Card "Kb A"
+            if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open for Kb A." }
+            Focus-KbCard "Kb B" | Out-Null
+            Send "{DELETE}"
+            if (-not (Find-TextContains "Kb B" 4000) -or -not (Find-TextContains "permanently" 1500)) {
+                throw "Delete confirmation did not name 'Kb B'."
+            }
+            Send "{ESC}"
+            Dismiss-Overlays
+            $titles = @((& $cli --store $store tasks $key | ConvertFrom-Json) | ForEach-Object { $_.title })
+            if (-not ($titles -like "*Kb A") -or -not ($titles -like "*Kb B")) { throw "Kb A and Kb B should both still exist after cancelling." }
+        }
+        finally {
+            '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+            Dismiss-Overlays
+            Remove-KbTasks
+        }
     }
 
     Step "Ctrl+backtick toggles the sidebar" {

@@ -141,7 +141,7 @@ public sealed partial class MainWindow : Window
         var openTask = new KeyboardAccelerator { Key = VirtualKey.O, Modifiers = VirtualKeyModifiers.Control };
         openTask.Invoked += (_, _) =>
         {
-            _ = ShowTaskEditorAsync();
+            _ = OpenEditorKeyAsync();
             return;
         };
         RootGrid.KeyboardAccelerators.Add(openTask);
@@ -206,29 +206,9 @@ public sealed partial class MainWindow : Window
                 _ = ShowSettingsAsync();
             }
         });
-        AddShellAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, () =>
-        {
-            // Asks first when "Confirm before deleting tasks" is on; see DeleteSelectedTaskAsync.
-            if (!IsTyping() && !ShellDialogs.IsDialogOpen && Session.SelectedTask is not null && TryGetBoardPage(out _))
-            {
-                _ = DeleteSelectedTaskAsync();
-            }
-        });
-        AddShellAccelerator(VirtualKey.F2, VirtualKeyModifiers.None, () =>
-        {
-            if (!IsTyping() && !ShellDialogs.IsDialogOpen && Session.SelectedTask is not null
-                && TaskPanelFrame.Content is TaskPanelPage panel)
-            {
-                panel.FocusTitleField();
-            }
-        });
-        AddShellAccelerator(VirtualKey.Enter, VirtualKeyModifiers.Control, () =>
-        {
-            if (!IsTyping() && !ShellDialogs.IsDialogOpen && Session.SelectedTask is not null && TryGetBoardPage(out _))
-            {
-                _ = MarkSelectedTaskDoneAsync();
-            }
-        });
+        AddShellAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, () => _ = DeleteKeyAsync());
+        AddShellAccelerator(VirtualKey.F2, VirtualKeyModifiers.None, () => _ = RenameKeyAsync());
+        AddShellAccelerator(VirtualKey.Enter, VirtualKeyModifiers.Control, () => _ = MarkDoneKeyAsync());
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
 
         Session.Changed += OnSessionChanged;

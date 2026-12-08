@@ -191,7 +191,8 @@ public sealed class AppSettingsDialog : ContentDialog
                     "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
                     "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
                     "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
-                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings"),
+                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
+                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back"),
                 DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display."),
             },
         };

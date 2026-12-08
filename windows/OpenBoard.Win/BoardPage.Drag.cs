@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 using Windows.UI;
 using Windows.Foundation;
@@ -154,6 +155,12 @@ public sealed partial class BoardPage
             if (!movedFar)
             {
                 var rename = _pressedOnTitle && _selectedTask?.Id == task.Id;
+                if (_navItems.FirstOrDefault(kv => (kv.Value.Item as BoardFocusItem)?.TaskId == taskId) is { Value.Item: { } clicked } hit)
+                {
+                    SetRoving(hit.Key);
+                    clicked.Focus(FocusState.Pointer);
+                }
+
                 SelectTask(task);
                 if (AppPreferences.OpenTaskInDialog)
                 {
@@ -291,7 +298,7 @@ public sealed partial class BoardPage
         double landingY = laneTopLeft.Y + 12;
         foreach (var child in laneColumn.Children)
         {
-            if (child is not Border { Tag: TaskSummary } card)
+            if (CardBorder(child) is not { } card)
             {
                 continue;
             }
@@ -418,7 +425,15 @@ public sealed partial class BoardPage
             .ToList();
     }
 
-    private Border CreateTaskCard(TaskSummary task)
+    /// <summary>The card Border of a lane child: a bare list-row Border, or a board card's BoardFocusItem content.</summary>
+    internal static Border? CardBorder(UIElement c) => c switch
+    {
+        Border { Tag: TaskSummary } b => b,
+        BoardFocusItem { Content: Border { Tag: TaskSummary } b } => b,
+        _ => null,
+    };
+
+    private BoardFocusItem CreateTaskCard(TaskSummary task)
     {
         var pad = AppPreferences.CompactCardDensity ? 10 : 14;
         var border = new Border
@@ -432,6 +447,7 @@ public sealed partial class BoardPage
         menuButton.HorizontalAlignment = HorizontalAlignment.Right;
         menuButton.VerticalAlignment = VerticalAlignment.Top;
         menuButton.Margin = new Thickness(0, -6, -8, 0);
+        menuButton.IsTabStop = false;
         border.Child = new Grid { Children = { BuildCardContent(task), menuButton } };
         StyleTaskCard(border, task.Id == _highlightedTaskId);
         border.PointerEntered += (_, _) =>
@@ -439,6 +455,10 @@ public sealed partial class BoardPage
         border.PointerExited += (_, _) =>
             StyleTaskCard(border, task.Id == _highlightedTaskId);
         WireTaskCardInteractions(border, task);
-        return border;
+        var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner), FocusVisualMargin = new Thickness(0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
+            task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
+            LabelNamesForTask(task)));
+        return item;
     }
 }
