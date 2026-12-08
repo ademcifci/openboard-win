@@ -19,7 +19,8 @@ const FORMAT: &str = "openboard";
 /// default theme.
 const VERSION: u32 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
 pub enum ImportMode {
     /// Deletes everything in the store, then loads the file.
     Replace,
