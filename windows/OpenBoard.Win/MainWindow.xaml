@@ -150,6 +150,7 @@
 
                     <Button
                         x:Name="PaletteShortcutButton"
+                        AutomationProperties.Name="Find anything"
                         Grid.Row="1"
                         Margin="0,0,0,8"
                         HorizontalAlignment="Stretch"

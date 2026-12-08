@@ -50,6 +50,14 @@ public sealed partial class MainWindow
             Environment.Exit(1);
             return;
         }
+        var homeNames = string.Empty;
+        try { homeNames = CheckAutomationNames(RootGrid, "home"); }
+        catch (Exception error)
+        {
+            global::System.IO.File.WriteAllText(logPath, "failed: " + error + "\n");
+            Environment.Exit(1);
+            return;
+        }
         await UiThread.InvokeAsync(DispatcherQueue, () => OpenProject(_projects[0], tab: ProjectPageTab.Board));
 
         for (var attempt = 0; attempt < 80; attempt++)
@@ -114,7 +122,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n");
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames + "\n");
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -129,6 +137,8 @@ public sealed partial class MainWindow
         global::System.IO.File.WriteAllText(logPath, "failed: board never loaded\n");
         Environment.Exit(1);
     }
+
+    private string _panelNames = string.Empty, _dialogNames = string.Empty;
 
     private async Task CheckSampleImportAsync()
     {
@@ -273,6 +283,7 @@ public sealed partial class MainWindow
                     if (fill.A == 255 && label?.Foreground is SolidColorBrush ink && Contrast(ink.Color, fill) < 4.5)
                         throw new InvalidOperationException($"{name} dialog button '{button.Content}' has insufficient text contrast.");
                 }
+                _dialogNames += CheckAutomationNames(host, "dialog " + name) + " ";
                 await CaptureSelfTestViewAsync("dialog-" + name, host);
             }
             finally { dialog.Hide(); await showing; }
@@ -784,6 +795,7 @@ public sealed partial class MainWindow
             UpdateTaskPanelWidth();
         }
         await CaptureSelfTestViewAsync("task-panel");
+        _panelNames = CheckAutomationNames(RootGrid, "board with task panel");
         title.Text = "Panel autosave";
         for (var attempt = 0; attempt < 80; attempt++)
         {
@@ -1171,6 +1183,48 @@ public sealed partial class MainWindow
             (foreground.G * alpha + background.G * (1 - alpha)) / 255.0,
             (foreground.B * alpha + background.B * (1 - alpha)) / 255.0);
         return (Math.Max(front, back) + 0.05) / (Math.Min(front, back) + 0.05);
+    }
+
+    // Panels have no automation peers, so Narrator names come from AutomationProperties or the content; check them directly.
+    // Light theme at the first width only: names do not depend on theme or width.
+    private static bool AutomationNamesEnabled =>
+        Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
+        && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") is null or "2560";
+
+    private string CheckAutomationNames(DependencyObject root, string where)
+    {
+        if (!AutomationNamesEnabled) return "Names: skipped.";
+        var roots = new List<DependencyObject> { root };
+        roots.AddRange(VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Where(popup => popup.Child is not null).Select(popup => popup.Child));
+        var offenders = new List<string>();
+        var checkedCount = 0;
+        foreach (var element in roots.SelectMany(item => Descendants(item).Prepend(item)).OfType<FrameworkElement>().Distinct())
+        {
+            if (element is not (ButtonBase or ListViewItem or TextBox or RichEditBox or PasswordBox or ComboBox or ToggleSwitch
+                    or Slider or CalendarDatePicker or AutoSuggestBox)
+                || element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0
+                || IsFrameworkPart(element)) continue;
+            checkedCount++;
+            var name = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(element)?.GetName();
+            if (!string.IsNullOrWhiteSpace(name) && !name.Contains("OpenBoard_Win.") && !name.StartsWith("PaletteRow {")) continue;
+            var near = Descendants(element).OfType<TextBlock>().FirstOrDefault()?.Text;
+            DependencyObject? up = element;
+            while (up is not null && (up is not FrameworkElement { Name.Length: > 0 } || up == element)) up = VisualTreeHelper.GetParent(up);
+            offenders.Add($"{element.GetType().Name} '{element.Name}' near '{near}' in {where}" + (string.IsNullOrWhiteSpace(name) ? "" : $" (name '{name}')")
+                + $" [tip '{ToolTipService.GetToolTip(element)}'; tag '{element.Tag}'; under '{(up as FrameworkElement)?.Name}'; content {(element as ContentControl)?.Content?.GetType().Name}; style {(element as Control)?.Style?.TargetType?.Name}; w {element.ActualWidth:F0}; tt {Microsoft.UI.Xaml.Automation.AutomationProperties.GetHelpText(element)}]");
+        }
+        if (offenders.Count > 0)
+            throw new InvalidOperationException($"{offenders.Count} unnamed or default-named controls: " + string.Join("; ", offenders.Take(20)));
+        return $"Names ({where}): {checkedCount} controls named.";
+    }
+
+    private static bool IsFrameworkPart(FrameworkElement element)
+    {
+        // Framework-internal parts have no authored name: scroll bars, calendar flyout buttons, combo/suggest box
+        // drop-down and clear buttons and inner text boxes, and the title bar's caption buttons.
+        for (var parent = VisualTreeHelper.GetParent(element); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is ScrollBar or CalendarView or ComboBox or AutoSuggestBox or CalendarDatePicker or TitleBar) return true;
+        return false;
     }
 
     private static bool InsideHorizontalBounds(FrameworkElement element, FrameworkElement host)

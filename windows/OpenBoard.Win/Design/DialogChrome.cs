@@ -94,6 +94,7 @@ internal static class DialogChrome
         if (element is TextBox textBox && textBox.Header is not null)
         {
             var label = textBox.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(textBox, label); // the visible label moves out of the control
             textBox.Header = null;
             StyleField(textBox, theme);
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), textBox } };
@@ -102,6 +103,7 @@ internal static class DialogChrome
         if (element is ComboBox comboBox && comboBox.Header is not null)
         {
             var label = comboBox.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(comboBox, label); // the visible label moves out of the control
             comboBox.Header = null;
             StyleCombo(comboBox, theme);
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), comboBox } };
@@ -110,6 +112,7 @@ internal static class DialogChrome
         if (element is Slider slider && slider.Header is not null)
         {
             var label = slider.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, label); // the visible label moves out of the control
             slider.Header = null;
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), slider } };
         }
@@ -117,6 +120,7 @@ internal static class DialogChrome
         if (element is ToggleSwitch toggle && toggle.Header is not null)
         {
             var label = toggle.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, label); // the visible label moves out of the control
             toggle.Header = null;
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), toggle } };
         }

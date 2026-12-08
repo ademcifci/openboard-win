@@ -34,6 +34,8 @@ public sealed class SidebarProjectRow
         NameOpacity = isActive ? 1.0 : 0.88;
     }
 
+    public override string ToString() => $"{Key} {Name}"; // ListViewItem peers name rows from ToString
+
     public string Id { get; }
     public string Key { get; }
     public string Name { get; }

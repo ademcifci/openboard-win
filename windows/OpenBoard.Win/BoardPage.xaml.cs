@@ -696,6 +696,7 @@ public sealed partial class BoardPage : Page, IContentPage
             Padding = new Thickness(12, 8, 12, 8),
             Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reveal, "Add lane");
         reveal!.Click += (_, _) =>
         {
             reveal!.Visibility = Visibility.Collapsed;

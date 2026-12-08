@@ -53,6 +53,7 @@ public static class LaneChrome
             CornerRadius = new CornerRadius(7),
             Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add work item");
         add.Click += (_, _) =>
         {
             add.Visibility = Visibility.Collapsed;

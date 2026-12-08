@@ -144,6 +144,7 @@ public sealed class CommandPaletteDialog : ContentDialog
             return;
         }
 
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, row.Title);
         var foreground = ObTheme.Brush(ObTheme.PageText(ShellDialogs.DialogTheme));
         var muted = ObTheme.Brush(ObTheme.MutedText(ShellDialogs.DialogTheme));
         item.Foreground = foreground;
