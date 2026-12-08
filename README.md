@@ -44,8 +44,9 @@ app's idle CPU and memory haven't been measured yet.
 - **Task panel** beside the board with Details and **History**: every change to a work item, one
   entry per change, what it was and what it became, with the time.
 - **Projects.** The sidebar shows Home and the project's Overview, Board, Modules, and Labels, then
-  pins, modules, and labels. Switch projects from the list, the row of project dots, Alt+1–9, or
-  View → Previous / Next project.
+  pins, modules, and labels. Switch projects from the list, the row of project dots, Alt+1–9,
+  Ctrl+Alt+←/→, or View → Previous / Next project. The board works from the keyboard and with a screen
+  reader: Tab in, arrows to move, Enter to open a card. F11 is full screen.
 - **A theme per project**: sidebar colors, light or dark, with an emoji or symbol as its icon
   (Ctrl+Shift+T).
 - **Home** (Ctrl+0): what's overdue, due this week, and in progress across every project.

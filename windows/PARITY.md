@@ -36,7 +36,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Pins (tasks, modules) in sidebar, reorder by drag or Move up/down | yes | Same | `MainWindow.xaml.cs` (`AddSidebarPinsSection`, `AddSidebarPinRow`) | Manual only (drag not tested) |
 | Sidebar sections for modules and labels | yes | Same (setting "Show modules and labels in the sidebar") | `AppSettingsDialog.cs` | Manual only |
 | Project list (Cmd+P) | yes | Same | `ProjectPickerDialog.cs`, palette "All projects..." | Manual only |
-| Next/previous project | swipe | Windows-native (Alt+1..9; View → Next/Previous project) | `MainWindow.Dialogs.cs` (`CycleProject`) | win-keys (Alt+1, Alt+2 with `-SeedTwo`) |
+| Next/previous project | swipe | Windows-native (Alt+1..9; Ctrl+Alt+→ / ←; View → Next/Previous project). Ctrl+Tab is skipped by design: on Windows it means "next tab" | `MainWindow.Accelerators.cs` (`OnRootPreviewKeyDown`), `OpenBoard.Shell/ShellKeys.cs`, `MainWindow.Navigation.cs` (`CycleProject`) | win-keys (Alt+1, Alt+2, Ctrl+Alt+→ / ← with `-SeedTwo`); ShellKeys unit tests |
 | Open on launch option | yes | Same | `AppSettingsDialog.cs`, `AppPreferences.cs` | Manual only |
 
 ## Projects
@@ -64,9 +64,9 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Add new items to top of lane (setting) | yes | Same | `AppSettingsDialog.cs` | Manual only |
 | Due-date presets (Today, Tomorrow, In a week, In two weeks, No due date) | yes | Same (task panel button and new-task dialog) | `DuePresets.cs`, `TaskPanelPage.xaml(.cs)`, `NewTaskDialog.cs` | PresetCheck (dates); win-keys (Today, Tomorrow, In a week via CLI) |
 | Archive / restore | yes | Same | `ArchivedTasksDialog.cs`, Task menu | cargo test (core rules); win-keys (palette and card menu archive) |
-| Delete with confirmation | yes | Same (setting to skip confirm) | `MainWindow.xaml.cs` (Delete accelerator) | win-keys (confirm on and off) |
-| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `BoardPage.Drag.cs` | win-keys (F2, palette Rename task) |
-| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `BoardPage.xaml.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]) | win-keys (mark done; Ctrl+bracket lane nudge) |
+| Delete with confirmation | yes | Same (setting to skip confirm). Acts on the keyboard-focused card, otherwise the selected one | `MainWindow.xaml.cs` (Delete accelerator), `MainWindow.Tasks.cs` (`DeleteKeyAsync`) | win-keys (confirm on and off) |
+| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `MainWindow.Tasks.cs` (`RenameKeyAsync`), `BoardPage.Drag.cs`. F2 acts on the keyboard-focused card, otherwise the selected one | win-keys (F2, palette Rename task); win-smoke (focused card) |
+| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `MainWindow.Tasks.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]); these act on the keyboard-focused card, otherwise the selected one | win-keys (mark done; Ctrl+bracket lane nudge; Delete on the focused card); win-smoke (focused card) |
 | Copy ID (card menu and task panel) | yes | Same | `BoardPage.Menu.cs`, `TaskPanelPage.xaml` | win-keys (Copy ID on clipboard) |
 | Sub-tasks, estimates, extra fields | no | n/a | n/a | n/a |
 
@@ -167,9 +167,11 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Hide sidebar | Cmd+S | Windows-native (Ctrl+\) | `MainWindow.xaml.cs` (`ToggleSidebar`) | Manual only |
 | Page frame toggle | Opt+Cmd+F | Same (Ctrl+Alt+F) | `MainWindow.xaml.cs` | Manual only |
 | Manage projects | Opt+Cmd+P | Same (Ctrl+Alt+P) | `MainWindow.xaml.cs` | Manual only |
-| Delete / rename task | menu items | Windows-native (Delete, F2) | `MainWindow.xaml.cs` | win-keys |
+| Delete / rename task | menu items | Windows-native (Delete, F2; on the focused card, else the selected one) | `MainWindow.xaml.cs` | win-keys |
+| Full screen | Ctrl+Cmd+F | Windows-native (F11; View menu). Never saved as the window's size | `MainWindow.Layout.cs` (`ToggleFullScreen`) | win-keys (F11 round trip); win-smoke |
+| Board keyboard navigation | no | Windows-native: Tab enters the board as one stop (a lane); Left/Right between lanes, Up/Down through cards, Enter/Space opens a card and moves focus to the panel, Tab goes to the card's `...` button then out of the board, Esc steps back. Focus is not selection. Lists are not arrow-navigable yet | `OpenBoard.Shell/BoardNav.cs`, `BoardPage.Keyboard.cs`, `Design/BoardFocusItem.cs` | BoardNav unit tests; win-smoke (self-test); win-keys (five Board keyboard steps); Narrator Manual |
 | Import / export | menu | Windows-native (Ctrl+Shift+I / E) | `MainWindow.xaml.cs` | win-smoke (import sample + export notice via self-test hook); picker UI Manual |
-| Next/previous tab or lane via Ctrl+[ and Ctrl+] | no | Windows-native (accelerators on OEM keys) | `MainWindow.xaml.cs` | win-keys (Ctrl+bracket lane nudge) |
+| Next/previous lane via Ctrl+[ and Ctrl+] | no | Windows-native (handled in the root preview key handler) | `MainWindow.Accelerators.cs` | win-keys (Ctrl+bracket lane nudge) |
 | Mac gestures (two-finger swipe, overscroll "+" page) | yes | Skipped by design | n/a | n/a |
 
 ## Distribution and releases

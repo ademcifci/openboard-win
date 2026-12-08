@@ -19,15 +19,16 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1, publishe
   - `windows/tests/OpenBoard.Shell.Tests` (xunit, 22 tests) runs over the real Rust core via `StoreClient`; `tools/test-windows.ps1` runs the whole gate.
   - Card menu and task actions are reliable under UI automation: `Get-TaskActionsButtonForCard` picked the first card because WinUI panels have no automation peers (the UIA parent was the whole lane), so it now picks the nearest "Task actions" button by position. Task operations flush the inspector (`FlushInspectorAsync`) instead of refusing, mark done/archive/delete reset its dirty state (`ResetInspectorDirty`), menu actions use the card's own task, and `TaskPanelPage.ReloadCoreAsync` clears dirty flags set by deferred CalendarView/ComboBox events.
   - `win-keys.ps1 -SeedTwo` passes in full. The Alt+2 failure was the test: the previous step left focus in the title TextBox, and plain Alt+N is deliberately ignored while typing (`IsTyping()`); the step now calls `Focus-BoardSurface` first.
-  - Review fixes: card menu "Delete task…" deleted the task with unsaved edits instead of its own card (the panel snaps the selection back), and card Mark done/Archive (and Ctrl+Enter) discarded unsaved edits. All now save pending edits first (`FlushInspectorAsync`) and act on the card's own task. Guarded by the in-app self-test `CheckCardMenuWithDirtyInspectorAsync` (fails without the fix). Ctrl+Tab and Ctrl+Alt+Left/Right project switching were removed on this branch (View menu Next/Previous project remain); say so in the PR.
+  - Review fixes: card menu "Delete task…" deleted the task with unsaved edits instead of its own card (the panel snaps the selection back), and card Mark done/Archive (and Ctrl+Enter) discarded unsaved edits. All now save pending edits first (`FlushInspectorAsync`) and act on the card's own task. Guarded by the in-app self-test `CheckCardMenuWithDirtyInspectorAsync` (fails without the fix). (Ctrl+Tab and Ctrl+Alt+←/→ were removed in that PR; the latter is back, see below.)
+- **Shortcuts, full screen, names, board keyboard** (branches `feat/shortcuts-fullscreen-uia-names` and `feat/board-keyboard-nav`): Ctrl+Alt+←/→ switch projects (`ShellKeys`, in `OnRootPreviewKeyDown`; Ctrl+Tab dropped for good, it means "next tab" on Windows); F11 full screen (never persisted); accessible names for cards, lanes, dialogs and the sidebar (`CheckAutomationNames`); **board keyboard navigation** built like the Markdown toolbar's roving tab stop (`OpenBoard.Shell/BoardNav.cs`, `BoardPage.Keyboard.cs`, `Design/BoardFocusItem.cs`). Focus is not selection; Delete, F2, Ctrl+Enter, Ctrl+[ ] and Ctrl+O act on the keyboard-focused card, else the selected one (`CommandTarget()`). The board is rebuilt on every render, so focus is saved and restored by task id.
 
 ## Pick up next
 
 0. **Check and fix the review follow-ups from PR #1** (found by an automated review after the full test run; none confirmed yet, so reproduce each first):
    - Ctrl+[ / Ctrl+] at the first or last lane may show a "No adjacent lane." alert; before the refactor it did nothing (`ShellTaskCommands.NudgeLane` throws, `MainWindow.Tasks.cs` shows it).
-   - Ctrl+Enter may be registered twice (`BoardPage` and `RootGrid`), so one keypress could mark done twice.
+   - ~~Ctrl+Enter registered twice~~ fixed: the page-level accelerator was removed.
    - `TaskPanelPage.ReloadCoreAsync` clears changes made during the `Task.Yield` right after a load; a very fast real edit could be dropped. Keeping `_suppressAutosave` on across the yield would fix it.
-   - `OnRootPreviewKeyDown` (Ctrl+[ / Ctrl+]) doesn't exclude AltGr or Shift and has no `IsTyping()` check, so it can swallow characters on some layouts.
+   - ~~AltGr/Shift/typing in `OnRootPreviewKeyDown`~~ closed by the `ShellKeys.Route` rewrite (unit tested).
    - `ShellProjects.Reload` empties its list on failure while `MainWindow._projects` keeps the old one, so View > Next/Previous project does nothing until a reload succeeds. A failed `DefaultStorePath` now shows an error and clears the sidebar where it used to return quietly.
    - Minor: the self-test export hook (`OPENBOARD_SELFTEST_EXPORT_PATH`) skips the Save dialog in the shipping app; `HideToTray`'s doc comment sits above `OnStorePollTick`; `win-corrupt-store.ps1` leaves its temp folder behind.
 1. **0.4.1 is the latest published release** (https://github.com/ademcifci/openboard-win/releases/tag/v0.4.1; MSI installed by hand and works; `win-installers.ps1` not run). For the next release: bump `windows/VERSION`, `package.ps1 -Installer -Msi`, run `win-installers.ps1` on a clean account (it refuses when OpenBoard is installed on the account), update `dist/SHA256SUMS.txt`, `gh release create vX.Y.Z --target <full sha>`. Fill the placeholders in `windows/dist/winget/OpenBoard.Wininstaller.yaml` if you want winget. Installers are unsigned.
@@ -37,6 +38,15 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1, publishe
 5. Practical workflow pass for board and list dragging across lanes, import merge and replace, backup restore. Do not use the real store for destructive tests.
 
 **Dropped, do not resume unless the user asks:** styling Markdown in place while typing (Obsidian-style) on a `RichEditBox` with Markdig. It worked for the round trip, hidden markers, undo (own stack; the control's records every formatting pass) and typing (3-4 ms a character), but the first styling of a 2,000-line note took 20 s or more because each formatting call costs about 1 ms. If revisited: skip styling above about 300 lines, use fewer calls (one pre-built format per run), and look at it on screen first.
+
+## Decisions and open items from the comparison with the other Windows ports
+
+- Skipped on purpose: the `winapp ui` CLI (click, drag and send-keys use real input on WinUI); Ctrl+Tab; `%APPDATA%` for data (we keep `%LOCALAPPDATA%`).
+- **ARM64** is deferred, never built. Needs `rustup target add aarch64-pc-windows-msvc` and the Visual Studio "MSVC Build Tools for ARM64/ARM64EC" component, then `build.ps1 -Arch arm64`.
+- **Capture mode:** `win-smoke` with `OPENBOARD_UI_CAPTURE_DIR` fails at light-2560 ("New task title field does not have focus on open"); not bisected.
+- The list layout is not arrow-navigable yet (separate PR).
+- A `Control` with `IsTabStop=false` cannot take focus: set the roving stop on the item you focus first. `FocusManager.FindNextElement` needs `FindNextElementOptions { SearchRoot = XamlRoot.Content }`.
+- Narrator check (about 10 minutes) still to do: lane and card names read once, Tab/Shift+Tab, Esc, Delete naming the focused card, contrast themes. One drag of a card between lanes by hand.
 
 ## Still unverified by hand
 
