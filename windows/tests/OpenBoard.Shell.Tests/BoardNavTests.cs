@@ -128,6 +128,48 @@ public sealed class BoardNavTests
     [Fact] public void Restore_header_kept() => Assert.Equal(new BoardPos(1, 0), BoardNav.Restore(Board, "b", null, new BoardPos(1, 0)));
     [Fact] public void Restore_no_lanes_is_null() => Assert.Null(BoardNav.Restore(Lanes(), "a", null, new BoardPos(0, 0)));
 
+    // Resolve / Plan
+    private static BoardPos? Resolve(BoardFocus kind, string? laneId, string? taskId, BoardPos prev, IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)>? lanes = null) =>
+        BoardNav.Resolve(lanes ?? Board, new BoardFocusRequest(kind, laneId, taskId, prev));
+
+    [Theory]
+    [InlineData("t2", 0, 2, 0, 2)] // middle -> next card slides up
+    [InlineData("t1", 0, 1, 0, 1)] // first -> new first
+    public void Leave_picks_successor(string gone, int pl, int pr, int el, int er)
+    {
+        var after = Lanes(("a", new[] { "t1", "t2", "t3" }.Where(x => x != gone).ToArray()), ("b", new[] { "t4" }));
+        Assert.Equal(new BoardPos(el, er), Resolve(BoardFocus.Leave, "a", gone, new BoardPos(pl, pr), after));
+    }
+
+    [Fact] public void Leave_last_card_goes_to_previous() => Assert.Equal(new BoardPos(0, 2), Resolve(BoardFocus.Leave, "a", "t3", new BoardPos(0, 3), Lanes(("a", new[] { "t1", "t2" }))));
+    [Fact] public void Leave_only_card_goes_to_header() => Assert.Equal(new BoardPos(0, 0), Resolve(BoardFocus.Leave, "a", "t1", new BoardPos(0, 1), Lanes(("a", Array.Empty<string>()), ("b", new[] { "t4" }))));
+    [Fact] public void Leave_to_other_lane_stays_in_old_lane() =>
+        Assert.Equal(new BoardPos(0, 2), Resolve(BoardFocus.Leave, "a", "t2", new BoardPos(0, 2), Lanes(("a", new[] { "t1", "t3" }), ("done", new[] { "t2" }))));
+    [Fact] public void Leave_lane_gone_goes_to_neighbour_header() => Assert.Equal(new BoardPos(1, 0), Resolve(BoardFocus.Leave, "c", "x", new BoardPos(2, 1)));
+    [Fact] public void Keep_follows_moved_card() => Assert.Equal(new BoardPos(1, 1), Resolve(BoardFocus.Keep, "a", "t4", new BoardPos(0, 2)));
+    [Fact] public void Keep_stale_task_falls_back_to_lane() => Assert.Equal(new BoardPos(1, 1), Resolve(BoardFocus.Keep, "b", "zz", new BoardPos(1, 1)));
+    [Fact] public void Keep_stale_ids_fall_back_to_header() => Assert.Equal(new BoardPos(1, 0), Resolve(BoardFocus.Keep, "zz", "yy", new BoardPos(5, 1)));
+    [Fact] public void Show_new_task_goes_to_it() => Assert.Equal(new BoardPos(0, 3), Resolve(BoardFocus.Show, "a", "t3", default));
+    [Fact] public void Show_lane_only_goes_to_header() => Assert.Equal(new BoardPos(1, 0), Resolve(BoardFocus.Show, "b", null, default));
+    [Fact] public void Show_unknown_is_null() => Assert.Null(Resolve(BoardFocus.Show, "zz", "yy", default));
+    [Theory]
+    [InlineData(BoardFocus.Keep)]
+    [InlineData(BoardFocus.Leave)]
+    [InlineData(BoardFocus.Show)]
+    public void Resolve_empty_board_is_null(BoardFocus kind) => Assert.Null(Resolve(kind, "a", "t1", new BoardPos(0, 1), Lanes()));
+
+    private static readonly (string?, string?, BoardPos) Origin = ("a", "t2", new BoardPos(0, 2));
+
+    [Theory]
+    [InlineData(BoardFocus.Keep)]
+    [InlineData(BoardFocus.Leave)]
+    public void Plan_no_origin_is_null(BoardFocus kind) => Assert.Null(BoardNav.Plan(kind, "t2", "a", null));
+
+    [Fact] public void Plan_show_without_origin() => Assert.Equal(new BoardFocusRequest(BoardFocus.Show, "a", "t9", default), BoardNav.Plan(BoardFocus.Show, "t9", "a", null));
+    [Fact] public void Plan_leave_of_focused_card_leaves() => Assert.Equal(new BoardFocusRequest(BoardFocus.Leave, "a", "t2", new BoardPos(0, 2)), BoardNav.Plan(BoardFocus.Leave, "t2", "a", Origin));
+    [Fact] public void Plan_leave_of_other_card_keeps_origin() => Assert.Equal(new BoardFocusRequest(BoardFocus.Keep, "a", "t2", new BoardPos(0, 2)), BoardNav.Plan(BoardFocus.Leave, "t3", "a", Origin));
+    [Fact] public void Plan_keep_carries_origin() => Assert.Equal(new BoardFocusRequest(BoardFocus.Keep, "a", "t2", new BoardPos(0, 2)), BoardNav.Plan(BoardFocus.Keep, "t4", "b", Origin));
+
     // Names
     [Fact] public void CardName_full() => Assert.Equal("WEB-12, Fix login, High, due 2026-12-10, bug", BoardNav.CardName("WEB-12", "Fix login", "high", "2026-12-10", new[] { "bug" }));
     [Fact] public void CardName_priority_none() => Assert.Equal("W-1, T, due 2026-01-01", BoardNav.CardName("W-1", "T", "None", "2026-01-01", Array.Empty<string>()));

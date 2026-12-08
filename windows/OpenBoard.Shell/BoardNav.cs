@@ -5,6 +5,12 @@ public enum BoardNavAction { None, Move, Open }
 /// <summary>Row 0 = lane header, 1..n = cards, n+1 = the lane's "Add work item" row.</summary>
 public readonly record struct BoardPos(int Lane, int Row);
 
+/// <summary>Keep: task stays on the board, focus follows it. Leave: task leaves its lane, focus goes to its old neighbour. Show: focus goes to a new or restored task or lane.</summary>
+public enum BoardFocus { Keep, Leave, Show }
+
+/// <summary>Where focus should go after a command; Pos is the focus position before it.</summary>
+public readonly record struct BoardFocusRequest(BoardFocus Kind, string? LaneId, string? TaskId, BoardPos Pos);
+
 /// <summary>Pure model for roving-focus keyboard navigation of the board (no WinUI types, so it is unit-testable).</summary>
 public static class BoardNav
 {
@@ -66,10 +72,11 @@ public static class BoardNav
         };
     }
 
-    public static BoardPos? Restore(IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)> lanes, string? laneId, string? taskId, BoardPos previous)
+    /// <summary>follow:false treats the task as gone, so focus lands beside it in its old lane even if the id now lives elsewhere (mark done).</summary>
+    public static BoardPos? Restore(IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)> lanes, string? laneId, string? taskId, BoardPos previous, bool follow = true)
     {
         if (lanes.Count == 0) return null;
-        if (taskId != null)
+        if (taskId != null && follow)
             for (int i = 0; i < lanes.Count; i++)
             {
                 int k = lanes[i].TaskIds.ToList().IndexOf(taskId);
@@ -85,6 +92,33 @@ public static class BoardNav
                 return new(i, c == 0 ? 0 : Math.Min(previous.Row, c)); // task deleted
             }
         return new(Math.Min(previous.Lane, lanes.Count - 1), 0);
+    }
+
+    /// <summary>Resolves a focus request against the rebuilt board; null when there is nothing to focus.</summary>
+    public static BoardPos? Resolve(IReadOnlyList<(string LaneId, IReadOnlyList<string> TaskIds)> lanes, BoardFocusRequest req)
+    {
+        if (lanes.Count == 0) return null;
+        if (req.Kind != BoardFocus.Show) return Restore(lanes, req.LaneId, req.TaskId, req.Pos, req.Kind == BoardFocus.Keep);
+        if (req.TaskId != null)
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                int k = lanes[i].TaskIds.ToList().IndexOf(req.TaskId);
+                if (k >= 0) return new(i, k + 1);
+            }
+        if (req.LaneId != null)
+            for (int i = 0; i < lanes.Count; i++)
+                if (lanes[i].LaneId == req.LaneId) return new(i, 0);
+        return null;
+    }
+
+    /// <summary>Decides how focus should be handled after a command, so every command shares one rule.</summary>
+    public static BoardFocusRequest? Plan(BoardFocus kind, string? targetTaskId, string? targetLaneId, (string? LaneId, string? TaskId, BoardPos Pos)? origin)
+    {
+        if (kind == BoardFocus.Show) return new(BoardFocus.Show, targetLaneId, targetTaskId, default);
+        if (origin is not { } o) return null;
+        // Acting on a card other than the focused one must not move focus.
+        var k = kind == BoardFocus.Leave && o.TaskId == targetTaskId ? BoardFocus.Leave : BoardFocus.Keep;
+        return new(k, o.LaneId, o.TaskId, o.Pos);
     }
 
     public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels)
