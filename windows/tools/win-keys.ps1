@@ -27,7 +27,6 @@ Add-Type -Namespace Ob -Name Win -MemberDefinition @'
  public System.IntPtr dwExtraInfo;
 }
 public const byte VkControl = 0x11;
-public const byte VkShift = 0x10;
 public const byte VkMenu = 0x12;
 public const byte VkReturn = 0x0D;
 public const byte VkOem4 = 0xDB;
@@ -42,16 +41,6 @@ public static void SendCtrlVKey(ushort vk) {
  var keyUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KeyeventfKeyup } };
  var up = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
  SendInput(4, new INPUT[] { down, keyDown, keyUp, up }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
-}
-public static void SendCtrlShiftVKey(ushort vk) {
- ushort scan = MapVirtualKey(vk, MapvkVkToVsc);
- var ctrlDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = 0 } };
- var shiftDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkShift, wScan = (ushort)MapVirtualKey(VkShift, MapvkVkToVsc), dwFlags = 0 } };
- var keyDown = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = 0 } };
- var keyUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KeyeventfKeyup } };
- var shiftUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkShift, wScan = (ushort)MapVirtualKey(VkShift, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
- var ctrlUp = new INPUT { type = InputKeyboard, ki = new KEYBDINPUT { wVk = VkControl, wScan = (ushort)MapVirtualKey(VkControl, MapvkVkToVsc), dwFlags = KeyeventfKeyup } };
- SendInput(6, new INPUT[] { ctrlDown, shiftDown, keyDown, keyUp, shiftUp, ctrlUp }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
 }
 public static void SendCtrlAltVKey(ushort vk) {
  ushort scan = MapVirtualKey(vk, MapvkVkToVsc);
@@ -502,12 +491,6 @@ function Send-CtrlChordKey($vk) {
     Start-Sleep -Milliseconds 500
 }
 
-function Send-CtrlShiftChordKey($vk) {
-    Ensure-Foreground
-    [Ob.Win]::SendCtrlShiftVKey([uint16]$vk)
-    Start-Sleep -Milliseconds 500
-}
-
 function Send-CtrlAltChordKey($vk) {
     Ensure-Foreground
     [Ob.Win]::SendCtrlAltVKey([uint16]$vk)
@@ -907,7 +890,6 @@ try {
         if (-not (Wait-TaskDone $doneKeys.id)) { throw "Ctrl+Enter did not mark the task done." }
     }
 
-    # Written, not yet run: needs a real keyboard session (see FOCUS.md for the rules these assert).
     Step "Ctrl+Shift+L adds a blocks link" {
         Ensure-BoardOpen
         $script:linkBlocker = Add-BoardTask "Link blocker"
@@ -915,17 +897,17 @@ try {
         Dismiss-TaskPanel
         Click-Card "Link blocker"
         Wait-ForBoardFocus
-        Send-CtrlShiftChordKey 0x4C   # L
+        Send "^+l"                    # SendKeys; the raw SendInput Ctrl+Shift chord never reached the app
         if (-not (Find-Text "Add link" 4000)) { throw "Ctrl+Shift+L did not open the Add link dialog." }
         Send "{TAB}"                  # from the Link type box (Blocks) to the work item box
         Send "Link blocked"
         Start-Sleep -Milliseconds 1200
-        Send "{DOWN}{ENTER}"
-        Send "{ENTER}"                # the default button, Add link
+        Send "{DOWN}{ENTER}"          # choose the suggestion
+        Send "{TAB}{ENTER}"           # the search box keeps Enter for itself, so Tab to Add link
         $linked = $false
         for ($i = 0; $i -lt 20 -and -not $linked; $i++) {
             Start-Sleep -Milliseconds 300
-            $linked = (& $cli --store $store show $script:linkBlocker.id | ConvertTo-Json -Depth 8) -match [regex]::Escape($script:linkBlocked.id)
+            $linked = ((& $cli --store $store show $script:linkBlocker.id | ConvertFrom-Json).links | ConvertTo-Json -Depth 5) -match [regex]::Escape($script:linkBlocked.id)
         }
         if (-not $linked) { throw "Ctrl+Shift+L did not add a blocks link." }
         if (-not (Find-NameContains "Link blocked, " 3000) -or -not (Find-NameContains "blocked by 1" 3000)) { throw "The blocked card did not get its badge and name." }
@@ -940,8 +922,9 @@ try {
         Send "{ENTER}"
         Start-Sleep -Milliseconds 800
         # The only row was removed, so focus moves to the Add link button, not the menu bar.
-        if ((Get-FocusedInfo).Name -ne "Add link…") { throw "Focus after removing the last link is '$((Get-FocusedInfo).Name)', expected Add link…." }
-        if ((& $cli --store $store show $script:linkBlocked.id | ConvertTo-Json -Depth 8) -match [regex]::Escape($script:linkBlocker.id)) { throw "The link is still stored." }
+        if ((Get-FocusedInfo).Name -ne "Add link$([char]0x2026)") { throw "Focus after removing the last link is '$((Get-FocusedInfo).Name)', expected Add link..." }
+        # Only "links": history still names the other item after a remove.
+        if (((& $cli --store $store show $script:linkBlocked.id | ConvertFrom-Json).links | ConvertTo-Json -Depth 5) -match [regex]::Escape($script:linkBlocker.id)) { throw "The link is still stored." }
     }
 
     Step "The command palette can archive a task" {
