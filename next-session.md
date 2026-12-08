@@ -25,6 +25,9 @@ OpenBoard for Windows (release version in `windows/VERSION`, now 0.4.1, publishe
 
 ## Pick up next
 
+- **Item links (upstream #28), planned, not started:** full plan in `windows/LINKS-PLAN.md` (core table + rules, CLI/MCP, FFI, task panel Links section, card "Blocked" chip, Ctrl+L). Two PRs: core/CLI/MCP first (upstreamable), then app. Open decisions: Ctrl+L, archived blockers don't block, cross-project links allowed, comment on #28 before merging to claim schema 9.
+- **Sync between machines (no login), planned in conversation only:** recommended an encrypted change log in a user-chosen folder (OneDrive/Dropbox/Syncthing), 128-bit key typed on each PC, key in Credential Manager, last-writer-wins per field with the losing text kept in History, deletes win. Start with a 1-2 day spike (OneDrive with many small files, `keyring` unpackaged, shadow table size), then M1. Do it after links so `item_link` is covered.
+
 0. **Check and fix the review follow-ups from PR #1** (found by an automated review after the full test run; none confirmed yet, so reproduce each first):
    - Ctrl+[ / Ctrl+] at the first or last lane may show a "No adjacent lane." alert; before the refactor it did nothing (`ShellTaskCommands.NudgeLane` throws, `MainWindow.Tasks.cs` shows it).
    - ~~Ctrl+Enter registered twice~~ fixed: the page-level accelerator was removed.
