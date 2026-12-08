@@ -44,6 +44,7 @@ public sealed partial class BoardPage : Page, IContentPage
     {
         InitializeComponent();
         LanesHost.PreviewKeyDown += OnLanesPreviewKeyDown;
+        ListHost.PreviewKeyDown += OnLanesPreviewKeyDown;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -1288,18 +1289,19 @@ public sealed partial class BoardPage : Page, IContentPage
     private void RenderList(BoardSnapshot board)
     {
         ClearDragVisuals();
+        var saved = CaptureNavFocus();
         ListHost.Children.Clear();
         _laneStacks.Clear();
-        foreach (var lane in BoardLanes(board))
+        _navItems.Clear();
+        _navLanes.Clear();
+        var groups = BoardLanes(board)
+            .Select(lane => (lane, tasks: VisibleTasks(board).Where(task => task.LaneId == lane.Id).OrderBy(task => task.SortOrder).ToList()))
+            .Where(g => g.tasks.Count > 0)
+            .ToList();
+        var groupIndex = -1;
+        foreach (var (lane, laneTasks) in groups)
         {
-            var laneTasks = VisibleTasks(board)
-                .Where(task => task.LaneId == lane.Id)
-                .OrderBy(task => task.SortOrder)
-                .ToList();
-            if (laneTasks.Count == 0)
-            {
-                continue;
-            }
+            groupIndex++;
 
             var taskStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 4) };
             _laneStacks[lane.Id] = taskStack;
@@ -1328,14 +1330,29 @@ public sealed partial class BoardPage : Page, IContentPage
                 Foreground = TryBrush("OpenBoardMutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            ListHost.Children.Add(laneHeader);
-            foreach (var task in laneTasks)
+            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = laneHeader.Margin, FocusVisualMargin = new Thickness(0) };
+            laneHeader.Margin = new Thickness(0);
+            AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
+            AutomationProperties.SetPositionInSet(headerItem, groupIndex + 1);
+            AutomationProperties.SetSizeOfSet(headerItem, groups.Count);
+            _navItems[new(groupIndex, 0)] = (headerItem, null);
+            _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
+            ListHost.Children.Add(headerItem);
+            for (var i = 0; i < laneTasks.Count; i++)
             {
-                taskStack.Children.Add(CreateListRow(task));
+                var row = CreateListRow(laneTasks[i]);
+                var rowId = laneTasks[i].Id;
+                row.InvokeAction = () => _ = OpenTaskFromKeyboardAsync(rowId);
+                _navItems[new(groupIndex, i + 1)] = (row, row.Inner);
+                AutomationProperties.SetPositionInSet(row, i + 1);
+                AutomationProperties.SetSizeOfSet(row, laneTasks.Count);
+                taskStack.Children.Add(row);
             }
 
             ListHost.Children.Add(taskStack);
         }
+
+        RestoreNavFocus(saved);
     }
 
     private void UpdateCardHighlights()

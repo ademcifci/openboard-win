@@ -120,7 +120,7 @@ public sealed partial class BoardPage
         var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         if (focused is null or MenuBarItem) return true;
         if (focused is TextBox or RichEditBox or ComboBox || !MainWindow.IsInside(focused, root)) return false; // popups (flyouts) are outside root
-        return !MainWindow.IsInside(focused, LanesHost) && Shell?.IsInTaskPanel(focused) != true;
+        return !MainWindow.IsInside(focused, BoardPointerHost) && Shell?.IsInTaskPanel(focused) != true;
     }
 
     private BoardPos? PosOf(string taskId)
@@ -204,10 +204,12 @@ public sealed partial class BoardPage
 
     internal bool HandleBoardKey(VirtualKey key, bool ctrl, bool alt, bool shift)
     {
-        if (_listView || Shell is not { } shell || shell.Session.DragActive || ShellDialogs.IsDialogOpen) return false;
+        if (Shell is not { } shell || shell.Session.DragActive || ShellDialogs.IsDialogOpen) return false;
         if (!TryFocusedPos(out var at, out var onInner)) return false;
         var counts = _navLanes.Select(l => l.TaskIds.Count).ToList();
-        var (action, to) = BoardNav.Route(counts, at, onInner, (int)key, ctrl, alt, shift);
+        var (action, to) = _listView
+            ? BoardNav.RouteList(counts, at, onInner, (int)key, ctrl, alt, shift)
+            : BoardNav.Route(counts, at, onInner, (int)key, ctrl, alt, shift);
         switch (action)
         {
             case BoardNavAction.Move:
@@ -223,7 +225,9 @@ public sealed partial class BoardPage
 
     internal void RerenderForTest()
     {
-        if (_board is not null) RenderLanes(_board);
+        if (_board is null) return;
+        if (_listView) RenderList(_board);
+        else RenderLanes(_board);
     }
 
     /// <summary>Types into a lane's composer and runs the Enter path.</summary>

@@ -110,6 +110,8 @@ public sealed partial class MainWindow
                         ? await CheckFullScreenAsync() : "Full screen: skipped.";
                     var boardKeyResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         ? await CheckBoardKeyboardAsync() : "Board keyboard: skipped.";
+                    var boardListKeyResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
+                        ? await CheckBoardListKeyboardAsync() : "Board list keyboard: skipped.";
                     var boardFocusResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
                         ? await CheckBoardFocusMechanismAsync() : "Board focus mechanism: skipped.";
@@ -130,7 +132,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -1478,6 +1480,222 @@ public sealed partial class MainWindow
                 catch { } // already deleted by the check
             }
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+        }
+    }
+
+    /// <summary>List layout keyboard navigation (groups, rows, no Add row), driven through BoardPage.HandleBoardKey.</summary>
+    private async Task<string> CheckBoardListKeyboardAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the list keyboard check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var created = new List<string>();
+        var previousDialog = AppPreferences.OpenTaskInDialog;
+        var previousConfirm = AppPreferences.ConfirmDeletes;
+        AppPreferences.OpenTaskInDialog = false;
+        AppPreferences.ConfirmDeletes = false;
+        Session.SelectTask(null);
+        ResetInspectorDirty();
+        try
+        {
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            async Task<string> CreateAsync(string laneId, string name)
+            {
+                var title = $"LKbd {name} {suffix}";
+                board = await Task.Run(() => StoreClient.CreateTask(_storePath, laneId, title));
+                var id = board.Tasks.Single(task => task.Title == title).Id;
+                created.Add(id);
+                return id;
+            }
+
+            var seeded = new List<(string Lane, string Id)>();
+            var laneIds = board.Lanes.Take(3).Select(l => l.Id).ToList();
+            for (var i = 0; i < laneIds.Count; i++)
+                for (var k = 0; k <= i; k++) seeded.Add((laneIds[i], await CreateAsync(laneIds[i], $"{i}{k}")));
+            Session.SetBoard(board);
+            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            await Task.Delay(700);
+            if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
+
+            var listHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost");
+            List<BoardFocusItem> Items() => Descendants(listHost).OfType<BoardFocusItem>().ToList();
+            List<BoardFocusItem> Headers() => Items().Where(item => !item.IsCard).ToList();
+            List<BoardFocusItem> Rows(string laneId) => Items().Where(item => item.IsCard && item.LaneId == laneId).ToList();
+            BoardFocusItem Header(string laneId) => Headers().First(item => item.LaneId == laneId);
+            BoardFocusItem Row(string taskId) => Items().First(item => item.TaskId == taskId);
+            object? Focused() => FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            async Task KeyAsync(VirtualKey key, bool handled = true)
+            {
+                if (page.HandleBoardKey(key, false, false, false) != handled) throw new InvalidOperationException($"{key} handled={!handled}, expected {handled}.");
+                await Task.Delay(60);
+            }
+
+            void Expect(Func<object?> expected, string what)
+            {
+                if (!ReferenceEquals(Focused(), expected()))
+                {
+                    var f = Focused() as FrameworkElement;
+                    throw new InvalidOperationException($"{what}: focus is on {f?.GetType().Name}'{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f)}', expected '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(expected() as DependencyObject)}'.");
+                }
+            }
+
+            void ExpectTabStops(int count, string what)
+            {
+                var stops = Items().Count(item => item.IsTabStop) + Items().Count(item => item.Inner?.IsTabStop == true);
+                if (stops != count) throw new InvalidOperationException($"{what}: {stops} tab stops, expected {count}.");
+            }
+
+            void NoSelection(string what)
+            {
+                if (Session.SelectedTask is not null) throw new InvalidOperationException($"{what}: arrowing selected a task.");
+            }
+
+            if (Descendants(listHost).OfType<Button>().Any(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Add work item"))
+                throw new InvalidOperationException("List layout shows an Add row.");
+            var groups = Headers().Select(h => h.LaneId!).ToList();
+            if (groups.Count < 2 || groups.Any(g => Rows(g).Count == 0)) throw new InvalidOperationException("List groups were not rendered as expected.");
+            var first = groups[0];
+            var second = groups[1];
+            var firstRows = Rows(first);
+            var secondRows = Rows(second);
+
+            // Automation: rows are list items named "<ID>, <title>...", headers are groups named "<lane>, <n> work items".
+            var rowPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(firstRows[0]);
+            if (rowPeer.GetAutomationControlType() != Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.ListItem)
+                throw new InvalidOperationException("List row is not a ListItem.");
+            var rowTask = board.Tasks.First(t => t.Id == firstRows[0].TaskId);
+            var rowName = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(firstRows[0]);
+            if (!rowName.StartsWith($"{rowTask.Label(project.Key)}, {rowTask.Title}", StringComparison.Ordinal))
+                throw new InvalidOperationException($"List row name is '{rowName}'.");
+            var headerPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(Header(first));
+            if (headerPeer.GetAutomationControlType() != Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Group)
+                throw new InvalidOperationException("List header is not a Group.");
+            var headerName = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Header(first));
+            var laneName = board.Lanes.First(l => l.Id == first).Name;
+            if (headerName != $"{laneName}, {firstRows.Count} work item{(firstRows.Count == 1 ? "" : "s")}")
+                throw new InvalidOperationException($"List header name is '{headerName}'.");
+
+            // One roving stop plus its "..." button, on a row and on a header (no inner).
+            var a = firstRows[0].TaskId!;
+            page.FocusTaskForReturn(a);
+            await Task.Delay(60);
+            Expect(() => Row(a), "focus first row");
+            ExpectTabStops(2, "row focused");
+            await KeyAsync(VirtualKey.Escape);
+            Expect(() => Header(first), "Esc row to header");
+            ExpectTabStops(1, "header focused");
+            await KeyAsync(VirtualKey.Enter);
+            Expect(() => Row(a), "Enter header to first row");
+
+            // Down and Up cross the group boundary; no wraparound.
+            for (var i = 1; i < firstRows.Count; i++) await KeyAsync(VirtualKey.Down);
+            Expect(() => Row(firstRows[^1].TaskId!), "Down to last row of group");
+            await KeyAsync(VirtualKey.Down);
+            Expect(() => Header(second), "Down across the group boundary");
+            await KeyAsync(VirtualKey.Up);
+            Expect(() => Row(firstRows[^1].TaskId!), "Up across the group boundary");
+
+            // Home/End, PageDown/PageUp, Left/Right.
+            await KeyAsync(VirtualKey.Home);
+            Expect(() => Header(first), "Home");
+            await KeyAsync(VirtualKey.End);
+            Expect(() => Row(Rows(groups[^1])[^1].TaskId!), "End");
+            await KeyAsync(VirtualKey.Home);
+            await KeyAsync(VirtualKey.PageDown);
+            Expect(() => Header(second), "PageDown");
+            await KeyAsync(VirtualKey.Down);
+            await KeyAsync(VirtualKey.PageUp);
+            Expect(() => Header(second), "PageUp from a row");
+            await KeyAsync(VirtualKey.PageUp);
+            Expect(() => Header(first), "PageUp from a header");
+            await KeyAsync(VirtualKey.Left, handled: false);
+            await KeyAsync(VirtualKey.Right, handled: false);
+            Expect(() => Header(first), "Left/Right");
+            NoSelection("moving");
+
+            // Tab reaches the row's "..." button; Esc returns to the row.
+            page.FocusTaskForReturn(a);
+            await Task.Delay(60);
+            var options = new FindNextElementOptions { SearchRoot = RootGrid.XamlRoot.Content };
+            if (!ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), Row(a).Inner))
+                throw new InvalidOperationException("Tab from a list row did not reach its Task actions button.");
+            Row(a).Inner!.Focus(FocusState.Keyboard);
+            await Task.Delay(60);
+            await KeyAsync(VirtualKey.Escape);
+            Expect(() => Row(a), "Esc from the row's button");
+
+            // Rebuild keeps focus on the same task.
+            var keep = secondRows[0].TaskId!;
+            page.FocusTaskForReturn(keep);
+            await Task.Delay(60);
+            page.RerenderForTest();
+            await Task.Delay(300);
+            Expect(() => Row(keep), "after a direct re-render");
+            ExpectTabStops(2, "after a direct re-render");
+            if (Row(keep).FocusState != FocusState.Keyboard) throw new InvalidOperationException("Focus lost its Keyboard state after a re-render.");
+
+            // Enter opens the task; closing returns focus to the row.
+            page.FocusTaskForReturn(a);
+            await Task.Delay(60);
+            await KeyAsync(VirtualKey.Enter);
+            TextBox? title = null;
+            for (var attempt = 0; attempt < 40; attempt++)
+            {
+                await Task.Delay(100);
+                title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
+                    ? Descendants(panel).OfType<TextBox>().FirstOrDefault(box => box.Name == "InspectorTitleBox")
+                    : null;
+                if (title is not null && ReferenceEquals(Focused(), title)) break;
+            }
+
+            Expect(() => title, "Enter on a list row");
+            if (Session.SelectedTask?.Id != a) throw new InvalidOperationException("Enter did not select the row's task.");
+            Session.SelectTask(null);
+            await Task.Delay(300);
+            Expect(() => Row(a), "closing the panel");
+
+            var invoke = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(Row(a))
+                .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
+                ?? throw new InvalidOperationException("List row has no Invoke provider.");
+            invoke.Invoke();
+            for (var attempt = 0; attempt < 30 && Session.SelectedTask?.Id != a; attempt++) await Task.Delay(100);
+            if (Session.SelectedTask?.Id != a) throw new InvalidOperationException("Invoking the row did not select its task.");
+
+            // Delete acts on the focused row, not the selected task.
+            Session.SelectTask(null);
+            ResetInspectorDirty();
+            var keepSel = await CreateAsync(first, "KeepSel");
+            var victim = await CreateAsync(first, "Victim");
+            Session.SetBoard(board);
+            await Task.Delay(600);
+            async Task<bool> ExistsAsync(string id) =>
+                (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.Any(t => t.Id == id);
+            ResetInspectorDirty();
+            page.SelectTask(board.Tasks.First(t => t.Id == keepSel));
+            await Task.Delay(350);
+            page.FocusTaskForReturn(victim);
+            await Task.Delay(100);
+            if (page.KeyboardFocusedTask?.Id != victim) throw new InvalidOperationException("Victim row did not get keyboard focus.");
+            await DeleteKeyAsync();
+            if (await ExistsAsync(victim) || !await ExistsAsync(keepSel))
+                throw new InvalidOperationException("Delete key did not delete only the focused list row.");
+            if (Session.SelectedTask?.Id != keepSel) throw new InvalidOperationException("Delete key on another row changed the selection.");
+            return "Board list keyboard: roving focus, group edges, Home/End, PageUp/PageDown, Esc, Enter, Left/Right ignored, tab stops, automation, rebuild focus, Invoke and Delete on the focused row verified.";
+        }
+        finally
+        {
+            AppPreferences.OpenTaskInDialog = previousDialog;
+            AppPreferences.ConfirmDeletes = previousConfirm;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
+                catch { } // already deleted by the check
+            }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(400);
         }
     }
 
