@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel,
-    TaskStatus, suggested_key,
+    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, PROJECT_COLORS, Pin,
+    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -58,6 +58,28 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
         transaction.commit()?;
     }
+    ensure_item_links(conn)
+}
+
+/// Links take no schema number, so upstream's own migrations still apply on top of this store.
+fn ensure_item_links(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE IF NOT EXISTS item_link (
+            id           TEXT PRIMARY KEY,
+            kind         TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+            source_id    TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            target_item  TEXT REFERENCES task(id) ON DELETE CASCADE,
+            target_ref   TEXT,
+            created_at   INTEGER NOT NULL,
+            CHECK ((target_item IS NOT NULL) + (target_ref IS NOT NULL) = 1),
+            CHECK ((kind = 'evidence') = (target_ref IS NOT NULL)),
+            CHECK (target_item IS NULL OR target_item <> source_id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS item_link_unique ON item_link (source_id, kind, coalesce(target_item, target_ref));
+        CREATE INDEX IF NOT EXISTS item_link_by_target ON item_link (target_item);
+        ",
+    )?;
     Ok(())
 }
 
@@ -885,6 +907,115 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.archived_at
     ])?;
     Ok(())
+}
+
+const LINK_COLUMNS: &str = "id, kind, source_id, target_item, target_ref, created_at";
+
+fn link_from_row(row: &Row<'_>) -> rusqlite::Result<ItemLink> {
+    Ok(ItemLink {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        source_id: row.get(2)?,
+        target_item: row.get(3)?,
+        target_ref: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+/// Every link, or the ones whose source is in `project_id`, oldest first.
+pub(crate) fn all_links(conn: &Connection, project_id: Option<&str>) -> Result<Vec<ItemLink>, CoreError> {
+    let sql = format!(
+        "SELECT {LINK_COLUMNS} FROM item_link
+         WHERE ?1 IS NULL OR source_id IN (SELECT id FROM task WHERE project_id = ?1) ORDER BY created_at, rowid"
+    );
+    Ok(conn.prepare_cached(&sql)?.query_map([project_id], link_from_row)?.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn find_link(
+    conn: &Connection,
+    source_id: &str,
+    kind: LinkKind,
+    target: &str,
+) -> Result<Option<ItemLink>, CoreError> {
+    let sql = format!(
+        "SELECT {LINK_COLUMNS} FROM item_link WHERE source_id = ?1 AND kind = ?2 AND coalesce(target_item, target_ref) = ?3"
+    );
+    Ok(conn.query_row(&sql, params![source_id, kind, target], link_from_row).optional()?)
+}
+
+/// Inserts a link; a duplicate (same source, kind, target) is ignored.
+pub(crate) fn insert_link(conn: &Connection, link: &ItemLink) -> Result<(), CoreError> {
+    conn.prepare_cached(&format!("INSERT OR IGNORE INTO item_link ({LINK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"))?
+        .execute(params![link.id, link.kind, link.source_id, link.target_item, link.target_ref, link.created_at])?;
+    Ok(())
+}
+
+pub(crate) fn delete_link(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM item_link WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Whether `to` can be reached from `from` through `blocks` links, so that `to` blocking `from` would close a loop.
+pub(crate) fn blocks_reach(conn: &Connection, from: &str, to: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .query_row(
+            "WITH RECURSIVE reach(id) AS (
+                 SELECT ?1
+                 UNION
+                 SELECT l.target_item FROM item_link l JOIN reach r ON l.source_id = r.id WHERE l.kind = 'blocks'
+             ) SELECT 1 FROM reach WHERE id = ?2",
+            params![from, to],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// The task's links in both directions, oldest first.
+pub(crate) fn links_of(conn: &Connection, task_id: &str) -> Result<Vec<LinkView>, CoreError> {
+    let sql = "SELECT l.id, l.kind, l.source_id = ?1, o.id, o.project_id, p.key || '-' || o.number, o.title,
+                      o.status = 'done', o.archived_at IS NOT NULL, l.target_ref
+               FROM item_link l
+               LEFT JOIN task o ON o.id = CASE WHEN l.source_id = ?1 THEN l.target_item ELSE l.source_id END
+               LEFT JOIN project p ON p.id = o.project_id
+               WHERE l.source_id = ?1 OR l.target_item = ?1
+               ORDER BY l.created_at, l.rowid";
+    let views = conn
+        .prepare_cached(sql)?
+        .query_map([task_id], |row| {
+            Ok(LinkView {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                direction: if row.get(2)? { LinkDirection::Out } else { LinkDirection::In },
+                task_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                project_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                display_id: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                title: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                done: row.get::<_, Option<bool>>(7)?.unwrap_or(false),
+                archived: row.get::<_, Option<bool>>(8)?.unwrap_or(false),
+                target_ref: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(views)
+}
+
+/// For each task of the project, how many `blocks` links point at it from a source that is neither done nor archived.
+pub(crate) fn blocked_counts(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<std::collections::HashMap<String, u32>, CoreError> {
+    let counts = conn
+        .prepare_cached(
+            "SELECT l.target_item, COUNT(*) FROM item_link l
+             JOIN task s ON s.id = l.source_id
+             JOIN task t ON t.id = l.target_item
+             WHERE l.kind = 'blocks' AND t.project_id = ?1 AND s.status <> 'done' AND s.archived_at IS NULL
+             GROUP BY l.target_item",
+        )?
+        .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(counts)
 }
 
 #[cfg(test)]

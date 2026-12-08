@@ -391,6 +391,11 @@ public sealed partial class BoardPage
         });
 
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (BlockedBy(task) is > 0 and var blockers)
+        {
+            chips.Children.Add(TaskChrome.CreateBlockedChip(blockers)); // first, so it is the last chip to be clipped
+        }
+
         var priority = AppPreferences.ShowPriorityOnCards ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
@@ -429,6 +434,8 @@ public sealed partial class BoardPage
 
         return panel;
     }
+
+    private int BlockedBy(TaskSummary task) => _board?.Blocked.GetValueOrDefault(task.Id) ?? 0;
 
     private string? ModuleNameForTask(TaskSummary task)
     {
@@ -486,7 +493,7 @@ public sealed partial class BoardPage
         item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
-            LabelNamesForTask(task)));
+            LabelNamesForTask(task), BlockedBy(task)));
         return item;
     }
 }

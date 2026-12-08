@@ -121,6 +121,7 @@ public sealed partial class MainWindow
                     var boardCommandFocusResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
                         ? await CheckBoardFocusAfterCommandsAsync() : "Board focus after commands: skipped.";
+                    var linksResult = await CheckLinksAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -136,7 +137,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -392,7 +393,7 @@ public sealed partial class MainWindow
 
         var pickedHigh = high;
         await UiThread.InvokeAsync(DispatcherQueue, () => priorityBox!.SelectedItem = pickedHigh);
-        await Task.Delay(2500);
+        await Task.Delay(400);
         TaskSummary? saved = null;
         for (var attempt = 0; attempt < 40; attempt++)
         {
@@ -1262,7 +1263,7 @@ public sealed partial class MainWindow
                 var task = (TaskSummary)((Border)FindCard().Content).Tag;
                 var peerOf = (BoardFocusItem i) => (Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider?)Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)
                     .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem);
-                Session.SelectTask(null); ActiveBoardPage?.ClearTaskSelection(); // the page highlight can outlive a session already at null
+                ResetInspectorDirty(); Session.SelectTask(null); ActiveBoardPage?.ClearTaskSelection(); // a spurious panel autosave would re-select; the page highlight can outlive a session already at null
                 await Task.Delay(300);
                 BoardFocusItem item = null!;
                 for (var tries = 0; ; tries++) { try { item = Find(task.Id); break; } catch (InvalidOperationException) when (tries < 20) { await Task.Delay(150); } } // the board may still be redrawing
@@ -2761,6 +2762,172 @@ public sealed partial class MainWindow
             foreach (var id in lanesMade)
             {
                 try { await Task.Run(() => StoreClient.DeleteLane(_storePath, project.Id, id, lane0)); }
+                catch { }
+            }
+
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(400);
+        }
+    }
+
+    // Links: the Blocked chip and card name in both layouts and both densities, the panel rows, adding from the panel and
+    // the focus rules for removing (next row, else previous, else Add link).
+    private async Task<string> CheckLinksAsync()
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the links check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var created = new List<string>();
+        var previousDialog = AppPreferences.OpenTaskInDialog;
+        var previousCompact = AppPreferences.CompactCardDensity;
+        var previousList = Session.BoardListView;
+        AppPreferences.OpenTaskInDialog = false;
+        Session.SelectTask(null);
+        ResetInspectorDirty();
+        try
+        {
+            var lane0 = (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Lanes[0].Id;
+            foreach (var name in new[] { "blocker", "blocked" })
+            {
+                var title = $"LK {name} {suffix}";
+                var made = await Task.Run(() => StoreClient.CreateTask(_storePath, lane0, title));
+                created.Add(made.Tasks.Single(t => t.Title == title).Id);
+            }
+
+            var (blocker, blocked) = (created[0], created[1]);
+            var board = await Task.Run(() => StoreClient.AddLink(_storePath, project.Id, blocker, LinkKind.Blocks, blocked));
+            if (board.Blocked.GetValueOrDefault(blocked) != 1 || board.Blocked.ContainsKey(blocker))
+                throw new InvalidOperationException("The core did not report the task as blocked.");
+            Session.SetBoard(board);
+            static string Name(object? o) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(o as DependencyObject);
+            object? Focused() => FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            string Describe(object? f) => $"{f?.GetType().Name} '{Name(f)}'";
+
+            // 1. Badge and card name: both layouts, both densities.
+            foreach (var list in new[] { false, true })
+            {
+                foreach (var compact in new[] { false, true })
+                {
+                    AppPreferences.CompactCardDensity = compact;
+                    Session.SetBoardDisplay(list, Session.BoardFilter);
+                    await Task.Delay(500);
+                    var layout = $"{(list ? "list" : "Kanban")}{(compact ? " compact" : string.Empty)}";
+                    var host = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == (list ? "ListHost" : "LanesHost"));
+                    BoardFocusItem Card(string id) => Descendants(host).OfType<BoardFocusItem>().FirstOrDefault(i => i.IsCard && i.TaskId == id)
+                        ?? throw new InvalidOperationException($"{layout}: no card for {id}.");
+                    var card = Card(blocked);
+                    if (!Name(card).EndsWith(", blocked by 1", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"{layout}: card name is '{Name(card)}'.");
+                    var chip = Descendants(card).OfType<TextBlock>().FirstOrDefault(t => t.Text == "Blocked")
+                        ?? throw new InvalidOperationException($"{layout}: no Blocked chip.");
+                    if (!InsideHorizontalBounds(chip, card)) throw new InvalidOperationException($"{layout}: the Blocked chip is clipped.");
+                    if (Name(Card(blocker)).Contains("blocked", StringComparison.Ordinal)
+                        || Descendants(Card(blocker)).OfType<TextBlock>().Any(t => t.Text == "Blocked"))
+                        throw new InvalidOperationException($"{layout}: the blocker is marked blocked.");
+                }
+            }
+
+            AppPreferences.CompactCardDensity = previousCompact;
+            Session.SetBoardDisplay(previousList, Session.BoardFilter);
+            await Task.Delay(300);
+
+            // 2. Panel rows for the blocked task.
+            ResetInspectorDirty();
+            page.SelectTask(board.Tasks.First(t => t.Id == blocked));
+            TaskPanelPage? panel = null;
+            for (var i = 0; i < 60 && panel is null; i++)
+            {
+                await Task.Delay(100);
+                if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } p && Session.SelectedTask?.Id == blocked
+                    && Descendants(p).OfType<Button>().Any(b => Name(b).StartsWith("Remove link: blocked by ", StringComparison.Ordinal))) panel = p;
+            }
+
+            if (panel is null) throw new InvalidOperationException("The panel did not list the blocked-by row.");
+            Button? ByName(Func<string, bool> match) => Descendants(panel).OfType<Button>().FirstOrDefault(b => b.IsLoaded && match(Name(b)));
+            if (ByName(n => n.Length > 0 && n.Contains($"LK blocker {suffix}") && !n.StartsWith("Remove", StringComparison.Ordinal)) is null)
+                throw new InvalidOperationException("The blocker row button is missing.");
+            if (!Name(ByName(n => n.StartsWith("Remove link: blocked by ", StringComparison.Ordinal))!).EndsWith($"LK blocker {suffix}", StringComparison.Ordinal))
+                throw new InvalidOperationException("The remove button does not name the link.");
+
+            // 3. Add from the panel (the dialog, evidence): focus lands on the new row.
+            var addButton = ByName(n => n == "Add link…") ?? throw new InvalidOperationException("The panel has no Add link button.");
+            addButton.Focus(FocusState.Programmatic);
+            var adding = AddLinkAsync(Session.SelectedTask);
+            var dialog = await WaitDialogAsync<AddLinkDialog>();
+            dialog.KindBox.SelectedIndex = 3;
+            dialog.ReferenceBox.Text = "https://example.com/spec";
+            await PressDialogAsync("Add link");
+            await adding;
+            await Task.Delay(400);
+            if (Focused() is not Button { } added || Name(added) != "Open https://example.com/spec")
+                throw new InvalidOperationException($"After adding from the panel focus is on {Describe(Focused())}.");
+
+            // A file path is shown in Explorer, never run; a refused link is reported inline and nothing changes.
+            board = await Task.Run(() => StoreClient.AddLink(_storePath, project.Id, blocked, LinkKind.Evidence, @"C:\openboard-links-test.txt"));
+            Session.SetBoard(board);
+            await panel.RefreshLinksAsync();
+            await Task.Delay(300); // new buttons count as loaded after the next layout pass
+            if (ByName(n => n == @"Show in Explorer: C:\openboard-links-test.txt") is null)
+                throw new InvalidOperationException("A path reference does not offer Show in Explorer.");
+
+            // A linked task changing elsewhere (done here via the store, then the normal board reload) updates the row
+            // without rebuilding the others, so focus on an unchanged row stays put.
+            var keep = ByName(n => n == "Open https://example.com/spec") ?? throw new InvalidOperationException("The url evidence row is missing.");
+            keep.Focus(FocusState.Programmatic);
+            Session.SetBoard(await Task.Run(() => StoreClient.MarkDone(_storePath, project.Id, blocker)));
+            for (var i = 0; i < 40 && ByName(n => n.EndsWith($"LK blocker {suffix} (done)", StringComparison.Ordinal)) is null; i++) await Task.Delay(50);
+            if (ByName(n => n.EndsWith($"LK blocker {suffix} (done)", StringComparison.Ordinal)) is null)
+                throw new InvalidOperationException("The blocker row did not show (done) after the reload.");
+            if (Name(Focused()) != "Open https://example.com/spec")
+                throw new InvalidOperationException($"A link reload moved focus to {Describe(Focused())}.");
+            keep = (Button)Focused()!; // the rebuild replaced the row; from here on it must stay
+            await Task.Delay(300);
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            Session.SetBoard(board); // nothing changed: the rows must not be rebuilt
+            await Task.Delay(500);
+            if (!ReferenceEquals(Focused(), keep))
+                throw new InvalidOperationException($"An unchanged reload rebuilt the focused row; focus is on {Describe(Focused())}.");
+
+            // 4. Remove: next row, else previous, else Add link.
+            async Task RemoveAsync(string rowName, string expectFocus, string what)
+            {
+                Button? button = null;
+                for (var i = 0; i < 40 && button is null; i++)
+                {
+                    button = ByName(n => n == $"Remove link: {rowName}");
+                    if (button is null) await Task.Delay(50); // a rebuilt row counts as loaded after the next layout pass
+                }
+
+                if (button is null) throw new InvalidOperationException($"{what}: no remove button for {rowName}.");
+                button.Focus(FocusState.Programmatic);
+                Invoke(button);
+                for (var i = 0; i < 40 && Name(Focused()) != expectFocus; i++) await Task.Delay(50);
+                if (Name(Focused()) != expectFocus) throw new InvalidOperationException($"{what}: expected focus on '{expectFocus}', it is on {Describe(Focused())}.");
+                if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is DependencyObject f && f is MenuBarItem or TitleBar)
+                    throw new InvalidOperationException($"{what}: focus fell to the chrome.");
+                if (Descendants(panel).OfType<TextBlock>().FirstOrDefault(t => t.Name == "PanelStatus")?.Text != "Link removed")
+                    throw new InvalidOperationException($"{what}: the status did not say 'Link removed'.");
+            }
+
+            // Rows are ordered Blocked by, Evidence (url), Evidence (path).
+            var blockerRow = Name(ByName(n => n.StartsWith("Remove link: blocked by ", StringComparison.Ordinal))!)["Remove link: blocked by ".Length..];
+            await RemoveAsync("evidence https://example.com/spec", @"Show in Explorer: C:\openboard-links-test.txt", "Remove a middle row");
+            await RemoveAsync(@"evidence C:\openboard-links-test.txt", blockerRow, "Remove the last row");
+            await RemoveAsync($"blocked by {blockerRow}", "Add link…", "Remove the only row");
+            return $"Links: Blocked chip and card name (Kanban, list, compact), panel rows, add from the panel, focus after remove (next, previous, Add link) verified ({clock.Elapsed.TotalSeconds:0} s).";
+        }
+        finally
+        {
+            AppPreferences.OpenTaskInDialog = previousDialog;
+            AppPreferences.CompactCardDensity = previousCompact;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            page.ClearTaskSelection();
+            Session.SetBoardDisplay(previousList, Session.BoardFilter);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
                 catch { }
             }
 

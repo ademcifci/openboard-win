@@ -92,6 +92,14 @@ public sealed partial class BoardPage
                 await shell.DeleteSelectedTaskAsync(task);
             }
         };
+        var addLink = new MenuFlyoutItem { Text = "Add link…" };
+        addLink.Click += async (_, _) =>
+        {
+            if (Shell is { } shell)
+            {
+                await shell.AddLinkAsync(task);
+            }
+        };
         var pin = new MenuFlyoutItem { Text = "Pin to sidebar" };
         pin.Click += async (_, _) => await TogglePinAsync(task);
         // Pin state lives in the store, so read it when the menu opens.
@@ -119,6 +127,7 @@ public sealed partial class BoardPage
                             : [.. task.LabelIds, label.Id]))))).ToList()));
         }
 
+        flyout.Items.Add(addLink);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(pin);
         flyout.Items.Add(copyId);

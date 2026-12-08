@@ -6,9 +6,9 @@ use rusqlite::Connection;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    Cycle, ItemLink, Lane, LinkKind, LinkView, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_reference,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{self, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -818,6 +818,69 @@ impl ProjectStore {
         db::archived_tasks_in_project(&self.connection(), &project_id)
     }
 
+    /// The task's links in both directions, oldest first.
+    pub fn links(&self, task_id: String) -> Result<Vec<LinkView>, CoreError> {
+        db::links_of(&self.connection(), &task_id)
+    }
+
+    /// Links `source_id` to `target`: an item id for `Blocks` and `Relates`, a URL or path for `Evidence`.
+    /// Refused: a link to itself, a duplicate (a `Relates` link in the other direction counts), and a `Blocks`
+    /// loop. Each end's history notes it.
+    pub fn add_link(&self, source_id: String, kind: LinkKind, target: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let source = db::task(&transaction, &source_id)?;
+        let (target_item, target_ref) = if kind == LinkKind::Evidence {
+            (None, Some(normalized_reference(&target)?))
+        } else {
+            (Some(db::task(&transaction, &target)?), None)
+        };
+        let key = target_item.as_ref().map_or_else(|| target_ref.clone().unwrap_or_default(), |task| task.id.clone());
+        if target_item.as_ref().is_some_and(|task| task.id == source.id) {
+            return Err(CoreError::invalid("An item cannot be linked to itself."));
+        }
+        let reversed = kind == LinkKind::Relates && db::find_link(&transaction, &key, kind, &source.id)?.is_some();
+        if reversed || db::find_link(&transaction, &source.id, kind, &key)?.is_some() {
+            return Err(CoreError::invalid("These are already linked."));
+        }
+        if kind == LinkKind::Blocks && db::blocks_reach(&transaction, &key, &source.id)? {
+            return Err(CoreError::invalid("That would make the items block each other in a loop."));
+        }
+        let link = ItemLink {
+            id: db::new_id(),
+            kind,
+            source_id: source.id.clone(),
+            target_item: target_item.as_ref().map(|task| task.id.clone()),
+            target_ref,
+            created_at: db::now_millis(),
+        };
+        db::insert_link(&transaction, &link)?;
+        record_link(&transaction, &link, &source, target_item.as_ref(), true)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Removes the link `source_id` `kind` `target` (a `Relates` link may be stored the other way round).
+    pub fn remove_link(&self, source_id: String, kind: LinkKind, target: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let target = if kind == LinkKind::Evidence { normalized_reference(&target)? } else { target };
+        let link = db::find_link(&transaction, &source_id, kind, &target)?
+            .or(if kind == LinkKind::Relates { db::find_link(&transaction, &target, kind, &source_id)? } else { None })
+            .ok_or_else(|| CoreError::invalid("There is no such link."))?;
+        let source = db::task(&transaction, &link.source_id)?;
+        let target_item = link.target_item.as_deref().map(|id| db::task(&transaction, id)).transpose()?;
+        db::delete_link(&transaction, &link.id)?;
+        record_link(&transaction, &link, &source, target_item.as_ref(), false)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// For each task of the project, how many unfinished, unarchived items block it. Tasks nothing blocks are left out.
+    pub fn blocked_counts(&self, project_id: String) -> Result<std::collections::HashMap<String, u32>, CoreError> {
+        db::blocked_counts(&self.connection(), &project_id)
+    }
+
     /// The task's changes, newest first.
     pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
         db::task_changes(&self.connection(), Some(&task_id))
@@ -865,6 +928,37 @@ fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &
             new_value: new.into(),
         },
     )
+}
+
+fn display_id(connection: &Connection, task: &TaskItem) -> String {
+    let key = db::project(connection, &task.project_id).map(|project| project.key).unwrap_or_default();
+    format!("{key}-{}", task.number)
+}
+
+/// A link's history entry on each item it touches (`field` is `link`): "blocks WEB-14" on the source and
+/// "blocked by WEB-12" on the target. Removing puts the text in the old value.
+fn record_link(
+    connection: &Connection,
+    link: &ItemLink,
+    source: &TaskItem,
+    target: Option<&TaskItem>,
+    added: bool,
+) -> Result<(), CoreError> {
+    let write = |task_id: &str, text: String| {
+        let (old, new) = if added { ("", text.as_str()) } else { (text.as_str(), "") };
+        record(connection, task_id, "link", old, new)
+    };
+    let Some(target) = target else {
+        return write(&source.id, format!("evidence {}", link.target_ref.as_deref().unwrap_or_default()));
+    };
+    let (from, to) = (display_id(connection, source), display_id(connection, target));
+    if link.kind == LinkKind::Blocks {
+        write(&source.id, format!("blocks {to}"))?;
+        write(&target.id, format!("blocked by {from}"))
+    } else {
+        write(&source.id, format!("relates to {to}"))?;
+        write(&target.id, format!("relates to {from}"))
+    }
 }
 
 /// One history entry per field that changed.
@@ -950,7 +1044,7 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ThemeMode;
+    use crate::model::{LinkDirection, ThemeMode};
 
     fn store() -> Arc<ProjectStore> {
         ProjectStore::open(IN_MEMORY.into()).unwrap()
@@ -1795,5 +1889,215 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    /// Three tasks, A (Done lane), B, C, in one project, plus a second project's task D.
+    fn linkable() -> (Arc<ProjectStore>, Vec<TaskItem>) {
+        let store = store();
+        let web = store.create_project("Website".into()).unwrap();
+        let other = store.create_project("Book".into()).unwrap();
+        let todo = lane(&store, &web, TaskStatus::Todo).id;
+        let mut tasks: Vec<TaskItem> = ["A", "B", "C"]
+            .iter()
+            .map(|title| store.create_task(todo.clone(), (*title).into(), false).unwrap())
+            .collect();
+        tasks.push(store.create_task(lane(&store, &other, TaskStatus::Todo).id, "D".into(), false).unwrap());
+        (store, tasks)
+    }
+
+    fn refused(result: Result<(), CoreError>, words: &str) {
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(words), "{message}");
+    }
+
+    #[test]
+    fn links_list_in_both_directions_across_projects() {
+        let (store, t) = linkable();
+        store.add_link(t[0].id.clone(), LinkKind::Blocks, t[1].id.clone()).unwrap();
+        store.add_link(t[3].id.clone(), LinkKind::Relates, t[0].id.clone()).unwrap();
+        store.add_link(t[0].id.clone(), LinkKind::Evidence, "  https://example.com/spec  ".into()).unwrap();
+
+        let a = store.links(t[0].id.clone()).unwrap();
+        let shape: Vec<_> = a.iter().map(|l| (l.kind, l.direction, l.display_id.as_str())).collect();
+        assert_eq!(
+            shape,
+            [
+                (LinkKind::Blocks, LinkDirection::Out, "WEB-2"),
+                (LinkKind::Relates, LinkDirection::In, "BOO-1"),
+                (LinkKind::Evidence, LinkDirection::Out, "")
+            ]
+        );
+        assert_eq!((a[0].title.as_str(), a[0].project_id.as_str()), ("B", t[1].project_id.as_str()));
+        assert_eq!(a[2].target_ref, "https://example.com/spec");
+        let b = store.links(t[1].id.clone()).unwrap();
+        assert_eq!(
+            (b[0].kind, b[0].direction, b[0].display_id.as_str()),
+            (LinkKind::Blocks, LinkDirection::In, "WEB-1")
+        );
+    }
+
+    #[test]
+    fn bad_links_are_refused_and_change_nothing() {
+        let (store, t) = linkable();
+        let id = |n: usize| t[n].id.clone();
+        refused(store.add_link(id(0), LinkKind::Blocks, id(0)), "itself");
+        refused(store.add_link(id(0), LinkKind::Relates, id(0)), "itself");
+        store.add_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        refused(store.add_link(id(0), LinkKind::Blocks, id(1)), "already linked");
+        store.add_link(id(0), LinkKind::Relates, id(2)).unwrap();
+        refused(store.add_link(id(2), LinkKind::Relates, id(0)), "already linked");
+        store.add_link(id(1), LinkKind::Blocks, id(2)).unwrap();
+        // B blocks C, A blocks B: C blocking A closes the loop; so does B blocking A.
+        refused(store.add_link(id(2), LinkKind::Blocks, id(0)), "loop");
+        refused(store.add_link(id(1), LinkKind::Blocks, id(0)), "loop");
+        // The same two items may still be related, and a loop-free chain may grow.
+        store.add_link(id(1), LinkKind::Relates, id(0)).unwrap();
+        // Evidence needs a clean reference; item kinds need an item.
+        refused(store.add_link(id(0), LinkKind::Evidence, "  ".into()), "empty");
+        refused(store.add_link(id(0), LinkKind::Evidence, "a\nb".into()), "control");
+        refused(store.add_link(id(0), LinkKind::Evidence, "x".repeat(2049)), "2048");
+        assert!(store.add_link(id(0), LinkKind::Blocks, "missing".into()).is_err());
+        assert!(store.add_link("missing".into(), LinkKind::Evidence, "ref".into()).is_err());
+        assert_eq!(store.links(id(0)).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_table_rejects_links_that_break_its_rules() {
+        let (store, t) = linkable();
+        let connection = store.connection();
+        let insert = |kind: &str, target_item: Option<&str>, target_ref: Option<&str>, source: &str| {
+            connection.execute(
+                "INSERT INTO item_link (id, kind, source_id, target_item, target_ref, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                rusqlite::params![db::new_id(), kind, source, target_item, target_ref],
+            )
+        };
+        assert!(insert("blocks", Some(&t[1].id), None, &t[0].id).is_ok());
+        assert!(insert("blocks", Some(&t[1].id), None, &t[0].id).is_err(), "duplicate");
+        assert!(insert("blocks", Some(&t[0].id), None, &t[0].id).is_err(), "self link");
+        assert!(insert("blocks", None, Some("ref"), &t[0].id).is_err(), "blocks needs an item");
+        assert!(insert("evidence", Some(&t[1].id), None, &t[0].id).is_err(), "evidence needs a reference");
+        assert!(insert("evidence", Some(&t[1].id), Some("ref"), &t[0].id).is_err(), "one target only");
+        assert!(insert("mentions", Some(&t[2].id), None, &t[0].id).is_err(), "unknown kind");
+    }
+
+    #[test]
+    fn removing_links_by_kind_and_target() {
+        let (store, t) = linkable();
+        let id = |n: usize| t[n].id.clone();
+        store.add_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        store.add_link(id(0), LinkKind::Relates, id(2)).unwrap();
+        store.add_link(id(0), LinkKind::Evidence, "C:\\specs\\a.md".into()).unwrap();
+        refused(store.remove_link(id(1), LinkKind::Blocks, id(0)), "no such link");
+        store.remove_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        // A relates link is the same from either end.
+        store.remove_link(id(2), LinkKind::Relates, id(0)).unwrap();
+        store.remove_link(id(0), LinkKind::Evidence, " C:\\specs\\a.md ".into()).unwrap();
+        assert!(store.links(id(0)).unwrap().is_empty());
+        // Once removed, the loop it would have made is allowed.
+        store.add_link(id(1), LinkKind::Blocks, id(0)).unwrap();
+    }
+
+    #[test]
+    fn archive_keeps_links_and_delete_removes_them() {
+        let (store, t) = linkable();
+        let id = |n: usize| t[n].id.clone();
+        store.add_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        store.add_link(id(2), LinkKind::Evidence, "ref".into()).unwrap();
+        store.archive_task(id(0)).unwrap();
+        let links = store.links(id(1)).unwrap();
+        assert_eq!(links.len(), 1);
+        assert!(links[0].archived);
+        store.restore_task(id(0)).unwrap();
+        store.delete_task(id(0)).unwrap();
+        assert!(store.links(id(1)).unwrap().is_empty());
+        store.delete_task(id(2)).unwrap();
+        let count: i64 = store.connection().query_row("SELECT COUNT(*) FROM item_link", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn saving_a_task_keeps_its_links() {
+        let (store, t) = linkable();
+        store.add_link(t[0].id.clone(), LinkKind::Blocks, t[1].id.clone()).unwrap();
+        for task in [&t[0], &t[1]] {
+            let current = store.tasks(task.project_id.clone()).unwrap().into_iter().find(|x| x.id == task.id).unwrap();
+            store.update_task(TaskItem { notes: "edited".into(), ..current }).unwrap();
+            store.set_task_status(task.id.clone(), TaskStatus::Doing).unwrap();
+        }
+        assert_eq!(store.links(t[0].id.clone()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn blocked_counts_ignore_done_and_archived_blockers() {
+        let (store, t) = linkable();
+        let id = |n: usize| t[n].id.clone();
+        let project = t[0].project_id.clone();
+        store.add_link(id(0), LinkKind::Blocks, id(2)).unwrap();
+        store.add_link(id(1), LinkKind::Blocks, id(2)).unwrap();
+        store.add_link(id(0), LinkKind::Relates, id(1)).unwrap();
+        store.add_link(id(3), LinkKind::Blocks, id(1)).unwrap();
+        let counts = store.blocked_counts(project.clone()).unwrap();
+        assert_eq!((counts.get(&id(2)), counts.get(&id(1)), counts.get(&id(0))), (Some(&2), Some(&1), None));
+        store.set_task_status(id(0), TaskStatus::Done).unwrap();
+        store.archive_task(id(1)).unwrap();
+        // Only D (other project, still open) blocks B; A is done and so no longer blocks C.
+        assert_eq!(store.blocked_counts(project.clone()).unwrap(), std::collections::HashMap::from([(id(1), 1)]));
+        store.restore_task(id(1)).unwrap();
+        store.set_task_status(id(0), TaskStatus::Todo).unwrap();
+        assert_eq!(store.blocked_counts(project).unwrap().get(&id(2)), Some(&2));
+    }
+
+    #[test]
+    fn links_write_history_on_both_items() {
+        let (store, t) = linkable();
+        let id = |n: usize| t[n].id.clone();
+        let link_rows = |n: usize| -> Vec<(String, String)> {
+            store
+                .task_history(id(n))
+                .unwrap()
+                .into_iter()
+                .filter(|c| c.field == "link")
+                .map(|c| (c.old_value, c.new_value))
+                .collect()
+        };
+        store.add_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        store.add_link(id(0), LinkKind::Relates, id(3)).unwrap();
+        store.add_link(id(0), LinkKind::Evidence, "https://example.com".into()).unwrap();
+        assert_eq!(link_rows(1), [("".into(), "blocked by WEB-1".into())]);
+        assert_eq!(link_rows(3), [("".into(), "relates to WEB-1".into())]);
+        assert_eq!(link_rows(0).len(), 3);
+        assert!(link_rows(0).contains(&("".into(), "blocks WEB-2".into())));
+        assert!(link_rows(0).contains(&("".into(), "evidence https://example.com".into())));
+        store.remove_link(id(0), LinkKind::Blocks, id(1)).unwrap();
+        assert_eq!(link_rows(1)[0], ("blocked by WEB-1".into(), "".into()));
+        assert_eq!(link_rows(2), []);
+    }
+
+    fn schema_version(path: &str) -> i64 {
+        Connection::open(path).unwrap().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn links_take_no_schema_number_and_an_existing_store_gains_the_table() {
+        let dir = std::env::temp_dir().join(format!("openboard-test-{}", db::new_id()));
+        let path = dir.join("store.sqlite").to_string_lossy().into_owned();
+        let task = {
+            let store = ProjectStore::open(path.clone()).unwrap();
+            let project = store.create_project("Website".into()).unwrap();
+            store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Draft".into(), true).unwrap()
+        };
+        assert_eq!(schema_version(&path), 8);
+        // A store written before links existed: version 8, no table.
+        Connection::open(&path).unwrap().execute_batch("DROP TABLE item_link;").unwrap();
+        let store = ProjectStore::open(path.clone()).unwrap();
+        assert_eq!(schema_version(&path), 8);
+        store.add_link(task.id.clone(), LinkKind::Evidence, "ref".into()).unwrap();
+        assert_eq!(store.links(task.id).unwrap().len(), 1);
+        // Opening again keeps what is there.
+        drop(store);
+        let again = ProjectStore::open(path).unwrap();
+        assert_eq!(again.blocked_counts("none".into()).unwrap().len(), 0);
+        drop(again);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

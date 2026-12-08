@@ -147,6 +147,7 @@ it is tested.
 - **Shell:** sidebar with the project list and project dots, Mica, inset page card (toggle and inset in Settings), menu bar in the title bar, Home dashboard, a floating notice for errors and confirmations, a clear screen when the data file cannot be opened.
 - **Board:** Kanban and list, drag-move in both, lanes with "Counts as", filters, a **...** menu on every card, and a task panel with History.
 - **Notes:** Markdown with a toolbar and preview, clickable checklist boxes, Enter continues lists, fenced code with copy, links.
+- **Links:** link a work item to another one (blocks, blocked by, relates to) or to evidence (a URL or file path); a "Blocked" chip shows on cards and rows while an open item blocks them. Ctrl+Shift+L, the Task menu, the card menu or the palette adds a link; the task panel lists and removes them. The CLI and MCP have `link` and `unlink`. Not in the Mac app.
 - **Commands:** the Ctrl+K palette searches and runs task and project commands; shortcuts use Ctrl and Alt (see Settings in the app).
 - **Projects and data:** modules, labels, pins, themes, import (merge or replace), per-project export, archive, daily backups, the CLI and MCP.
 - **Releases:** an installer, an MSI and a zip, all per user.

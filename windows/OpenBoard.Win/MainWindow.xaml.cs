@@ -209,6 +209,7 @@ public sealed partial class MainWindow : Window
         AddShellAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, () => _ = DeleteKeyAsync());
         AddShellAccelerator(VirtualKey.F2, VirtualKeyModifiers.None, () => _ = RenameKeyAsync());
         AddShellAccelerator(VirtualKey.Enter, VirtualKeyModifiers.Control, () => _ = MarkDoneKeyAsync());
+        AddShellAccelerator(VirtualKey.L, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = AddLinkKeyAsync());
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
 
         Session.Changed += OnSessionChanged;

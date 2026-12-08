@@ -68,6 +68,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `MainWindow.Tasks.cs` (`RenameKeyAsync`), `BoardPage.Drag.cs`. F2 acts on the keyboard-focused card, otherwise the selected one | win-keys (F2, palette Rename task); win-smoke (focused card) |
 | Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `MainWindow.Tasks.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]); these act on the keyboard-focused card, otherwise the selected one | win-keys (mark done; Ctrl+bracket lane nudge; Delete on the focused card); win-smoke (focused card) |
 | Copy ID (card menu and task panel) | yes | Same | `BoardPage.Menu.cs`, `TaskPanelPage.xaml` | win-keys (Copy ID on clipboard) |
+| Item links: blocks, blocked by, relates to, evidence (URL or file path); "Blocked" chip on cards and rows; Add link (Ctrl+Shift+L, Task menu, card menu, palette); Links section in the task panel. **Windows-first: the Mac app and upstream have no links** (upstream issue #28; the core part is built to be upstreamable) | no | Windows-native | `core/src/{db,store,model,transfer,agent,ffi}.rs`, `OpenBoard.Core/LinkModels.cs`, `AddLinkDialog.cs`, `TaskPanelPage.Links.cs`, `Design/TaskChrome.cs` (`CreateBlockedChip`), `BoardPage.Drag.cs`/`BoardPage.List.cs`, `OpenBoard.Shell/LinkFocus.cs`; see `FOCUS.md` | cargo test; StoreLinks, CardName and LinkFocus unit tests; win-smoke (`CheckLinksAsync`); win-mcp-smoke (`link_tasks`); win-keys (two Link steps, written, not run); Narrator Manual |
 | Sub-tasks, estimates, extra fields | no | n/a | n/a | n/a |
 
 ## Board
@@ -103,7 +104,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Bold / italic shortcuts | Cmd+B / Cmd+I | Same (Ctrl+B / Ctrl+I) | `LiveMarkdownNotesControl.cs` | Manual only |
 | Headings, quote, checklist, inline code buttons | no toolbar | Windows-native | `LiveMarkdownNotesControl.cs` | Manual only |
 | Enter continues a list or quote (bullets; numbers that count up; a fresh unticked checkbox; `>`), splits an item with its marker, and ends the list on an empty item | not found in the Mac editor (`Markdown.swift`) | Windows-native (extra) | `ListContinuation.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (31 cases); win-keys (real Enter presses, saved note read back) |
-| Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped; see `next-session.md` | n/a | n/a |
+| Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped | n/a | n/a |
 | Fenced code panel with language label, copy button and syntax colors (light and dark) | yes | Same (in the preview; a regex tokenizer, fewer languages than the Mac) | `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | win-smoke (in-app self-test checks the text and that color is applied) |
 | Checklist boxes you can click (real check boxes in the preview; the click rewrites the note and autosaves) | yes | Windows-native | `MarkdownPreview.cs`, `ChecklistText.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (line rewrite); win-keys (tick a box, note saved) |
 | Links (http/https), strikethrough, horizontal rules | yes | Same | `MarkdownPreview.cs` | win-smoke (in-app self-test) |
@@ -167,6 +168,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Hide sidebar | Cmd+S | Windows-native (Ctrl+\) | `MainWindow.xaml.cs` (`ToggleSidebar`) | Manual only |
 | Page frame toggle | Opt+Cmd+F | Same (Ctrl+Alt+F) | `MainWindow.xaml.cs` | Manual only |
 | Manage projects | Opt+Cmd+P | Same (Ctrl+Alt+P) | `MainWindow.xaml.cs` | Manual only |
+| Add link to task | no | Windows-native (Ctrl+Shift+L; ignored while typing or with a dialog open; acts on the focused card, else the selected one) | `MainWindow.xaml.cs`, `MainWindow.Tasks.cs` (`AddLinkKeyAsync`) | win-keys (written, not run); win-smoke (`CheckLinksAsync` drives the command) |
 | Delete / rename task | menu items | Windows-native (Delete, F2; on the focused card, else the selected one) | `MainWindow.xaml.cs` | win-keys |
 | Full screen | Ctrl+Cmd+F | Windows-native (F11; View menu). Never saved as the window's size | `MainWindow.Layout.cs` (`ToggleFullScreen`) | win-keys (F11 round trip); win-smoke |
 | Focus after commands (delete, archive, done, add, lane commands go to the next/previous card, new card or header, in the list too; never the menu bar) | no | Windows-native | `OpenBoard.Shell/BoardNav.cs` (`Plan`, `Resolve`), `BoardPage.Keyboard.cs` (`ExpectBoardFocus`), `ShellDialogs.cs`; see `windows/FOCUS.md` | BoardNav unit tests; win-smoke (`CheckBoardFocusAfterCommandsAsync`, `CheckBoardListFocusAfterCommandsAsync`, `CheckBoardFocusMechanismAsync`); win-keys (four Board focus steps, one List focus step) |
@@ -193,7 +195,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 Missing: none known. Unchecked in code: none known. Skipped on purpose: see the "Skipped by design" rows, and the
 in-place Markdown styling prototype above.
 
-Not parity, but still open (details and next steps in `next-session.md`):
+Not parity, but still open:
 
 - **Never tried by hand:** the card menu's Labels, Pin, Rename and Delete items; dragging a pinned item to reorder;
   running the palette's commands (only that they are listed is tested); the due-date presets on screen; clicking the

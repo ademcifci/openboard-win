@@ -197,6 +197,16 @@
                     <StackPanel Spacing="8">
                         <TextBlock
                             Style="{StaticResource OpenBoardSectionLabelStyle}"
+                            Text="Links"
+                            VerticalAlignment="Center" />
+                        <StackPanel x:Name="LinksHost" Spacing="4" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource ObPanelStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            Style="{StaticResource OpenBoardSectionLabelStyle}"
                             Text="Notes"
                             VerticalAlignment="Center" />
                         <StackPanel x:Name="NotesHost" />
@@ -240,6 +250,7 @@
                 </StackPanel>
                 <TextBlock
                     x:Name="PanelStatus"
+                    AutomationProperties.LiveSetting="Polite"
                     FontSize="12"
                     Foreground="{StaticResource OpenBoardMutedBrush}"
                     TextWrapping="WrapWholeWords" />

@@ -907,6 +907,43 @@ try {
         if (-not (Wait-TaskDone $doneKeys.id)) { throw "Ctrl+Enter did not mark the task done." }
     }
 
+    # Written, not yet run: needs a real keyboard session (see FOCUS.md for the rules these assert).
+    Step "Ctrl+Shift+L adds a blocks link" {
+        Ensure-BoardOpen
+        $script:linkBlocker = Add-BoardTask "Link blocker"
+        $script:linkBlocked = Add-BoardTask "Link blocked"
+        Dismiss-TaskPanel
+        Click-Card "Link blocker"
+        Wait-ForBoardFocus
+        Send-CtrlShiftChordKey 0x4C   # L
+        if (-not (Find-Text "Add link" 4000)) { throw "Ctrl+Shift+L did not open the Add link dialog." }
+        Send "{TAB}"                  # from the Link type box (Blocks) to the work item box
+        Send "Link blocked"
+        Start-Sleep -Milliseconds 1200
+        Send "{DOWN}{ENTER}"
+        Send "{ENTER}"                # the default button, Add link
+        $linked = $false
+        for ($i = 0; $i -lt 20 -and -not $linked; $i++) {
+            Start-Sleep -Milliseconds 300
+            $linked = (& $cli --store $store show $script:linkBlocker.id | ConvertTo-Json -Depth 8) -match [regex]::Escape($script:linkBlocked.id)
+        }
+        if (-not $linked) { throw "Ctrl+Shift+L did not add a blocks link." }
+        if (-not (Find-NameContains "Link blocked, " 3000) -or -not (Find-NameContains "blocked by 1" 3000)) { throw "The blocked card did not get its badge and name." }
+    }
+
+    Step "Remove a link with the keyboard" {
+        Ensure-BoardOpen
+        Click-Card "Link blocked"
+        $removeButton = Find-NameContains "Remove link: blocked by" 6000
+        if (-not $removeButton) { throw "The task panel did not list the blocked-by link." }
+        $removeButton.SetFocus()
+        Send "{ENTER}"
+        Start-Sleep -Milliseconds 800
+        # The only row was removed, so focus moves to the Add link button, not the menu bar.
+        if ((Get-FocusedInfo).Name -ne "Add link…") { throw "Focus after removing the last link is '$((Get-FocusedInfo).Name)', expected Add link…." }
+        if ((& $cli --store $store show $script:linkBlocked.id | ConvertTo-Json -Depth 8) -match [regex]::Escape($script:linkBlocker.id)) { throw "The link is still stored." }
+    }
+
     Step "The command palette can archive a task" {
         Dismiss-Overlays
         Ensure-BoardOpen

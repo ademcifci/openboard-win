@@ -65,6 +65,11 @@ public sealed partial class BoardPage
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        if (BlockedBy(task) is > 0 and var blockers)
+        {
+            meta.Children.Add(TaskChrome.CreateBlockedChip(blockers));
+        }
+
         var priority = AppPreferences.ShowPriorityOnCards ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
@@ -118,7 +123,7 @@ public sealed partial class BoardPage
         item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
-            LabelNamesForTask(task)));
+            LabelNamesForTask(task), BlockedBy(task)));
         return item;
     }
 

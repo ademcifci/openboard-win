@@ -326,6 +326,7 @@ public sealed partial class MainWindow
                 }
 
                 break;
+            case "task-add-link": await AddLinkAsync(); break;
             case "task-next-lane": await NudgeSelectedTaskLaneAsync(1); break;
             case "task-prev-lane": await NudgeSelectedTaskLaneAsync(-1); break;
             case "task-archive": await ArchiveSelectedTaskAsync(); break;
@@ -793,6 +794,8 @@ public sealed partial class MainWindow
             panel.FocusTitleField(selectAll);
         }
     }
+
+    private void OnMenuTaskAddLinkClick(object sender, RoutedEventArgs e) => _ = AddLinkAsync();
 
     private void OnMenuTaskNextLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(1);
 

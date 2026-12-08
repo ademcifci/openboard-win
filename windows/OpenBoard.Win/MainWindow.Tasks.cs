@@ -41,6 +41,27 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => FocusSelectedTaskTitle());
     }
 
+    internal async Task AddLinkKeyAsync()
+    {
+        if (!IsTyping() && !ShellDialogs.IsDialogOpen && CommandTarget() is not null && TryGetBoardPage(out _))
+            await AddLinkAsync();
+    }
+
+    /// <summary>Opens Add link for <paramref name="target"/> (default: the command target); focus stays where it was.</summary>
+    internal async Task AddLinkAsync(TaskSummary? target = null)
+    {
+        var focus = CaptureFocus();
+        if (!await FlushInspectorAsync()) return;
+        if (Session.Project is not { } project || (target ?? CommandTarget()) is not { } picked) return;
+        // The flush can rebuild the board; use the current copy of the task.
+        var task = Session.Board?.Tasks.FirstOrDefault(t => t.Id == picked.Id) ?? picked;
+        var dialog = new AddLinkDialog(project.StorePath, project.Project.Id, task, project.Project.Key) { XamlRoot = Content.XamlRoot };
+        if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary || dialog.Board is not { } board) return;
+        ExpectFocus(BoardFocus.Keep, task.Id, focus);
+        Session.SetBoard(board);
+        if (TaskPanelFrame.Content is TaskPanelPage panel) await panel.RefreshLinksAsync(focusNew: focus.InPanel, status: "Link added");
+    }
+
     internal async Task OpenEditorKeyAsync()
     {
         if (CommandTarget() is { } t && t.Id != Session.SelectedTask?.Id && !await SelectFocusedTargetAsync(t)) return;

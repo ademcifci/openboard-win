@@ -109,4 +109,8 @@ public sealed class BoardSnapshot
 
     [JsonPropertyName("data_version")]
     public long DataVersion { get; set; }
+
+    /// <summary>Per task id: how many unfinished, unarchived items block it. Tasks nothing blocks are absent.</summary>
+    [JsonPropertyName("blocked")]
+    public Dictionary<string, int> Blocked { get; set; } = [];
 }

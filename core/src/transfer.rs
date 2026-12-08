@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
+    TaskLabel, normalized_key, normalized_reference, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -51,6 +52,9 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    /// Added after format version 8 without a new number: older readers skip it, and files without it import.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    links: Vec<ItemLink>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -65,6 +69,8 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
+    let tasks: Vec<TaskItem> = db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect();
+    let task_ids: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -74,13 +80,17 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
         modules: db::modules(connection, only)?,
-        tasks: db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect(),
         pins: db::pins(connection, only)?,
-        history: {
-            let tasks: HashSet<String> =
-                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
-            db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
-        },
+        history: db::task_changes(connection, None)?
+            .into_iter()
+            .filter(|c| task_ids.contains(c.task_id.as_str()))
+            .collect(),
+        // A link to an item outside the exported project would dangle on import.
+        links: db::all_links(connection, only)?
+            .into_iter()
+            .filter(|link| link.target_item.as_deref().is_none_or(|target| task_ids.contains(target)))
+            .collect(),
+        tasks,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -93,7 +103,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
+            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM item_link; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -193,6 +203,18 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 db::delete_pin_for_item(&transaction, pin.kind, &pin.item_id)?;
             }
             db::upsert_pin(&transaction, pin)?;
+        }
+    }
+    // Like pins: a link whose item is missing, or that doesn't fit its kind, is dropped, not an error.
+    for link in &file.links {
+        let evidence = link.kind == LinkKind::Evidence;
+        let fits = match (&link.target_item, &link.target_ref) {
+            (None, Some(reference)) => evidence && normalized_reference(reference).is_ok(),
+            (Some(target), None) => !evidence && *target != link.source_id && db::task(&transaction, target).is_ok(),
+            _ => false,
+        };
+        if fits && db::task(&transaction, &link.source_id).is_ok() {
+            db::insert_link(&transaction, link)?;
         }
     }
     transaction.commit()?;
@@ -304,7 +326,7 @@ fn as_import_error(error: CoreError) -> CoreError {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{Priority, TaskStatus};
+    use crate::model::{LinkKind, Priority, TaskStatus};
     use crate::store::{IN_MEMORY, ProjectStore};
 
     use super::*;
@@ -496,5 +518,95 @@ mod tests {
         assert_eq!(target.lanes(chosen.id.clone()).unwrap().len(), source.lanes(chosen.id.clone()).unwrap().len());
         assert_eq!(summary.projects, 1);
         assert!(source.export_project_json("missing".into()).is_err());
+    }
+
+    /// Website WEB-1 blocks WEB-2 and has evidence; Book's BOO-1 relates to WEB-1.
+    fn linked_store() -> std::sync::Arc<ProjectStore> {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let web = store.create_project("Website".into()).unwrap();
+        let book = store.create_project("Book".into()).unwrap();
+        let todo = lane(&store, &web.id, TaskStatus::Todo).id;
+        let first = store.create_task(todo.clone(), "One".into(), false).unwrap();
+        let second = store.create_task(todo, "Two".into(), false).unwrap();
+        let outline = store.create_task(lane(&store, &book.id, TaskStatus::Todo).id, "Outline".into(), false).unwrap();
+        store.add_link(first.id.clone(), LinkKind::Blocks, second.id).unwrap();
+        store.add_link(first.id.clone(), LinkKind::Evidence, "https://example.com".into()).unwrap();
+        store.add_link(outline.id, LinkKind::Relates, first.id).unwrap();
+        store
+    }
+
+    fn all_links_of(store: &ProjectStore) -> Vec<(LinkKind, String)> {
+        let mut found: Vec<_> = store
+            .projects(true)
+            .unwrap()
+            .iter()
+            .flat_map(|p| store.tasks(p.id.clone()).unwrap())
+            .flat_map(|t| store.links(t.id).unwrap())
+            .map(|l| (l.kind, format!("{:?} {}{}", l.direction, l.display_id, l.target_ref)))
+            .collect();
+        found.sort_by_key(|(_, text)| text.clone());
+        found
+    }
+
+    #[test]
+    fn export_round_trip_keeps_links_and_the_format_version() {
+        let source = linked_store();
+        let json = source.export_json().unwrap();
+        assert!(json.contains("\"version\": 8") && json.contains("\"links\""));
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(json.clone(), ImportMode::Replace).unwrap();
+        assert_eq!(all_links_of(&target), all_links_of(&source));
+        assert_eq!(all_links_of(&target).len(), 5);
+        // Importing again over the same ids keeps one of each.
+        target.import_json(json, ImportMode::Merge).unwrap();
+        assert_eq!(all_links_of(&target).len(), 5);
+    }
+
+    #[test]
+    fn files_without_links_import_and_stores_without_links_leave_the_field_out() {
+        let plain = seeded_store().export_json().unwrap();
+        assert!(!plain.contains("\"links\""));
+        let target = linked_store();
+        target.import_json(plain, ImportMode::Merge).unwrap();
+        assert_eq!(all_links_of(&target).len(), 5, "a merge without links leaves existing links alone");
+        // A version 8 file exported before links existed has no such field at all.
+        target.import_json(include_str!("../../samples/sample-data.json").into(), ImportMode::Replace).unwrap();
+        assert!(all_links_of(&target).is_empty(), "Replace clears links");
+    }
+
+    #[test]
+    fn project_export_keeps_links_inside_the_project() {
+        let source = linked_store();
+        let web = source.projects(true).unwrap().remove(0);
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(source.export_project_json(web.id).unwrap(), ImportMode::Replace).unwrap();
+        // WEB-1 blocks WEB-2 and has evidence; BOO-1's link to WEB-1 starts outside the project.
+        assert_eq!(all_links_of(&target).len(), 3);
+        // The other project's export drops its link to an item that is not in the file.
+        let book = source.projects(true).unwrap().remove(1);
+        let alone = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        alone.import_json(source.export_project_json(book.id).unwrap(), ImportMode::Replace).unwrap();
+        assert!(all_links_of(&alone).is_empty());
+    }
+
+    #[test]
+    fn imported_links_that_dangle_or_do_not_fit_are_dropped() {
+        let source = linked_store();
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        let task = file["tasks"][0]["id"].as_str().unwrap().to_string();
+        let links = file["links"].as_array_mut().unwrap();
+        let bad = |kind: &str, item: Option<&str>, reference: Option<&str>, source: &str| {
+            serde_json::json!({ "id": crate::db::new_id(), "kind": kind, "source_id": source,
+                "target_item": item, "target_ref": reference, "created_at": 1 })
+        };
+        links.push(bad("blocks", Some("missing"), None, &task));
+        links.push(bad("blocks", None, Some("ref"), &task));
+        links.push(bad("evidence", Some(&task), None, &task));
+        links.push(bad("blocks", Some(&task), None, &task));
+        links.push(bad("evidence", None, Some("   "), &task));
+        links.push(bad("blocks", Some(&task), None, "missing"));
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        assert_eq!(all_links_of(&target), all_links_of(&source));
     }
 }

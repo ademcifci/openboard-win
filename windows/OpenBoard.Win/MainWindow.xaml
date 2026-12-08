@@ -80,6 +80,7 @@
                         <MenuFlyoutItem Click="OnMenuTaskNextLaneClick" Text="Move to next lane" KeyboardAcceleratorTextOverride="Ctrl+]" />
                         <MenuFlyoutItem Click="OnMenuTaskPrevLaneClick" Text="Move to previous lane" KeyboardAcceleratorTextOverride="Ctrl+[" />
                         <MenuFlyoutItem Click="OnMenuTaskDoneClick" Text="Mark as done" />
+                        <MenuFlyoutItem Click="OnMenuTaskAddLinkClick" Text="Add link…" KeyboardAcceleratorTextOverride="Ctrl+Shift+L" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="OnMenuTaskArchiveClick" Text="Archive task" />
                         <MenuFlyoutItem Click="OnMenuTaskDeleteClick" Text="Delete task…" KeyboardAcceleratorTextOverride="Del" />

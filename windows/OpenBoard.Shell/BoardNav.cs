@@ -152,13 +152,14 @@ public static class BoardNav
         return new(k, o.LaneId, o.TaskId, o.Pos);
     }
 
-    public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels)
+    public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels, int blockedBy = 0)
     {
         var parts = new List<string> { id, title };
         if (!string.IsNullOrEmpty(priority) && !priority.Equals("none", StringComparison.OrdinalIgnoreCase))
             parts.Add(char.ToUpperInvariant(priority[0]) + priority[1..]);
         if (!string.IsNullOrEmpty(due)) parts.Add($"due {due}");
         parts.AddRange(labels);
+        if (blockedBy > 0) parts.Add($"blocked by {blockedBy}");
         return string.Join(", ", parts);
     }
 

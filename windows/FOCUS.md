@@ -67,6 +67,19 @@ Switching layout keeps focus on the same task (captured before the hosts' Visibi
 lacks (the Kanban Add row) falls back to that lane's header; with focus off the board only the roving stop follows.
 `CheckBoardListFocusAfterCommandsAsync` drives it.
 
+## Links
+
+Adding and removing links follows the same rules, but the panel's Links section has its own order:
+
+| Command | Focus goes to |
+|---|---|
+| Add link from the board, a card menu, the Task menu or the palette (`Keep`) | The same card; the "Blocked" chip appears on the target card |
+| Add link from the task panel | The new row's link button |
+| Remove link in the panel | The next row; else the previous row; else the "Add link…" button (`LinkFocus.After`, `OpenBoard.Shell/LinkFocus.cs`) |
+
+A row with nothing to open (evidence that is neither a web address nor a full path) has no link button, so focus goes to its Remove button.
+"Link added" / "Link removed" are written to the panel's status text, a polite live region. Driven by `CheckLinksAsync`; unit tested by `LinkFocus_after_remove`.
+
 ## Selection vs focus
 
 Selected and focused are different things, and neither is shown by colour alone:

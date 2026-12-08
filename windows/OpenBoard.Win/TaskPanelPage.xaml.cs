@@ -109,6 +109,7 @@ public sealed partial class TaskPanelPage : Page
                 PopulateMoveLanes(board, session.SelectedTask?.LaneId);
                 _suppressAutosave = prev;
             }
+            _ = RefreshLinksAsync(); // a linked item may have changed elsewhere; rebuilds only on a difference
             return;
         }
 
@@ -185,6 +186,8 @@ public sealed partial class TaskPanelPage : Page
             SetSaveStatus(string.Empty);
         }
 
+        _linksKey = null;
+        _ = RefreshLinksAsync();
         if (TabHistory.IsChecked == true)
         {
             await LoadHistoryAsync(task.Id);

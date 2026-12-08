@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ProjectStore;
 use crate::error::CoreError;
-use crate::model::{Lane, Priority, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date};
+use crate::model::{Lane, LinkKind, Priority, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date};
 use crate::paths;
 use crate::transfer::ImportMode;
 
@@ -19,6 +19,8 @@ struct BoardJson {
     lanes: Vec<Lane>,
     tasks: Vec<TaskItem>,
     data_version: i64,
+    /// Per task id: how many unfinished, unarchived items block it. Tasks nothing blocks are left out.
+    blocked: HashMap<String, u32>,
 }
 
 #[derive(serde::Serialize)]
@@ -189,7 +191,8 @@ fn board_json(store: &ProjectStore, project_id: &str) -> Result<String, CoreErro
     let lanes = store.lanes(project_id.to_string())?;
     let tasks = store.tasks(project_id.to_string())?;
     let data_version = watched_data_version(store)?;
-    json_string(&BoardJson { lanes, tasks, data_version })
+    let blocked = store.blocked_counts(project_id.to_string())?;
+    json_string(&BoardJson { lanes, tasks, data_version, blocked })
 }
 
 unsafe fn with_store(path: *const c_char, run: impl FnOnce(&ProjectStore) -> Result<String, CoreError>) -> *mut c_char {
@@ -956,6 +959,85 @@ pub unsafe extern "C" fn openboard_task_history_json(path: *const c_char, task_i
 }
 
 /// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_task_links_json(path: *const c_char, task_id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store2(path, task_id, |store, task_id| json_string(&store.links(task_id)?))
+    }))
+}
+
+unsafe fn change_link(
+    path: *const c_char,
+    project_id: *const c_char,
+    source_id: *const c_char,
+    kind: *const c_char,
+    target: *const c_char,
+    add: bool,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(path_text) = string_from_raw(path) else {
+            return pass_string(r#"{"error":"invalid path"}"#);
+        };
+        let Ok(project_id) = string_from_raw(project_id) else {
+            return pass_string(r#"{"error":"invalid project"}"#);
+        };
+        let Ok(source_id) = string_from_raw(source_id) else {
+            return pass_string(r#"{"error":"invalid task"}"#);
+        };
+        let Ok(kind) = string_from_raw(kind) else {
+            return pass_string(r#"{"error":"invalid kind"}"#);
+        };
+        let Ok(target) = string_from_raw(target) else {
+            return pass_string(r#"{"error":"invalid target"}"#);
+        };
+        let store = match open_store(&path_text) {
+            Ok(store) => store,
+            Err(error) => return pass_string(&format!(r#"{{"error":"{}"}}"#, escape_json(&error.to_string()))),
+        };
+        let out = finish_result((|| {
+            let kind =
+                LinkKind::parse(&kind).ok_or_else(|| CoreError::invalid(format!("Unknown link kind '{kind}'.")))?;
+            if add {
+                store.add_link(source_id, kind, target)?;
+            } else {
+                store.remove_link(source_id, kind, target)?;
+            }
+            board_json(&store, &project_id)
+        })());
+        drop(store);
+        out
+    }))
+}
+
+/// # Safety
+/// `kind` is `blocks`, `relates`, or `evidence`. `target` is a task id, or for `evidence` a URL or path.
+/// Returns the board of `project_id`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_add_link(
+    path: *const c_char,
+    project_id: *const c_char,
+    source_id: *const c_char,
+    kind: *const c_char,
+    target: *const c_char,
+) -> *mut c_char {
+    unsafe { change_link(path, project_id, source_id, kind, target, true) }
+}
+
+/// # Safety
+/// Same arguments as [`openboard_add_link`]. Returns the board of `project_id`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_remove_link(
+    path: *const c_char,
+    project_id: *const c_char,
+    source_id: *const c_char,
+    kind: *const c_char,
+    target: *const c_char,
+) -> *mut c_char {
+    unsafe { change_link(path, project_id, source_id, kind, target, false) }
+}
+
+/// # Safety
 /// `label_ids_json` is a JSON array of label ids, for example `["id1","id2"]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openboard_set_task_labels(
@@ -1701,5 +1783,87 @@ mod tests {
         let projects: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
         assert_eq!(projects[0]["theme_colors"], serde_json::json!([]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn call_text(raw: *mut c_char) -> serde_json::Value {
+        let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+        unsafe { openboard_string_free(raw) };
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("not json: {text}"))
+    }
+
+    #[test]
+    fn links_add_list_and_remove_through_the_c_interface() {
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("Pickup".to_string()).unwrap();
+        let lane_id = store.lanes(project.id.clone()).unwrap()[1].id.clone();
+        let first = store.create_task(lane_id.clone(), "First".to_string(), false).unwrap();
+        let second = store.create_task(lane_id, "Second".to_string(), false).unwrap();
+        drop(store);
+        let c = |text: &str| CString::new(text).unwrap();
+        let (project_id, first_id, second_id, blocks) = (c(&project.id), c(&first.id), c(&second.id), c("blocks"));
+
+        let board = call_text(unsafe {
+            openboard_add_link(
+                path.as_ptr(),
+                project_id.as_ptr(),
+                first_id.as_ptr(),
+                blocks.as_ptr(),
+                second_id.as_ptr(),
+            )
+        });
+        assert_eq!(board["blocked"], serde_json::json!({ second.id.clone(): 1 }), "{board}");
+
+        let links = call_text(unsafe { openboard_task_links_json(path.as_ptr(), second_id.as_ptr()) });
+        assert_eq!((links[0]["kind"].as_str(), links[0]["direction"].as_str()), (Some("blocks"), Some("in")));
+        assert_eq!(links[0]["display_id"], format!("{}-1", project.key));
+
+        let again = call_text(unsafe {
+            openboard_add_link(
+                path.as_ptr(),
+                project_id.as_ptr(),
+                first_id.as_ptr(),
+                blocks.as_ptr(),
+                second_id.as_ptr(),
+            )
+        });
+        assert!(again["error"].as_str().unwrap().contains("already linked"), "{again}");
+        let bad_kind = c("mentions");
+        let error = call_text(unsafe {
+            openboard_add_link(
+                path.as_ptr(),
+                project_id.as_ptr(),
+                first_id.as_ptr(),
+                bad_kind.as_ptr(),
+                second_id.as_ptr(),
+            )
+        });
+        assert!(error["error"].is_string());
+
+        let evidence = c("evidence");
+        let reference = c("https://example.com");
+        call_text(unsafe {
+            openboard_add_link(
+                path.as_ptr(),
+                project_id.as_ptr(),
+                first_id.as_ptr(),
+                evidence.as_ptr(),
+                reference.as_ptr(),
+            )
+        });
+        let first_links = call_text(unsafe { openboard_task_links_json(path.as_ptr(), first_id.as_ptr()) });
+        assert_eq!(first_links.as_array().unwrap().len(), 2);
+
+        let board = call_text(unsafe {
+            openboard_remove_link(
+                path.as_ptr(),
+                project_id.as_ptr(),
+                first_id.as_ptr(),
+                blocks.as_ptr(),
+                second_id.as_ptr(),
+            )
+        });
+        assert_eq!(board["blocked"], serde_json::json!({}));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

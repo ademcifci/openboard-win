@@ -241,6 +241,105 @@ pub struct TaskChange {
     pub new_value: String,
 }
 
+/// How two work items, or an item and a piece of evidence, are linked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    /// The source must be done before the target can proceed.
+    Blocks,
+    Relates,
+    /// Points to a URL or file path instead of an item.
+    Evidence,
+}
+
+impl LinkKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Relates => "relates",
+            Self::Evidence => "evidence",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "blocks" => Some(Self::Blocks),
+            "relates" => Some(Self::Relates),
+            "evidence" => Some(Self::Evidence),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for LinkKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for LinkKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown link kind '{text}'").into()))
+    }
+}
+
+/// A link as stored and exported: from `source_id` to an item or, for evidence, to a reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemLink {
+    pub id: String,
+    pub kind: LinkKind,
+    pub source_id: String,
+    #[serde(default)]
+    pub target_item: Option<String>,
+    #[serde(default)]
+    pub target_ref: Option<String>,
+    pub created_at: i64,
+}
+
+/// Which end of the link the viewed task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkDirection {
+    /// The viewed task is the source: it blocks, relates to, or has the evidence.
+    Out,
+    /// The viewed task is the target: it is blocked by, or related from, the other item.
+    In,
+}
+
+/// A link seen from one task. `task_id`, `project_id`, `display_id`, and `title` name the other item and are empty
+/// for evidence, whose `target_ref` is the URL or path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct LinkView {
+    pub id: String,
+    pub kind: LinkKind,
+    pub direction: LinkDirection,
+    pub task_id: String,
+    pub project_id: String,
+    pub display_id: String,
+    pub title: String,
+    pub done: bool,
+    pub archived: bool,
+    pub target_ref: String,
+}
+
+const MAX_REFERENCE_LEN: usize = 2048;
+
+/// An evidence reference as stored: trimmed, not empty, at most 2048 characters, no control characters.
+pub(crate) fn normalized_reference(value: &str) -> Result<String, CoreError> {
+    let reference = value.trim();
+    if reference.is_empty() {
+        return Err(CoreError::invalid("An evidence reference cannot be empty."));
+    }
+    if reference.chars().count() > MAX_REFERENCE_LEN {
+        return Err(CoreError::invalid(format!("An evidence reference is at most {MAX_REFERENCE_LEN} characters.")));
+    }
+    if reference.chars().any(char::is_control) {
+        return Err(CoreError::invalid("An evidence reference cannot contain control characters."));
+    }
+    Ok(reference.to_string())
+}
+
 /// Everything a project starts with, from the New Project form in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NewProject {
@@ -534,6 +633,16 @@ mod tests {
         for bad in ["", "TOOLONG", "2WEB", "WE-B"] {
             assert!(normalized_key(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn validates_references() {
+        assert_eq!(normalized_reference("  https://example.com/a  ").unwrap(), "https://example.com/a");
+        for bad in ["", "   ", "a\nb", "a\u{7}b"] {
+            assert!(normalized_reference(bad).is_err(), "{bad:?}");
+        }
+        assert!(normalized_reference(&"x".repeat(2049)).is_err());
+        assert!(normalized_reference(&"x".repeat(2048)).is_ok());
     }
 
     #[test]

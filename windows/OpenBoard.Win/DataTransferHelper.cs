@@ -16,6 +16,14 @@ internal static class DataTransferHelper
         return file is null ? null : await FileIO.ReadTextAsync(file);
     }
 
+    public static async Task<string?> PickFilePathAsync(Microsoft.UI.Xaml.Window window)
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowHandle.Get(window));
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
     public static async Task<string?> ExportJsonAsync(Microsoft.UI.Xaml.Window window, string json)
     {
         var selfTestPath = Environment.GetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH");

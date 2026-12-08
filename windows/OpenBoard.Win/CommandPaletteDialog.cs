@@ -392,6 +392,7 @@ internal static class PaletteCommands
             "task-done" => "\ue460",
             "task-rename" => "\uef5d",
             "task-pin" => "\uee75",
+            "task-add-link" => "\ueb68",
             "task-archive" => "\ue085",
             "task-delete" => "\ue66d",
             "task-next-lane" => "\ue141",
@@ -442,6 +443,7 @@ internal static class PaletteCommands
             list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true, Shortcut: "Ctrl+Enter"));
             list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true, Shortcut: "F2"));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
+            list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true, Shortcut: "Ctrl+Shift+L"));
             list.Add(new("task-next-lane", "Move task to next lane", "Task", BoardOnly: true, Shortcut: "Ctrl+]"));
             list.Add(new("task-prev-lane", "Move task to previous lane", "Task", BoardOnly: true, Shortcut: "Ctrl+["));
             list.Add(new("task-archive", "Archive task", "Task", BoardOnly: true));

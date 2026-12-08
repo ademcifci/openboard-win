@@ -190,6 +190,7 @@ public sealed class AppSettingsDialog : ContentDialog
                     "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
                     "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
                     "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
+                    "Ctrl+Shift+L  Add link to task\n" +
                     "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
                     "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
                     "Board: Tab to enter · arrows move · Enter opens · Esc goes back"),
