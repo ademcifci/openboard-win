@@ -21,12 +21,13 @@ public sealed partial class BoardPage
     private void StyleTaskCard(Border card, bool selected)
     {
         var fill = ObTheme.Brush(ObTheme.CardFill(BoardChromeTheme));
-        var stroke = selected
+        var ring = selected && card.Parent is not BoardFocusItem { KeyboardFocused: true }; // keyboard focus ring replaces the selected stroke
+        var stroke = ring
             ? (TryBrush("AccentFillColorDefaultBrush") ?? ObTheme.Brush(Color.FromArgb(255, 44, 71, 196)))
             : ObTheme.Brush(ObTheme.CardStroke(BoardChromeTheme));
         card.Background = fill;
         card.BorderBrush = stroke;
-        card.BorderThickness = new Thickness(selected ? 2 : 1);
+        card.BorderThickness = new Thickness(ring ? 2 : 1);
         card.Translation = selected
             ? new System.Numerics.Vector3(0, -1, 6)
             : new System.Numerics.Vector3(0, 0, 2);
@@ -456,6 +457,7 @@ public sealed partial class BoardPage
             StyleTaskCard(border, task.Id == _highlightedTaskId);
         WireTaskCardInteractions(border, task);
         var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner) };
+        item.Restyle = () => StyleTaskCard(border, task.Id == _highlightedTaskId);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
             LabelNamesForTask(task)));

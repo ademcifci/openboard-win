@@ -5,7 +5,7 @@
     <!-- Focus ring: one source of truth per theme. The leaf keys (generic.xaml aliases the parents with StaticResource,
          so only leaves reach controls) alias ObFocusRingBrush / ObFocusRingInnerBrush. FocusRing.Apply (code) only
          changes the Color of ObFocusRingBrush when a user's accent is under 3:1 on an app surface.
-         Geometry: CONTROLS use FocusVisualMargin -4 (2px gap), ITEMS (cards, rows, lane headers, list items) -3 (1px gap). -->
+         Geometry: CONTROLS use FocusVisualMargin -4 (2px gap), ITEMS (cards, rows, lane headers, list items) also -4 (2px gap so focus is not colour alone), but no inner line: one ring. -->
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorDark1}" />

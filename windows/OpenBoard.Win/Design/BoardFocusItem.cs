@@ -25,10 +25,36 @@ public sealed partial class BoardFocusItem : ContentControl
     {
         IsTabStop = false;
         UseSystemFocusVisuals = true;
-        FocusVisualMargin = new Thickness(-3); // ITEM tier: 1px gap, see ControlStyles.xaml
+        FocusVisualMargin = new Thickness(-4); // ITEM tier: one accent ring with a 2px gap, see ControlStyles.xaml
+        FocusVisualSecondaryThickness = new Thickness(0);
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Padding = new Thickness(0);
+    }
+
+    /// <summary>True while this item itself has keyboard focus: the card hides its selected stroke so only the focus ring shows.</summary>
+    public bool KeyboardFocused { get; private set; }
+
+    /// <summary>Restyles the card when <see cref="KeyboardFocused"/> changes.</summary>
+    public Action? Restyle { get; set; }
+
+    protected override void OnGotFocus(RoutedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        if (ReferenceEquals(e.OriginalSource, this)) Set(FocusState == FocusState.Keyboard);
+    }
+
+    protected override void OnLostFocus(RoutedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        if (ReferenceEquals(e.OriginalSource, this)) Set(false);
+    }
+
+    private void Set(bool value)
+    {
+        if (KeyboardFocused == value) return;
+        KeyboardFocused = value;
+        Restyle?.Invoke();
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new BoardFocusItemPeer(this);

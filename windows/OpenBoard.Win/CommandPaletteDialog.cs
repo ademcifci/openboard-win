@@ -52,7 +52,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         _results = new ListView
         {
             MinHeight = 220,
-            Padding = new Thickness(3), // room for the -3 focus ring inside the ScrollViewer clip
+            Padding = new Thickness(4), // room for the -4 focus ring inside the ScrollViewer clip
             SelectionMode = ListViewSelectionMode.Single,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
@@ -150,7 +150,9 @@ public sealed class CommandPaletteDialog : ContentDialog
         var muted = ObTheme.Brush(ObTheme.MutedText(ShellDialogs.DialogTheme));
         item.Foreground = foreground;
         item.IsTabStop = !row.IsHeader;
-        item.FocusVisualMargin = new Thickness(-3); // ITEM tier ring
+        item.FocusVisualMargin = new Thickness(-4); // ITEM tier: single ring, offset 2px gap
+        item.FocusVisualSecondaryThickness = new Thickness(0);
+        item.Margin = new Thickness(0, 2, 0, 2); // 4px between rows so the ring stays in its own gap
         if (item.ContentTemplateRoot is Grid { Children: [FontIcon icon, TextBlock title, TextBlock shortcut] })
         {
             icon.Glyph = row.Icon;

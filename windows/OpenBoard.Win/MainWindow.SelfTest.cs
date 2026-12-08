@@ -1249,11 +1249,38 @@ public sealed partial class MainWindow
                 ("inspector tab", tab, false, [shell]),
                 ("combo box", added[4], false, [shell]), ("drop-down button", picker.Button, false, [shell]),
             };
-            var card = Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard)
+            // Selecting a task can rebuild the board, so look the card up again afterwards.
+            BoardFocusItem FindCard() => Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard && item.IsLoaded)
                 ?? throw new InvalidOperationException("No board card to check.");
+            Session.SelectTask((TaskSummary)((Border)FindCard().Content).Tag);
+            await Task.Delay(500);
+            var card = FindCard();
             var lane = Descendants(RootFrame).OfType<BoardFocusItem>().First(item => !item.IsCard);
             cases.Add(("board card", card, true, [cardSurface]));
             cases.Add(("lane header", lane, true, [laneSurface]));
+
+            // One ring: a keyboard-focused selected card drops its selected stroke; pointer focus keeps it.
+            var cardBorder = (Border)card.Content;
+            card.Focus(FocusState.Pointer);
+            await Task.Delay(150);
+            var selectedStroke = cardBorder.BorderBrush;
+            var selectedThickness = cardBorder.BorderThickness.Left;
+            if (selectedThickness != 2) throw new InvalidOperationException($"Selected card stroke is {selectedThickness}px, expected 2.");
+            card.Focus(FocusState.Pointer);
+            await Task.Delay(150);
+            if (cardBorder.BorderThickness.Left != 2) throw new InvalidOperationException("Pointer-focused selected card lost its selected stroke.");
+            card.Inner!.Focus(FocusState.Programmatic); // focus must move off the card for a keyboard focus change to register
+            await Task.Delay(150);
+            page.FocusTaskForReturn(((TaskSummary)cardBorder.Tag).Id); // the page's own keyboard-focus path, as the board keyboard tests use
+            await Task.Delay(150);
+            if (page.KeyboardFocusedTask?.Id != ((TaskSummary)cardBorder.Tag).Id) throw new InvalidOperationException($"Card did not take keyboard focus (focus={card.FocusState}).");
+            if (cardBorder.BorderThickness.Left != 1 || ReferenceEquals(cardBorder.BorderBrush, selectedStroke))
+                throw new InvalidOperationException($"Keyboard-focused selected card still draws its selected stroke ({cardBorder.BorderThickness.Left}px): two rings.");
+            var moved = card.Inner is { } inner && inner.Focus(FocusState.Keyboard);
+            await Task.Delay(150);
+            if (cardBorder.BorderThickness.Left != 2) throw new InvalidOperationException($"Selected stroke did not return after focus left the card. cardFocus={card.FocusState} kbd={card.KeyboardFocused} moved={moved} inner={card.Inner?.FocusState}");
+            Session.SelectTask(null);
+            await Task.Delay(200);
             if (Descendants(SidebarProjects).OfType<ListViewItem>().FirstOrDefault() is { } projectRow)
                 cases.Add(("sidebar project row", projectRow, true, sidebarStops.ToArray()));
             if (Descendants(SidebarNavList).OfType<Button>().FirstOrDefault() is { } navButton)
@@ -1291,10 +1318,16 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException($"{name}: focus ring {primary.Color} is black, white or translucent (the Fluent default).");
                 if (control.FocusVisualSecondaryBrush is not SolidColorBrush secondary || secondary.Color != FocusRing.RingBrushInner(elementTheme))
                     throw new InvalidOperationException($"{name}: secondary focus brush does not match ObFocusRingInnerBrush.");
-                var margin = item ? -3.0 : -4.0;
+                const double margin = -4.0; // items and controls share the ring geometry: a 2px gap makes focus visible by offset, not colour alone (WCAG 1.4.1)
+                var thin = control.FocusVisualSecondaryThickness;
+                if (item && (thin.Left != 0 || thin.Top != 0 || thin.Right != 0 || thin.Bottom != 0))
+                    throw new InvalidOperationException($"{name}: item tier must have no inner focus line (secondary thickness {thin.Left}).");
+                if (!item && thin.Left == 0) throw new InvalidOperationException($"{name}: control tier lost its inner focus line.");
                 var m = control.FocusVisualMargin;
                 if (m.Left != margin || m.Top != margin || m.Right != margin || m.Bottom != margin)
                     throw new InvalidOperationException($"{name}: FocusVisualMargin is {m.Left},{m.Top},{m.Right},{m.Bottom}, expected {margin} ({(item ? "item" : "control")} tier).");
+                if (m.Left > -2 || control.FocusVisualPrimaryThickness.Left < 2)
+                    throw new InvalidOperationException($"{name}: focus indicator relies on colour alone (margin {m.Left}, thickness {control.FocusVisualPrimaryThickness.Left}); need offset <= -2 and thickness >= 2.");
                 if (!control.UseSystemFocusVisuals) throw new InvalidOperationException($"{name}: UseSystemFocusVisuals is off.");
                 foreach (var surface in surfaces.Concat(FocusRing.Surfaces(elementTheme).Select(u => Windows.UI.Color.FromArgb(255, (byte)(u >> 16), (byte)(u >> 8), (byte)u))))
                 {
@@ -1315,7 +1348,7 @@ public sealed partial class MainWindow
             var dark = FocusRing.FindThemeDictionary(Application.Current.Resources, "Dark");
             if (keys.Any(key => light?.ContainsKey(key) != true || dark?.ContainsKey(key) != true))
                 throw new InvalidOperationException("Light or Dark focus dictionary is missing a key.");
-            return $"Focus visuals ({theme}): {cases.Count} controls checked, ring {ring.Color} (min {contrast:0.0}:1 on app surfaces), controls -4 / items -3, system focus visuals on, HighContrast keys present.";
+            return $"Focus visuals ({theme}): {cases.Count} controls checked, ring {ring.Color} (min {contrast:0.0}:1 on app surfaces), all margin -4 (2px gap, not colour alone), items single ring (card drops selected stroke on keyboard focus), system focus visuals on, HighContrast keys present.";
         }
         finally
         {
