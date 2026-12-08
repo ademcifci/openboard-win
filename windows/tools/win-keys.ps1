@@ -81,6 +81,17 @@ $app = $null
 $savedWidth = $null
 $savedKeysHarness = $null
 
+# Presses a button of the open confirm dialog by name.
+function Invoke-ConfirmButton([string] $name) {
+    $cond = New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+    $end = [DateTime]::Now.AddSeconds(3)
+    do { $b = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond); if (-not $b) { Start-Sleep -Milliseconds 150 } } while (-not $b -and [DateTime]::Now -lt $end)
+    if (-not $b) { throw "Dialog button '$name' not found." }
+    $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
 # FindAll throws an empty COM exception when the board rebuilds mid-walk; retry before giving up.
 function Find-AllSafe($condition) {
     for ($try = 0; ; $try++) {
@@ -612,6 +623,13 @@ function New-KbTasks() {
     Remove-KbTasks # leftovers from an earlier failed run would hide a wrong delete
     foreach ($t in "Kb A", "Kb B", "Kb C") { Add-BoardTask $t | Out-Null }
     Start-Sleep -Milliseconds 800 # let the new cards finish layout before clicking them
+}
+
+# A card added or opened in a step can leave the task panel open or edits pending, which blocks later navigation.
+function Reset-BoardState() {
+    Dismiss-Overlays
+    Dismiss-TaskPanel
+    Try-ClearUnsavedNotice
 }
 
 function Remove-KbTasks() {
@@ -1261,13 +1279,13 @@ try {
             Focus-KbCard "Kb B" | Out-Null
             Send "{DELETE}"
             if (-not (Find-TextContains "permanently" 4000)) { throw "No delete confirmation appeared." }
-            Send "{ENTER}"
+            Invoke-ConfirmButton "Delete" # Enter would cancel: the destructive dialog defaults to Close
             Start-Sleep -Milliseconds 800
             Wait-ForFocusClass "BoardCard" "Kb C" | Out-Null
         }
         finally {
             '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
-            Dismiss-Overlays
+            Reset-BoardState
             Remove-KbTasks
         }
     }
@@ -1285,13 +1303,13 @@ try {
             if (-not $item) { throw "Delete task menu item not found." }
             $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             if (-not (Find-TextContains "permanently" 4000)) { throw "No delete confirmation appeared." }
-            Send "{ENTER}"
+            Invoke-ConfirmButton "Delete" # Enter would cancel: the destructive dialog defaults to Close
             Start-Sleep -Milliseconds 800
             Wait-ForFocusClass "BoardCard" "Kb C" | Out-Null
         }
         finally {
             '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
-            Dismiss-Overlays
+            Reset-BoardState
             Remove-KbTasks
         }
     }
@@ -1308,7 +1326,7 @@ try {
             Start-Sleep -Milliseconds 800
             Wait-ForFocusClass "BoardCard" "Kb Z" | Out-Null
         }
-        finally { Remove-KbTasks }
+        finally { Reset-BoardState; Remove-KbTasks }
     }
 
     Step "Board focus: Ctrl+N focuses the new card" {
@@ -1325,7 +1343,7 @@ try {
             Start-Sleep -Milliseconds 1200
             Wait-ForFocusClass "BoardCard" "Kb N" | Out-Null
         }
-        finally { Remove-KbTasks }
+        finally { Reset-BoardState; Remove-KbTasks }
     }
 
     Step "Ctrl+backtick toggles the sidebar" {
