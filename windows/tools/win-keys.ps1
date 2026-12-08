@@ -161,9 +161,10 @@ function Ensure-Foreground() {
 
 function Ensure-BoardOpen() {
     Ensure-Foreground
-    if (-not (Find-Text "Backlog" 1500)) {
+    # The list layout has no lane named exactly "Backlog" (empty groups are hidden): its host is "Board list".
+    if (-not (Find-Text "Backlog" 1500) -and -not (Find-NameContains "Board list" 800)) {
         Send "%1"
-        if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown (expected Backlog lane)." }
+        if (-not (Find-Text "Backlog" 5000) -and -not (Find-NameContains "Board list" 1000)) { throw "Board not shown (expected Backlog lane)." }
     }
 }
 
