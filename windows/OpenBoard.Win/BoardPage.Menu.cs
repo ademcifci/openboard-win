@@ -1,6 +1,7 @@
 ﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 
 namespace OpenBoard_Win;
 
@@ -178,12 +179,17 @@ public sealed partial class BoardPage
                     return;
                 }
 
+                var origin = FocusOrigin();
                 try
                 {
                     BeginStoreMutation();
                     SelectTask(task);
                     var snapshot = await Task.Run(() => apply(text).GetAwaiter().GetResult());
-                    await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: true));
+                    await UiThread.InvokeAsync(DispatcherQueue, () =>
+                    {
+                        ExpectBoardFocus(BoardFocus.Keep, task.Id, origin: origin);
+                        ApplyBoard(snapshot, reselect: true);
+                    });
                 }
                 catch (Exception error)
                 {
@@ -203,6 +209,8 @@ public sealed partial class BoardPage
     private async Task ArchiveTaskAsync(TaskSummary task)
     {
         if (_args is null) return;
+        var origin = FocusOrigin();
+        var inPanel = Shell?.FocusInTaskPanel == true && task.Id == SelectedTaskId;
         if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
@@ -212,6 +220,7 @@ public sealed partial class BoardPage
                 StoreClient.ArchiveTask(_args.StorePath, _args.Project.Id, task.Id));
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
+                ExpectBoardFocus(BoardFocus.Leave, task.Id, fromPanel: inPanel, origin: origin);
                 Shell?.ResetInspectorDirty();
                 ClearTaskSelection();
                 ApplyBoard(snapshot, reselect: false);

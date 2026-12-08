@@ -105,6 +105,7 @@ public sealed partial class MainWindow
                 }
 
                 board = await Task.Run(() => StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+                ActiveBoardPage?.ExpectBoardFocus(BoardFocus.Show, dialog.SavedTask.Id);
                 Session.SetBoard(board);
             }
             while (dialog.CreateMore);
@@ -551,7 +552,11 @@ public sealed partial class MainWindow
             try
             {
                 var snapshot = await Task.Run(() => StoreClient.RestoreTask(_storePath, projectId, taskId));
-                if (ShellNav.ActiveProject?.Id == projectId) Session.SetBoard(snapshot);
+                if (ShellNav.ActiveProject?.Id == projectId)
+                {
+                    ActiveBoardPage?.ExpectBoardFocus(BoardFocus.Show, taskId);
+                    Session.SetBoard(snapshot);
+                }
             }
             catch (Exception error)
             {

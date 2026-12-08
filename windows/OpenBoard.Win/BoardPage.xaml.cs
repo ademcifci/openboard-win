@@ -769,12 +769,13 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         try
         {
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.SetLaneStatus(_args.StorePath, _args.Project.Id, laneId, status));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -806,12 +807,13 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         try
         {
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.MoveLane(_args.StorePath, _args.Project.Id, laneId, (uint)target));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -830,6 +832,7 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         var fallback = _board.Lanes
             .Where(item => item.Id != lane.Id)
             .OrderBy(item => item.SortOrder)
@@ -859,7 +862,7 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.DeleteLane(_args.StorePath, _args.Project.Id, lane.Id, fallback.Id));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -883,7 +886,12 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.CreateLane(_args.StorePath, _args.Project.Id, name, status));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () =>
+            {
+                var created = snapshot.Lanes.FirstOrDefault(l => _board is null || _board.Lanes.All(o => o.Id != l.Id));
+                if (created is not null) ExpectBoardFocus(BoardFocus.Show, laneId: created.Id);
+                ApplyBoard(snapshot, reselect: false);
+            });
         }
         catch (Exception error)
         {
@@ -914,6 +922,7 @@ public sealed partial class BoardPage : Page, IContentPage
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot,
         };
+        var origin = FocusOrigin();
         var result = await ShellDialogs.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary)
         {
@@ -931,7 +940,7 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.RenameLane(_args.StorePath, _args.Project.Id, lane.Id, name));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -965,6 +974,8 @@ public sealed partial class BoardPage : Page, IContentPage
     internal async Task MarkTaskDoneAsync(TaskSummary task)
     {
         if (_args is not { } args) return;
+        var origin = FocusOrigin();
+        var inPanel = Shell?.FocusInTaskPanel == true && task.Id == SelectedTaskId;
         if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
@@ -974,6 +985,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 StoreClient.MarkDone(args.StorePath, args.Project.Id, task.Id));
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
+                ExpectBoardFocus(BoardFocus.Leave, task.Id, fromPanel: inPanel, origin: origin);
                 Shell?.ResetInspectorDirty();
                 ClearTaskSelection();
                 ApplyBoard(snapshot, reselect: false);
@@ -1057,6 +1069,7 @@ public sealed partial class BoardPage : Page, IContentPage
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 ResetFilterToAll();
+                ExpectBoardFocus(BoardFocus.Show, dialog.RestoredTaskId);
                 ApplyBoard(snapshot, reselect: false);
                 var task = snapshot.Tasks.FirstOrDefault(task => task.Id == dialog.RestoredTaskId);
                 if (task is not null)

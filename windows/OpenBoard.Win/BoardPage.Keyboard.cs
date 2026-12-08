@@ -53,22 +53,28 @@ public sealed partial class BoardPage
     // A command's wish for where focus goes after the next rebuild, honoured even when focus was off the board.
     private (BoardFocusRequest Req, FocusState State, long Until)? _pending;
 
-    internal void ExpectBoardFocus(BoardFocus kind, string? taskId = null, string? laneId = null, bool fromPanel = false)
+    /// <summary>origin: where focus was at the start of the command (see FocusOrigin); the current focus is unreliable behind a dialog.</summary>
+    internal void ExpectBoardFocus(BoardFocus kind, string? taskId = null, string? laneId = null, bool fromPanel = false, BoardFocusRequest? origin = null)
     {
-        (string?, string?, BoardPos)? origin = null;
+        (string?, string?, BoardPos)? from = null;
         var state = FocusState.Programmatic;
-        if (TryFocusedPos(out var pos, out var onInner))
+        if (origin is { } given)
         {
-            origin = (NavIds(pos).LaneId, NavIds(pos).TaskId, pos);
+            from = (given.LaneId, given.TaskId, given.Pos);
+            state = _originState;
+        }
+        else if (TryFocusedPos(out var pos, out var onInner))
+        {
+            from = (NavIds(pos).LaneId, NavIds(pos).TaskId, pos);
             var own = (onInner ? _navItems[pos].Inner! : _navItems[pos].Item).FocusState;
             if (own != FocusState.Unfocused) state = own;
         }
         else if (fromPanel && taskId is not null && PosOf(taskId) is { } at)
         {
-            origin = (NavIds(at).LaneId, taskId, at);
+            from = (NavIds(at).LaneId, taskId, at);
         }
 
-        if (BoardNav.Plan(kind, taskId, laneId, origin) is not { } req) return;
+        if (BoardNav.Plan(kind, taskId, laneId, from) is not { } req) return;
         if (kind == BoardFocus.Show || fromPanel) state = FocusState.Keyboard;
         _pending = (req, state, Environment.TickCount64 + 2000);
     }
@@ -78,8 +84,16 @@ public sealed partial class BoardPage
         if (_pending is { } p) _pending = (p.Req, p.State, 0);
     }
 
-    internal BoardFocusRequest? FocusOrigin() =>
-        TryFocusedPos(out var pos, out _) ? new BoardFocusRequest(BoardFocus.Keep, NavIds(pos).LaneId, NavIds(pos).TaskId, pos) : null;
+    // shortcut: one remembered state, so two overlapping commands share the latest; fine for one user.
+    private FocusState _originState = FocusState.Programmatic;
+
+    internal BoardFocusRequest? FocusOrigin()
+    {
+        if (!TryFocusedPos(out var pos, out var onInner)) return null;
+        var own = (onInner ? _navItems[pos].Inner! : _navItems[pos].Item).FocusState;
+        _originState = own != FocusState.Unfocused ? own : FocusState.Programmatic;
+        return new BoardFocusRequest(BoardFocus.Keep, NavIds(pos).LaneId, NavIds(pos).TaskId, pos);
+    }
 
     internal void ReturnFocusIfLost(BoardFocusRequest origin)
     {
