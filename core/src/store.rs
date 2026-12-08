@@ -200,7 +200,7 @@ impl ProjectStore {
     /// Opens or creates the store at `path`, applying schema migrations. Pass `:memory:` for a throwaway store.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, CoreError> {
-        let connection = if path == IN_MEMORY {
+        let mut connection = if path == IN_MEMORY {
             Connection::open_in_memory()?
         } else {
             if let Some(parent) = Path::new(&path).parent() {
@@ -208,6 +208,10 @@ impl ProjectStore {
             }
             Connection::open(&path)?
         };
+        // Transactions here read then write. A deferred one that has read cannot wait for another writer: SQLite
+        // fails its upgrade at once with "database is locked", ignoring busy_timeout. Taking the write lock at
+        // BEGIN lets busy_timeout apply.
+        connection.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         db::prepare(&connection)?;
         Ok(Arc::new(Self { connection: Mutex::new(connection), path }))
     }
@@ -1290,6 +1294,28 @@ mod tests {
         let project = reopened.projects(false).unwrap().remove(0);
         assert_eq!(reopened.tasks(project.id).unwrap(), vec![task]);
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_waits_for_another_connections_write_instead_of_failing() {
+        let dir = std::env::temp_dir().join(format!("openboard-test-{}", db::new_id()));
+        let path = dir.join("store.sqlite").to_string_lossy().into_owned();
+        let store = ProjectStore::open(path.clone()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo).id;
+        // Another connection (the app's other call, or the `openboard` command) holds the write lock briefly.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE; UPDATE project SET notes = 'busy';").unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        // A deferred transaction reads first, and its later upgrade to a writer fails at once with
+        // "database is locked" without waiting out busy_timeout.
+        store.create_task(todo, "Draft".into(), true).unwrap();
+        holder.join().unwrap();
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
