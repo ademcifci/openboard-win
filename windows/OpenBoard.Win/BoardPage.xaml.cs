@@ -678,6 +678,8 @@ public sealed partial class BoardPage : Page, IContentPage
                 nameBox.Text = string.Empty;
                 formCard!.Visibility = Visibility.Collapsed;
                 reveal!.Visibility = Visibility.Visible;
+                reveal.UpdateLayout();
+                reveal.Focus(FocusState.Keyboard); // Esc puts focus back on "Add lane"
             }
         };
         form.Children.Add(nameBox);

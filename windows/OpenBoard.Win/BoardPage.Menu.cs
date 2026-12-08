@@ -21,14 +21,36 @@ public sealed partial class BoardPage
             CornerRadius = new CornerRadius(14),
             Foreground = TryBrush("OpenBoardMutedBrush"),
             Opacity = 0.7,
-            Flyout = BuildTaskMenu(task),
         };
+        var flyout = BuildTaskMenu(task);
+        button.Flyout = flyout;
         ToolTipService.SetToolTip(button, "Task actions");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Task actions");
         button.PointerEntered += (_, _) => button.Opacity = 1;
         button.PointerExited += (_, _) => button.Opacity = 0.7;
-        // Selecting the card first makes the menu's actions apply to it and shows it in the panel.
-        button.Click += (_, _) => SelectTask(task);
+        // Opened from the keyboard, the menu must not select the card (that opens the panel and steals focus),
+        // and Esc puts focus back on this button. The menu's actions use the card's own task.
+        var byKeyboard = false;
+        var acted = false;
+        void Hook(IEnumerable<MenuFlyoutItemBase> items)
+        {
+            foreach (var i in items)
+            {
+                if (i is MenuFlyoutSubItem sub) Hook(sub.Items);
+                else if (i is MenuFlyoutItem mi) mi.Click += (_, _) => acted = true;
+            }
+        }
+        Hook(flyout.Items);
+        button.Click += (_, _) =>
+        {
+            byKeyboard = button.FocusState == FocusState.Keyboard;
+            acted = false;
+            if (!byKeyboard) SelectTask(task);
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (byKeyboard && !acted) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => button.Focus(FocusState.Keyboard));
+        };
         return button;
     }
 

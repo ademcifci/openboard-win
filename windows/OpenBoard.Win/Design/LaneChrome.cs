@@ -33,6 +33,8 @@ public static class LaneChrome
                 box.Text = string.Empty;
                 box.Visibility = Visibility.Collapsed;
                 add!.Visibility = Visibility.Visible;
+                add.UpdateLayout();
+                add.Focus(FocusState.Keyboard); // Esc puts focus back on the button that opened the composer
             }
         };
         add = new Button

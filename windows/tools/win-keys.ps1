@@ -1195,6 +1195,24 @@ try {
         finally { Remove-KbTasks }
     }
 
+    Step "Board keyboard: the ... button opens its menu from the keyboard and Esc returns to it" {
+        New-KbTasks
+        try {
+            Focus-KbCard "Kb A" | Out-Null
+            Send "{TAB}"
+            Wait-ForFocusClass "" "Task actions" | Out-Null
+            foreach ($key in "{ENTER}", " ") {
+                Send $key
+                if (-not (Find-Text "Mark done" 2500)) { throw "The menu did not open on '$key'." }
+                if (Find-NameContains "Close task panel" 600) { throw "Opening the menu from the keyboard opened the task panel." }
+                Send "{ESC}"
+                Start-Sleep -Milliseconds 400
+                Wait-ForFocusClass "" "Task actions" | Out-Null
+            }
+        }
+        finally { Remove-KbTasks }
+    }
+
     Step "Board keyboard: Enter opens the task and focus returns on close" {
         New-KbTasks
         try {
