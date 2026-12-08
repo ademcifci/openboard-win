@@ -637,6 +637,20 @@ function Remove-KbTasks() {
         & $script:cli --store $script:store delete $t.id --yes | Out-Null
     }
 }
+# List layout: Down in reading order until a row whose name contains the title (Home first). Throws if none is reached.
+function Focus-ListRow([string] $title) {
+    Enter-Board
+    Send "{HOME}"
+    Start-Sleep -Milliseconds 150
+    for ($i = 0; $i -lt 40; $i++) {
+        $f = Get-FocusedInfo
+        if ($f.ClassName -eq "BoardCard" -and $f.Name -like "*, *$title*") { return $f }
+        Send "{DOWN}"
+        Start-Sleep -Milliseconds 100
+    }
+    throw "List row '$title' not reached by keyboard."
+}
+
 
 function Invoke-DuePreset([string] $cardTitle, [string] $presetButtonName, [string] $expectedYmd, [string] $taskId) {
     Ensure-BoardOpen
@@ -1344,6 +1358,61 @@ try {
             Wait-ForFocusClass "BoardCard" "Kb N" | Out-Null
         }
         finally { Reset-BoardState; Remove-KbTasks }
+    }
+
+    Step "List keyboard: Tab enters once, arrows move without selecting, Enter opens and focus returns" {
+        Ensure-BoardOpen
+        New-KbTasks
+        try {
+            Invoke-Palette "layout-list" "Show work items as list"
+            Test-BoardListLayout $true
+            $row = Focus-ListRow "Kb A"
+            if (Find-NameContains "Close task panel" 600) { throw "Arrow navigation in the list opened the task panel." }
+            Send "{DOWN}"
+            $next = Wait-ForFocusClass "BoardCard" ""
+            if ($next.Name -eq $row.Name) { throw "Down did not move to the next row." }
+            if (Find-NameContains "Close task panel" 600) { throw "Moving to the next row opened the task panel." }
+            Send "{UP}"
+            $f = Wait-ForFocusClass "BoardCard" ""
+            if ($f.Name -ne $row.Name) { throw "Up returned to '$($f.Name)', expected '$($row.Name)'." }
+            Send "{ENTER}"
+            Wait-ForTitleField
+            Dismiss-TaskPanel
+            $f = Wait-ForFocusClass "BoardCard" ""
+            if ($f.Name -ne $row.Name) { throw "Focus returned to '$($f.Name)', expected '$($row.Name)'." }
+            Send "{ESC}"
+            Wait-ForFocusClass "BoardLane" "" | Out-Null
+        }
+        finally {
+            try { Reset-BoardState } catch { }
+            try { Invoke-Palette "layout-kanban" "Show work items as Kanban" } catch { }
+            Reset-BoardState
+            Remove-KbTasks
+        }
+    }
+
+    Step "List focus: deleting a row with the confirm dialog moves focus to the next row" {
+        $confirmPath = Join-Path $root "OpenBoard\preferences.json"
+        Ensure-BoardOpen
+        New-KbTasks
+        try {
+            '{"ConfirmDeletes":true}' | Set-Content -Encoding utf8 $confirmPath
+            Invoke-Palette "layout-list" "Show work items as list"
+            Test-BoardListLayout $true
+            Focus-ListRow "Kb B" | Out-Null
+            Send "{DELETE}"
+            if (-not (Find-TextContains "permanently" 4000)) { throw "No delete confirmation appeared." }
+            Invoke-ConfirmButton "Delete" # Enter would cancel: the destructive dialog defaults to Close
+            Start-Sleep -Milliseconds 800
+            Wait-ForFocusClass "BoardCard" "Kb C" | Out-Null
+        }
+        finally {
+            '{"ConfirmDeletes":false}' | Set-Content -Encoding utf8 $confirmPath
+            try { Reset-BoardState } catch { }
+            try { Invoke-Palette "layout-kanban" "Show work items as Kanban" } catch { }
+            Reset-BoardState
+            Remove-KbTasks
+        }
     }
 
     Step "Ctrl+backtick toggles the sidebar" {
