@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -25,6 +25,7 @@ public sealed partial class BoardFocusItem : ContentControl
     {
         IsTabStop = false;
         UseSystemFocusVisuals = true;
+        FocusVisualMargin = new Thickness(-3); // ITEM tier: 1px gap, see ControlStyles.xaml
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Padding = new Thickness(0);

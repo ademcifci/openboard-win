@@ -110,7 +110,7 @@ public sealed partial class BoardPage
         WireTaskCardInteractions(border, task);
         StyleTaskCard(border, task.Id == _highlightedTaskId);
         ToolTipService.SetToolTip(border, $"{task.Label(_args!.Project.Key)} — {task.Title}");
-        var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = border.CornerRadius, FocusVisualMargin = new Thickness(0) };
+        var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = border.CornerRadius };
         AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
             LabelNamesForTask(task)));

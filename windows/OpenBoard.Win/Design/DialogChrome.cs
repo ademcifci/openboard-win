@@ -282,7 +282,7 @@ internal static class DialogChrome
         new()
         {
             MaxHeight = maxHeight,
-            Padding = new Thickness(0, 0, 12, 0),
+            Padding = new Thickness(4, 4, 12, 4), // 4px so the control focus ring (-4) is not clipped by the viewport
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -491,5 +491,17 @@ internal static class DialogChrome
     {
         var surface = ObTheme.Brush(ObTheme.DialogSurface(theme));
         dialog.Background = surface;
+        SetButtonFocusMargin(dialog);
+    }
+
+    // Dialog footer buttons come from the ContentDialog template, so the implicit Button style never reaches them: CONTROLS tier ring (-4).
+    private static void SetButtonFocusMargin(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is Button { Name: "PrimaryButton" or "SecondaryButton" or "CloseButton" } button) button.FocusVisualMargin = new Thickness(-4);
+            else SetButtonFocusMargin(child);
+        }
     }
 }

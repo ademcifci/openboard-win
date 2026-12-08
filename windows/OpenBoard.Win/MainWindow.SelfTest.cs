@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -126,6 +126,7 @@ public sealed partial class MainWindow
                     var moduleResult = await CheckNewModuleCommandAsync();
                     var settingsResult = await CheckSidebarPreferenceAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
+                    var focusVisualResult = await CheckFocusVisualsAsync();
                     var dirtyNavResult = await CheckDirtyInspectorNavAsync();
                     var cardMenuResult = await CheckCardMenuWithDirtyInspectorAsync();
                     await CaptureSelfTestViewAsync("modules");
@@ -135,7 +136,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -1186,16 +1187,145 @@ public sealed partial class MainWindow
         }
     }
 
+    // Composites a translucent foreground over the background, then defers to the shared WCAG helper.
     private static double Contrast(Windows.UI.Color foreground, Windows.UI.Color background)
     {
-        var alpha = foreground.A / 255.0;
-        static double Linear(double value) => value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
-        static double Luminance(double r, double g, double b) => 0.2126 * Linear(r) + 0.7152 * Linear(g) + 0.0722 * Linear(b);
-        var back = Luminance(background.R / 255.0, background.G / 255.0, background.B / 255.0);
-        var front = Luminance((foreground.R * alpha + background.R * (1 - alpha)) / 255.0,
-            (foreground.G * alpha + background.G * (1 - alpha)) / 255.0,
-            (foreground.B * alpha + background.B * (1 - alpha)) / 255.0);
-        return (Math.Max(front, back) + 0.05) / (Math.Min(front, back) + 0.05);
+        var flat = FocusRing.Over(foreground, background);
+        return OpenBoard.Shell.Contrast.Ratio(flat.R, flat.G, flat.B, background.R, background.G, background.B);
+    }
+
+    /// <summary>Focus ring tokens as the controls resolve them at runtime: accent ring, no black/white, 3:1 on its surface, tier margin.</summary>
+    private async Task<string> CheckFocusVisualsAsync()
+    {
+        var project = _projects[0];
+        await UiThread.InvokeAsync(DispatcherQueue, () => OpenProject(project, tab: ProjectPageTab.Board));
+        BoardPage? page = null;
+        for (var attempt = 0; attempt < 40 && page is null; attempt++)
+        {
+            await Task.Delay(150);
+            if (TryGetBoardPage(out var found) && found is { HasLoadedBoard: true }) page = found;
+        }
+        if (page is null) throw new InvalidOperationException("No board page for the focus visuals check.");
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var title = "FV " + Guid.NewGuid().ToString("N")[..6];
+        board = await Task.Run(() => StoreClient.CreateTask(_storePath, board.Lanes[0].Id, title));
+        var createdId = board.Tasks.Single(task => task.Title == title).Id;
+        Session.SetBoard(board);
+        Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+        await Task.Delay(500);
+        var theme = RootGrid.ActualTheme;
+        var shell = ObTheme.ShellBase(theme);
+        var ring = FocusRing.RingBrush(theme) ?? throw new InvalidOperationException("ObFocusRingBrush is missing.");
+        var host = new Grid { Background = ObTheme.Brush(shell), RequestedTheme = theme, IsHitTestVisible = false };
+        Grid.SetRowSpan(host, 10);
+        Grid.SetColumnSpan(host, 10);
+        var stack = new StackPanel { Spacing = 8, Margin = new Thickness(20) };
+        host.Children.Add(stack);
+        var picker = PropertyPicker.Choice("Probe", [("A", "a", () => null)], "a");
+        var tab = new ToggleButton { Content = "Tab", Style = (Style)Application.Current.Resources["InspectorTabStyle"] };
+        Control[] added =
+        [
+            new Button { Content = "Subtle", Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"] },
+            new Button { Content = "Toolbar", Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"] },
+            new Button { Content = "Accent", Style = (Style)Application.Current.Resources["ObAccentButtonStyle"] },
+            tab, new ComboBox { Items = { "One" }, SelectedIndex = 0, Style = (Style)Application.Current.Resources["OpenBoardFieldComboStyle"] }, picker.Button,
+        ];
+        foreach (var control in added) stack.Children.Add(control);
+        RootGrid.Children.Add(host);
+        var palette = new CommandPaletteDialog(_storePath, true) { XamlRoot = Content.XamlRoot };
+        Task? paletteShowing = null;
+        try
+        {
+            host.UpdateLayout();
+            await Task.Delay(100);
+            var laneSurface = FocusRing.Over(ObTheme.LaneColor(theme), shell);
+            var cardSurface = ObTheme.CardFill(theme);
+            var sidebarProject = ShellNav.ActiveProject ?? _projects[0];
+            var sidebarStops = ObChrome.SidebarBackground(sidebarProject, theme).GradientStops.Select(stop => stop.Color).ToList();
+            // (name, control, item tier, surface colours it sits on)
+            var cases = new List<(string Name, Control Control, bool Item, Windows.UI.Color[] Surfaces)>
+            {
+                ("subtle", added[0], false, [shell]), ("toolbar", added[1], false, [shell]), ("accent", added[2], false, [shell]),
+                ("inspector tab", tab, false, [shell]),
+                ("combo box", added[4], false, [shell]), ("drop-down button", picker.Button, false, [shell]),
+            };
+            var card = Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard)
+                ?? throw new InvalidOperationException("No board card to check.");
+            var lane = Descendants(RootFrame).OfType<BoardFocusItem>().First(item => !item.IsCard);
+            cases.Add(("board card", card, true, [cardSurface]));
+            cases.Add(("lane header", lane, true, [laneSurface]));
+            if (Descendants(SidebarProjects).OfType<ListViewItem>().FirstOrDefault() is { } projectRow)
+                cases.Add(("sidebar project row", projectRow, true, sidebarStops.ToArray()));
+            if (Descendants(SidebarNavList).OfType<Button>().FirstOrDefault() is { } navButton)
+                cases.Add(("sidebar nav button", navButton, false, sidebarStops.ToArray()));
+
+            // The real command palette: its result rows (items) and the dialog's own Run button (control).
+            var opened = new TaskCompletionSource();
+            palette.Opened += (_, _) => opened.TrySetResult();
+            paletteShowing = ShellDialogs.ShowAsync(palette);
+            if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task) throw new InvalidOperationException("Palette did not open.");
+            await Task.Delay(700);
+            var popupTrees = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Select(popup => popup.Child).Where(child => child is not null).SelectMany(child => Descendants(child).Prepend(child)).ToList();
+            var paletteRow = popupTrees.OfType<ListViewItem>().FirstOrDefault(item => item.ActualHeight > 0) ?? throw new InvalidOperationException("No palette row to check.");
+            var runButton = popupTrees.OfType<Button>().FirstOrDefault(button => button.Name == "PrimaryButton") ?? throw new InvalidOperationException("No dialog button to check.");
+            cases.Add(("palette row", paletteRow, true, [shell]));
+            cases.Add(("dialog button", runButton, false, [shell]));
+
+            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            await Task.Delay(500);
+            if (Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost") is { } listHost
+                && Descendants(listHost).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard) is { } row)
+                cases.Add(("list row", row, true, [cardSurface]));
+            else throw new InvalidOperationException("No list row to check.");
+
+            var plain = new[] { Windows.UI.Color.FromArgb(255, 0, 0, 0), Windows.UI.Color.FromArgb(255, 255, 255, 255) };
+            foreach (var (name, control, item, surfaces) in cases)
+            {
+                var elementTheme = control.ActualTheme;
+                var expected = (FocusRing.RingBrush(elementTheme) ?? throw new InvalidOperationException("No ring brush.")).Color;
+                if (control.FocusVisualPrimaryBrush is not SolidColorBrush primary)
+                    throw new InvalidOperationException($"{name}: FocusVisualPrimaryBrush is {control.FocusVisualPrimaryBrush?.GetType().Name ?? "null"}, not a SolidColorBrush.");
+                if (primary.Color != expected)
+                    throw new InvalidOperationException($"{name}: focus ring {primary.Color} is not ObFocusRingBrush {expected}.");
+                if (plain.Any(c => c.R == primary.Color.R && c.G == primary.Color.G && c.B == primary.Color.B) || primary.Color.A != 255)
+                    throw new InvalidOperationException($"{name}: focus ring {primary.Color} is black, white or translucent (the Fluent default).");
+                if (control.FocusVisualSecondaryBrush is not SolidColorBrush secondary || secondary.Color != FocusRing.RingBrushInner(elementTheme))
+                    throw new InvalidOperationException($"{name}: secondary focus brush does not match ObFocusRingInnerBrush.");
+                var margin = item ? -3.0 : -4.0;
+                var m = control.FocusVisualMargin;
+                if (m.Left != margin || m.Top != margin || m.Right != margin || m.Bottom != margin)
+                    throw new InvalidOperationException($"{name}: FocusVisualMargin is {m.Left},{m.Top},{m.Right},{m.Bottom}, expected {margin} ({(item ? "item" : "control")} tier).");
+                if (!control.UseSystemFocusVisuals) throw new InvalidOperationException($"{name}: UseSystemFocusVisuals is off.");
+                foreach (var surface in surfaces.Concat(FocusRing.Surfaces(elementTheme).Select(u => Windows.UI.Color.FromArgb(255, (byte)(u >> 16), (byte)(u >> 8), (byte)u))))
+                {
+                    var ratio = OpenBoard.Shell.Contrast.Ratio(primary.Color.R, primary.Color.G, primary.Color.B, surface.R, surface.G, surface.B);
+                    if (ratio < 3.0) throw new InvalidOperationException($"{name}: focus ring {primary.Color} is {ratio:0.00}:1 on {surface}, under 3:1.");
+                }
+            }
+
+            var contrast = FocusRing.Surfaces(theme).Min(u => OpenBoard.Shell.Contrast.Ratio(FocusRing.Pack(ring.Color), u));
+            string[] keys = ["ObFocusRingBrush", "ObFocusRingInnerBrush", "SystemControlFocusVisualPrimaryBrush", "SystemControlFocusVisualSecondaryBrush",
+                "ListViewItemFocusVisualPrimaryBrush", "ListViewItemFocusVisualSecondaryBrush", "GridViewItemFocusVisualPrimaryBrush",
+                "GridViewItemFocusVisualSecondaryBrush", "CalendarViewFocusVisualPrimaryBrush", "CalendarViewFocusVisualSecondaryBrush"];
+            var hc = FocusRing.FindThemeDictionary(Application.Current.Resources, "HighContrast")
+                ?? throw new InvalidOperationException("HighContrast focus dictionary is missing.");
+            var missing = keys.Where(key => !hc.ContainsKey(key)).ToList();
+            if (missing.Count > 0) throw new InvalidOperationException("HighContrast focus keys missing: " + string.Join(", ", missing));
+            var light = FocusRing.FindThemeDictionary(Application.Current.Resources, "Light");
+            var dark = FocusRing.FindThemeDictionary(Application.Current.Resources, "Dark");
+            if (keys.Any(key => light?.ContainsKey(key) != true || dark?.ContainsKey(key) != true))
+                throw new InvalidOperationException("Light or Dark focus dictionary is missing a key.");
+            return $"Focus visuals ({theme}): {cases.Count} controls checked, ring {ring.Color} (min {contrast:0.0}:1 on app surfaces), controls -4 / items -3, system focus visuals on, HighContrast keys present.";
+        }
+        finally
+        {
+            RootGrid.Children.Remove(host);
+            if (paletteShowing is not null) { palette.Hide(); await paletteShowing; }
+            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, createdId)); } catch { }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(300);
+        }
     }
 
     // Panels have no automation peers, so Narrator names come from AutomationProperties or the content; check them directly.

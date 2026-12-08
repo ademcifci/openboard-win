@@ -177,7 +177,7 @@
                         MaxHeight="260"
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="SidebarNavList" Spacing="2" />
+                        <StackPanel x:Name="SidebarNavList" Margin="4" Spacing="2" />
                     </ScrollViewer>
 
                     <StackPanel
@@ -219,12 +219,14 @@
                         x:Name="SidebarProjects"
                         Grid.Row="5"
                         Margin="0,0,0,6"
+                        Padding="3"
                         IsItemClickEnabled="True"
                         ItemClick="OnSidebarProjectItemClick"
                         SelectionChanged="OnSidebarProjectSelectionChanged"
                         SelectionMode="Single">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
+                                <Setter Property="FocusVisualMargin" Value="-3" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
                                 <Setter Property="Margin" Value="0" />

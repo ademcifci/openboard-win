@@ -2,6 +2,49 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <!-- Focus ring: one source of truth per theme. The leaf keys (generic.xaml aliases the parents with StaticResource,
+         so only leaves reach controls) alias ObFocusRingBrush / ObFocusRingInnerBrush. FocusRing.Apply (code) only
+         changes the Color of ObFocusRingBrush when a user's accent is under 3:1 on an app surface.
+         Geometry: CONTROLS use FocusVisualMargin -4 (2px gap), ITEMS (cards, rows, lane headers, list items) -3 (1px gap). -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+            <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#FFFFFF" />
+            <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemAccentColorLight2}" />
+            <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="#242329" />
+            <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ObFocusRingBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ObFocusRingInnerBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="ListViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="GridViewItemFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualPrimaryBrush" ResourceKey="ObFocusRingBrush" />
+            <StaticResource x:Key="CalendarViewFocusVisualSecondaryBrush" ResourceKey="ObFocusRingInnerBrush" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
     <SolidColorBrush x:Key="OpenBoardCardSurfaceBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="OpenBoardCardBorderBrush" Color="#33111222" />
     <SolidColorBrush x:Key="SidebarHoverBrush" Color="#40FFFFFF" />
@@ -13,6 +56,7 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-4" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -162,6 +206,7 @@
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{StaticResource OpenBoardPageTextBrush}" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-4" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -254,5 +299,15 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="CornerRadius" Value="12" />
+    </Style>
+
+    <!-- Implicit styles: ring margin only, everything else stays the Fluent default.
+         ComboBox, DropDownButton and ListViewItem implicit styles (BasedOn Default*) crash at measure in WinAppSDK 2.7, so those get -4 / -3
+         from OpenBoardFieldComboStyle, PropertyPicker, the sidebar item container style and the palette row code. -->
+    <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="FocusVisualMargin" Value="-4" />
+    </Style>
+    <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+        <Setter Property="FocusVisualMargin" Value="-4" />
     </Style>
 </ResourceDictionary>

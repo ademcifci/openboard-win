@@ -166,6 +166,7 @@
                             </StackPanel>
                             <DropDownButton
                                 x:Name="DueButton"
+                                FocusVisualMargin="-4"
                                 Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Left"

@@ -455,7 +455,7 @@ public sealed partial class BoardPage
         border.PointerExited += (_, _) =>
             StyleTaskCard(border, task.Id == _highlightedTaskId);
         WireTaskCardInteractions(border, task);
-        var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner), FocusVisualMargin = new Thickness(0) };
+        var item = new BoardFocusItem { Content = border, LaneId = task.LaneId, TaskId = task.Id, Inner = menuButton, CornerRadius = new CornerRadius((int)BoardMetrics.CardCorner) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
             LabelNamesForTask(task)));

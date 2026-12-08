@@ -540,7 +540,7 @@ public sealed partial class BoardPage : Page, IContentPage
             header.Children.Add(menuButton);
             var laneCopy = lane;
             menuButton.IsTabStop = false;
-            var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin };
+            var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin, CornerRadius = new CornerRadius(8) };
             header.Margin = new Thickness(0);
             AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
             AutomationProperties.SetPositionInSet(headerItem, laneIndex + 1);
@@ -1333,7 +1333,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 Foreground = TryBrush("OpenBoardMutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = laneHeader.Margin, FocusVisualMargin = new Thickness(0) };
+            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = laneHeader.Margin, CornerRadius = new CornerRadius(8) };
             laneHeader.Margin = new Thickness(0);
             AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
             AutomationProperties.SetPositionInSet(headerItem, groupIndex + 1);

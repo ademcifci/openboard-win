@@ -112,6 +112,7 @@ public partial class App : Application
         }
 
         var minimized = guarded && Environment.GetCommandLineArgs().Contains(StartWithWindows.MinimizedArg);
+        Design.FocusRing.Apply();
         var shell = new MainWindow();
         _window = shell;
         WindowAppearance.ApplyFromPreferences(shell);

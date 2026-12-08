@@ -22,6 +22,7 @@
                     Style="{StaticResource OpenBoardFieldStyle}" />
                 <DropDownButton
                     x:Name="NewLabelColorButton"
+                    FocusVisualMargin="-4"
                     Grid.Column="1"
                     Width="60"
                     Height="36" />
