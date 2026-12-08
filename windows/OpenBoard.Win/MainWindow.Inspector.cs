@@ -15,12 +15,16 @@ public sealed partial class MainWindow
 {
     private string? _inspectorReturnTaskId;
 
-    private static bool IsInside(DependencyObject? element, DependencyObject host)
+    internal static bool IsInside(DependencyObject? element, DependencyObject host)
     {
         for (; element is not null; element = VisualTreeHelper.GetParent(element))
             if (ReferenceEquals(element, host)) return true;
         return false;
     }
+
+    internal bool IsInTaskPanel(DependencyObject? element) => IsInside(element, TaskPanelHost);
+
+    internal BoardPage? ActiveBoardPage => TryGetBoardPage(out var page) ? page : null;
 
     private void OnSessionChanged()
     {

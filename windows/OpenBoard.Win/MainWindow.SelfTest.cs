@@ -110,6 +110,9 @@ public sealed partial class MainWindow
                         ? await CheckFullScreenAsync() : "Full screen: skipped.";
                     var boardKeyResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
                         ? await CheckBoardKeyboardAsync() : "Board keyboard: skipped.";
+                    var boardFocusResult = Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "1320"
+                        && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
+                        ? await CheckBoardFocusMechanismAsync() : "Board focus mechanism: skipped.";
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -124,7 +127,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardFocusResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -1464,6 +1467,135 @@ public sealed partial class MainWindow
         {
             AppPreferences.OpenTaskInDialog = previousDialog;
             AppPreferences.ConfirmDeletes = previousConfirm;
+            ResetInspectorDirty();
+            Session.SelectTask(null);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
+                catch { } // already deleted by the check
+            }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+        }
+    }
+
+    /// <summary>Focus requests survive a rebuild that happens while focus is off the board, and dialogs give focus back.</summary>
+    private async Task<string> CheckBoardFocusMechanismAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the focus check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var created = new List<string>();
+        var previousDialog = AppPreferences.OpenTaskInDialog;
+        AppPreferences.OpenTaskInDialog = false;
+        Session.SelectTask(null);
+        ResetInspectorDirty();
+        try
+        {
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var lane0 = board.Lanes[0].Id;
+            var lanesHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
+            List<BoardFocusItem> Cards() => Descendants(lanesHost).OfType<BoardFocusItem>().Where(i => i.IsCard && i.LaneId == lane0).ToList();
+            BoardFocusItem? Card(string id) => Descendants(lanesHost).OfType<BoardFocusItem>().FirstOrDefault(i => i.TaskId == id);
+            object? Focused() => FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            string Describe(object? f) => $"{f?.GetType().Name} '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f as DependencyObject)}'";
+            async Task ExpectCardAsync(string id, string what)
+            {
+                for (var i = 0; i < 20 && !ReferenceEquals(Focused(), Card(id)); i++) await Task.Delay(50);
+                if (!ReferenceEquals(Focused(), Card(id))) throw new InvalidOperationException($"{what}: focus is on {Describe(Focused())}.");
+            }
+            async Task<TextBox> PanelTitleAsync(string id)
+            {
+                page.SelectTask((await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.First(t => t.Id == id));
+                for (var i = 0; i < 40; i++)
+                {
+                    await Task.Delay(100);
+                    if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
+                        && Descendants(panel).OfType<TextBox>().FirstOrDefault(b => b.Name == "InspectorTitleBox") is { } box
+                        && box.Focus(FocusState.Programmatic)) return box;
+                }
+                throw new InvalidOperationException("Task panel title box did not take focus.");
+            }
+
+            // (a) Add from a lane composer: focus lands on the new card, not the menu bar.
+            var addTitle = $"Focus add {suffix}";
+            await page.AddFromComposerForTestAsync(lane0, addTitle);
+            board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var addedId = board.Tasks.First(t => t.Title == addTitle).Id;
+            created.Add(addedId);
+            Session.SelectTask(null);
+            await Task.Delay(300);
+            var addName = Focused() is BoardFocusItem fa
+                ? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(fa).GetName() : "";
+            if (Focused() is MenuBarItem || !addName.Contains(addTitle))
+                throw new InvalidOperationException($"Add: focus is on {Describe(Focused())}.");
+
+            foreach (var name in new[] { "X", "Y", "Z" })
+            {
+                var title = $"Focus {name} {suffix}";
+                board = await Task.Run(() => StoreClient.CreateTask(_storePath, lane0, title));
+                created.Add(board.Tasks.Single(t => t.Title == title).Id);
+            }
+            Session.SetBoard(board);
+            await Task.Delay(500);
+
+            // (b) Leave armed from the panel (focus in a text box), task removed: focus goes to its successor.
+            // Only touch this check's own tasks: pick two adjacent created cards.
+            var order = Cards().Select(c => c.TaskId!).ToList();
+            var at = Enumerable.Range(0, order.Count - 1).First(i => created.Contains(order[i]) && created.Contains(order[i + 1]));
+            var (leaveId, successor) = (order[at], order[at + 1]);
+            var keeper = created.Last(id => id != leaveId && id != successor);
+            await PanelTitleAsync(keeper);
+            page.ExpectBoardFocus(BoardFocus.Leave, leaveId, fromPanel: true);
+            Session.SetBoard(await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, leaveId)));
+            page.RerenderForTest();
+            await ExpectCardAsync(successor, "Leave from the panel");
+
+            // (c) An expired request does nothing: focus stays in the panel's title box.
+            var title2 = await PanelTitleAsync(keeper);
+            page.ExpectBoardFocus(BoardFocus.Leave, successor, fromPanel: true);
+            page.ExpireBoardFocusForTest();
+            Session.SetBoard(await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, successor)));
+            page.RerenderForTest();
+            await Task.Delay(400);
+            if (!ReferenceEquals(Focused(), title2)) throw new InvalidOperationException($"Expired request moved focus to {Describe(Focused())}.");
+            Session.SelectTask(null);
+            await Task.Delay(300);
+
+            // Timing: does ContentDialog restore focus before ShowAsync returns (so before any command's render)?
+            // raw: plain ContentDialog.ShowAsync, without the ShellDialogs hook, to see what WinUI does by itself.
+            async Task<string> DialogRoundTripAsync(bool rerender, bool raw)
+            {
+                page.FocusTaskForReturn(keeper);
+                await Task.Delay(100);
+                var dialog = new ContentDialog { Title = "Focus check", Content = "Focus check", CloseButtonText = "Close", XamlRoot = RootGrid.XamlRoot };
+                var shown = raw ? dialog.ShowAsync().AsTask() : ShellDialogs.ShowAsync(dialog);
+                await Task.Delay(400);
+                if (rerender) page.RerenderForTest();
+                await Task.Delay(100);
+                dialog.Hide();
+                await shown;
+                string Where() => ReferenceEquals(Focused(), Card(keeper)) ? "card" : Describe(Focused());
+                var atReturn = Where();
+                await Task.Delay(50);
+                var soon = Where();
+                await Task.Delay(400);
+                return $"return={atReturn}, +50ms={soon}, +450ms={Where()}";
+            }
+
+            var raw = await DialogRoundTripAsync(rerender: false, raw: true);
+            var rawRebuilt = await DialogRoundTripAsync(rerender: true, raw: true);
+            var plain = await DialogRoundTripAsync(rerender: false, raw: false);
+            await ExpectCardAsync(keeper, "Dialog without rebuild");
+
+            // (d) The board rebuilt while the dialog was open: the hook brings focus back to the same task.
+            var rebuilt = await DialogRoundTripAsync(rerender: true, raw: false);
+            await ExpectCardAsync(keeper, "Dialog closed after a rebuild");
+            return $"Board focus mechanism: add focuses the new card; pending Leave lands on the successor from the panel; expired request ignored; dialog hook returns focus after a rebuild. "
+                + $"Dialog timing: raw [{raw}]; raw+rebuild [{rawRebuilt}]; hooked [{plain}]; hooked+rebuild [{rebuilt}].";
+        }
+        finally
+        {
+            AppPreferences.OpenTaskInDialog = previousDialog;
             ResetInspectorDirty();
             Session.SelectTask(null);
             foreach (var id in created)

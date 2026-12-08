@@ -50,9 +50,82 @@ public sealed partial class BoardPage
         return new NavFocus(laneId, taskId, pos, onBoard, onInner, state);
     }
 
+    // A command's wish for where focus goes after the next rebuild, honoured even when focus was off the board.
+    private (BoardFocusRequest Req, FocusState State, long Until)? _pending;
+
+    internal void ExpectBoardFocus(BoardFocus kind, string? taskId = null, string? laneId = null, bool fromPanel = false)
+    {
+        (string?, string?, BoardPos)? origin = null;
+        var state = FocusState.Programmatic;
+        if (TryFocusedPos(out var pos, out var onInner))
+        {
+            origin = (NavIds(pos).LaneId, NavIds(pos).TaskId, pos);
+            var own = (onInner ? _navItems[pos].Inner! : _navItems[pos].Item).FocusState;
+            if (own != FocusState.Unfocused) state = own;
+        }
+        else if (fromPanel && taskId is not null && PosOf(taskId) is { } at)
+        {
+            origin = (NavIds(at).LaneId, taskId, at);
+        }
+
+        if (BoardNav.Plan(kind, taskId, laneId, origin) is not { } req) return;
+        if (kind == BoardFocus.Show || fromPanel) state = FocusState.Keyboard;
+        _pending = (req, state, Environment.TickCount64 + 2000);
+    }
+
+    internal void ExpireBoardFocusForTest()
+    {
+        if (_pending is { } p) _pending = (p.Req, p.State, 0);
+    }
+
+    internal BoardFocusRequest? FocusOrigin() =>
+        TryFocusedPos(out var pos, out _) ? new BoardFocusRequest(BoardFocus.Keep, NavIds(pos).LaneId, NavIds(pos).TaskId, pos) : null;
+
+    internal void ReturnFocusIfLost(BoardFocusRequest origin)
+    {
+        if (FocusLost() && BoardNav.Resolve(_navLanes, origin) is { } to) FocusPos(to, FocusState.Programmatic);
+    }
+
+    /// <summary>Focus fell somewhere useless (nowhere, the menu bar, the window root), not to a place the user chose.</summary>
+    private bool FocusLost()
+    {
+        if (XamlRoot?.Content is not DependencyObject root || ShellDialogs.IsDialogOpen) return false;
+        var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        if (focused is null or MenuBarItem) return true;
+        if (focused is TextBox or RichEditBox or ComboBox || !MainWindow.IsInside(focused, root)) return false; // popups (flyouts) are outside root
+        return !MainWindow.IsInside(focused, LanesHost) && Shell?.IsInTaskPanel(focused) != true;
+    }
+
+    private BoardPos? PosOf(string taskId)
+    {
+        for (var lane = 0; lane < _navLanes.Count; lane++)
+        {
+            var row = _navLanes[lane].TaskIds.ToList().IndexOf(taskId);
+            if (row >= 0) return new(lane, row + 1);
+        }
+
+        return null;
+    }
+
     private void RestoreNavFocus(NavFocus saved)
     {
         var lanes = _navLanes.Select(l => (l.LaneId, l.TaskIds)).ToList();
+        if (_pending is { } pending)
+        {
+            _pending = null;
+            if (Environment.TickCount64 <= pending.Until && BoardNav.Resolve(lanes, pending.Req) is { } to && _navItems.TryGetValue(to, out var item))
+            {
+                SetRoving(to);
+                var want = pending.Req.Kind == BoardFocus.Keep && saved.OnInner && item.Inner is not null ? item.Inner : item.Item;
+                if (!want.Focus(pending.State))
+                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => want.Focus(pending.State));
+                want.StartBringIntoView();
+                // A ContentDialog closing after this render restores focus to a destroyed element; take it back once.
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { if (FocusLost()) want.Focus(pending.State); });
+                return;
+            }
+        }
+
         var pos = BoardNav.Restore(lanes, saved.LaneId, saved.TaskId, saved.Pos) ?? new BoardPos(0, 0);
         SetRoving(pos);
         if (!saved.OnBoard || !_navItems.TryGetValue(pos, out var target)) return;
@@ -82,15 +155,7 @@ public sealed partial class BoardPage
 
     internal void FocusTaskForReturn(string taskId)
     {
-        for (var lane = 0; lane < _navLanes.Count; lane++)
-        {
-            var row = _navLanes[lane].TaskIds.ToList().IndexOf(taskId);
-            if (row >= 0)
-            {
-                FocusPos(new(lane, row + 1), FocusState.Keyboard);
-                return;
-            }
-        }
+        if (PosOf(taskId) is { } pos) FocusPos(pos, FocusState.Keyboard);
     }
 
     internal TaskSummary? KeyboardFocusedTask =>
@@ -132,6 +197,20 @@ public sealed partial class BoardPage
     internal void RerenderForTest()
     {
         if (_board is not null) RenderLanes(_board);
+    }
+
+    /// <summary>Types into a lane's composer and runs the Enter path.</summary>
+    internal Task AddFromComposerForTestAsync(string laneId, string title)
+    {
+        var lane = _navLanes.FindIndex(l => l.LaneId == laneId);
+        var add = _navItems[new(lane, _navLanes[lane].TaskIds.Count + 1)].Item;
+        var box = (TextBox)((Panel)add.Parent).Children[1];
+        add.Visibility = Visibility.Collapsed;
+        box.Visibility = Visibility.Visible;
+        box.UpdateLayout();
+        box.Focus(FocusState.Keyboard);
+        box.Text = title;
+        return CreateTaskInLaneAsync(laneId, title, laneComposer: box);
     }
 
     private void OnLanesPreviewKeyDown(object sender, KeyRoutedEventArgs e)

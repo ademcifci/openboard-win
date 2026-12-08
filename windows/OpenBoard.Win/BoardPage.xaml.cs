@@ -436,11 +436,12 @@ public sealed partial class BoardPage : Page, IContentPage
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 ResetFilterToAll();
-                ApplyBoard(snapshot, reselect: false);
                 var created = snapshot.Tasks
                     .Where(task => task.LaneId == laneId)
                     .OrderByDescending(task => task.Number)
                     .FirstOrDefault();
+                if (created is not null) ExpectBoardFocus(BoardFocus.Show, created.Id);
+                ApplyBoard(snapshot, reselect: false);
                 if (created is not null)
                 {
                     SelectTask(created);
