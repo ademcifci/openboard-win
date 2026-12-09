@@ -44,7 +44,7 @@ All of these use temporary stores and preferences, never your real data.
 | --- | --- |
 | `cd ..\core; cargo test` | The shared Rust core: rules, store, export and import, the change token the app polls. |
 | `.\tools\win-smoke.ps1` | Builds, runs the CLI, then the in-app self-test (navigation, dialogs, notes, the shell layout and title bar) at several sizes in light and dark. |
-| `.\tools\win-keys.ps1 -Debug` | Real keystrokes/clicks: tabs (Ctrl+1–4), projects (Alt+1–9; Alt+2 with `-SeedTwo`), new project (Ctrl+Alt+O / palette), mark done, archive, rename, pin and new-module palette commands, list/Kanban, Ctrl+N, lane nudge, Copy ID, due presets, sidebar, dirty inspector, Delete (with and without confirmation), F2, checklist, Enter lists, CLI poll. `-Narrow` / `-SeedTwo` as documented. Leave the machine idle. |
+| `.\tools\win-keys.ps1 -Debug` | Real keystrokes/clicks: tabs (Ctrl+1–4), projects (Alt+1–9; Alt+2 and Ctrl+Alt+←/→ with `-SeedTwo`), focus after delete/add (`FOCUS.md`), F11 full screen, board and list keyboard navigation (Tab in, arrows, Enter, Tab out, Delete on the focused card), new project (Ctrl+Alt+O / palette), mark done, archive, rename, pin and new-module palette commands, list/Kanban, Ctrl+N, lane nudge, Copy ID, due presets, sidebar, dirty inspector, Delete (with and without confirmation), F2, checklist, Enter lists, CLI poll. `-Narrow` / `-SeedTwo` as documented. Leave the machine idle. |
 | `.\tools\win-mcp-smoke.ps1` | `openboard mcp` on a temp store: `initialize` and `list_projects`. |
 | `.\tools\win-corrupt-store.ps1` | Startup dialog when the SQLite file is unreadable (isolated temp data only). |
 | `.\tools\test-windows.ps1` | Core, Shell tests, PresetCheck, BackupCheck; `-Ui` (includes `win-keys`, `win-keys -SeedTwo`, MCP smoke, optional `-Narrow`), `-CorruptStore`, `-Mcp`, `-Installers` (needs `package.ps1 -Installer -Msi` first). |
@@ -127,6 +127,8 @@ Override the file with `--store` or `OPENBOARD_STORE`.
 
 ## Architecture
 
+Keyboard focus rules for board commands are in [FOCUS.md](FOCUS.md).
+
 ```text
 OpenBoard.Win (WinUI 3, C#)
     → OpenBoard.Core (P/Invoke)
@@ -145,6 +147,7 @@ it is tested.
 - **Shell:** sidebar with the project list and project dots, Mica, inset page card (toggle and inset in Settings), menu bar in the title bar, Home dashboard, a floating notice for errors and confirmations, a clear screen when the data file cannot be opened.
 - **Board:** Kanban and list, drag-move in both, lanes with "Counts as", filters, a **...** menu on every card, and a task panel with History.
 - **Notes:** Markdown with a toolbar and preview, clickable checklist boxes, Enter continues lists, fenced code with copy, links.
+- **Links:** link a work item to another one (blocks, blocked by, relates to) or to evidence (a URL or file path); a "Blocked" chip shows on cards and rows while an open item blocks them. Ctrl+Shift+L, the Task menu, the card menu or the palette adds a link; the task panel lists and removes them. The CLI and MCP have `link` and `unlink`. Not in the Mac app.
 - **Commands:** the Ctrl+K palette searches and runs task and project commands; shortcuts use Ctrl and Alt (see Settings in the app).
 - **Projects and data:** modules, labels, pins, themes, import (merge or replace), per-project export, archive, daily backups, the CLI and MCP.
 - **Releases:** an installer, an MSI and a zip, all per user.

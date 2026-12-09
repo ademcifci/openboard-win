@@ -105,6 +105,7 @@ public sealed partial class MainWindow
                 }
 
                 board = await Task.Run(() => StoreClient.LoadBoard(_storePath, ShellNav.ActiveProject.Id));
+                ActiveBoardPage?.ExpectBoardFocus(BoardFocus.Show, dialog.SavedTask.Id);
                 Session.SetBoard(board);
             }
             while (dialog.CreateMore);
@@ -309,13 +310,14 @@ public sealed partial class MainWindow
             case "tab-labels": SwitchTab(ProjectPageTab.Labels); break;
             case "layout-kanban":
             case "layout-list":
-                SwitchTab(ProjectPageTab.Board);
+                // Re-navigating rebuilds the board page and drops focus (the task panel's title box, say).
+                if (ShellNav.ActiveTab != ProjectPageTab.Board) SwitchTab(ProjectPageTab.Board);
                 Session.SetBoardDisplay(id == "layout-list", Session.BoardFilter);
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
             case "task-rename":
                 // The dialog is closing; focus the title once the panel has settled.
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, FocusSelectedTaskTitle);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () => FocusSelectedTaskTitle());
                 break;
             case "task-pin":
                 if (Session.SelectedTask is { } task && TryGetBoardPage(out var board))
@@ -324,6 +326,7 @@ public sealed partial class MainWindow
                 }
 
                 break;
+            case "task-add-link": await AddLinkAsync(); break;
             case "task-next-lane": await NudgeSelectedTaskLaneAsync(1); break;
             case "task-prev-lane": await NudgeSelectedTaskLaneAsync(-1); break;
             case "task-archive": await ArchiveSelectedTaskAsync(); break;
@@ -551,7 +554,11 @@ public sealed partial class MainWindow
             try
             {
                 var snapshot = await Task.Run(() => StoreClient.RestoreTask(_storePath, projectId, taskId));
-                if (ShellNav.ActiveProject?.Id == projectId) Session.SetBoard(snapshot);
+                if (ShellNav.ActiveProject?.Id == projectId)
+                {
+                    ActiveBoardPage?.ExpectBoardFocus(BoardFocus.Show, taskId);
+                    Session.SetBoard(snapshot);
+                }
             }
             catch (Exception error)
             {
@@ -758,6 +765,8 @@ public sealed partial class MainWindow
 
     private void OnMenuToggleSidebarClick(object sender, RoutedEventArgs e) => ToggleSidebar();
 
+    private void OnMenuFullScreenClick(object sender, RoutedEventArgs e) => ToggleFullScreen();
+
     private void OnMenuTogglePageFrameClick(object sender, RoutedEventArgs e)
     {
         TogglePageFrame();
@@ -778,13 +787,15 @@ public sealed partial class MainWindow
 
     private void OnMenuTaskRenameClick(object sender, RoutedEventArgs e) => FocusSelectedTaskTitle();
 
-    internal void FocusSelectedTaskTitle()
+    internal void FocusSelectedTaskTitle(bool selectAll = true)
     {
         if (TaskPanelFrame.Content is TaskPanelPage panel)
         {
-            panel.FocusTitleField();
+            panel.FocusTitleField(selectAll);
         }
     }
+
+    private void OnMenuTaskAddLinkClick(object sender, RoutedEventArgs e) => _ = AddLinkAsync();
 
     private void OnMenuTaskNextLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(1);
 

@@ -1,4 +1,4 @@
-# OpenBoard: Mac vs Windows parity
+﻿# OpenBoard: Mac vs Windows parity
 
 How to read this. The Windows port is not a clone of the Mac app (see `CLAUDE.md`). It follows Windows
 guidance and skips Mac-only features on purpose. This list shows where the two differ so gaps are visible.
@@ -36,7 +36,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Pins (tasks, modules) in sidebar, reorder by drag or Move up/down | yes | Same | `MainWindow.xaml.cs` (`AddSidebarPinsSection`, `AddSidebarPinRow`) | Manual only (drag not tested) |
 | Sidebar sections for modules and labels | yes | Same (setting "Show modules and labels in the sidebar") | `AppSettingsDialog.cs` | Manual only |
 | Project list (Cmd+P) | yes | Same | `ProjectPickerDialog.cs`, palette "All projects..." | Manual only |
-| Next/previous project | swipe | Windows-native (Alt+1..9; View → Next/Previous project) | `MainWindow.Dialogs.cs` (`CycleProject`) | win-keys (Alt+1, Alt+2 with `-SeedTwo`) |
+| Next/previous project | swipe | Windows-native (Alt+1..9; Ctrl+Alt+→ / ←; View → Next/Previous project). Ctrl+Tab is skipped by design: on Windows it means "next tab" | `MainWindow.Accelerators.cs` (`OnRootPreviewKeyDown`), `OpenBoard.Shell/ShellKeys.cs`, `MainWindow.Navigation.cs` (`CycleProject`) | win-keys (Alt+1, Alt+2, Ctrl+Alt+→ / ← with `-SeedTwo`); ShellKeys unit tests |
 | Open on launch option | yes | Same | `AppSettingsDialog.cs`, `AppPreferences.cs` | Manual only |
 
 ## Projects
@@ -64,10 +64,11 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Add new items to top of lane (setting) | yes | Same | `AppSettingsDialog.cs` | Manual only |
 | Due-date presets (Today, Tomorrow, In a week, In two weeks, No due date) | yes | Same (task panel button and new-task dialog) | `DuePresets.cs`, `TaskPanelPage.xaml(.cs)`, `NewTaskDialog.cs` | PresetCheck (dates); win-keys (Today, Tomorrow, In a week via CLI) |
 | Archive / restore | yes | Same | `ArchivedTasksDialog.cs`, Task menu | cargo test (core rules); win-keys (palette and card menu archive) |
-| Delete with confirmation | yes | Same (setting to skip confirm) | `MainWindow.xaml.cs` (Delete accelerator) | win-keys (confirm on and off) |
-| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `BoardPage.Drag.cs` | win-keys (F2, palette Rename task) |
-| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `BoardPage.xaml.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]) | win-keys (mark done; Ctrl+bracket lane nudge) |
+| Delete with confirmation | yes | Same (setting to skip confirm). Acts on the keyboard-focused card, otherwise the selected one | `MainWindow.xaml.cs` (Delete accelerator), `MainWindow.Tasks.cs` (`DeleteKeyAsync`) | win-keys (confirm on and off) |
+| Rename (F2, or click the selected card's title) | yes | Windows-native (moves the cursor into the task panel's title field; the card itself is not edited in place) | `MainWindow.xaml.cs` (F2), `MainWindow.Tasks.cs` (`RenameKeyAsync`), `BoardPage.Drag.cs`. F2 acts on the keyboard-focused card, otherwise the selected one | win-keys (F2, palette Rename task); win-smoke (focused card) |
+| Move to next/previous lane, mark done | yes | Same | Task menu in `MainWindow.xaml`, `MainWindow.Tasks.cs` (Ctrl+Enter, Ctrl+[ / Ctrl+]); these act on the keyboard-focused card, otherwise the selected one | win-keys (mark done; Ctrl+bracket lane nudge; Delete on the focused card); win-smoke (focused card) |
 | Copy ID (card menu and task panel) | yes | Same | `BoardPage.Menu.cs`, `TaskPanelPage.xaml` | win-keys (Copy ID on clipboard) |
+| Item links: blocks, blocked by, relates to, evidence (URL or file path); "Blocked" chip on cards and rows; Add link (Ctrl+Shift+L, Task menu, card menu, palette); Links section in the task panel. **Windows-first: the Mac app and upstream have no links** (upstream issue #28; the core part is built to be upstreamable) | no | Windows-native | `core/src/{db,store,model,transfer,agent,ffi}.rs`, `OpenBoard.Core/LinkModels.cs`, `AddLinkDialog.cs`, `TaskPanelPage.Links.cs`, `Design/TaskChrome.cs` (`CreateBlockedChip`), `BoardPage.Drag.cs`/`BoardPage.List.cs`, `OpenBoard.Shell/LinkFocus.cs`; see `FOCUS.md` | cargo test; StoreLinks, CardName and LinkFocus unit tests; win-smoke (`CheckLinksAsync`); win-mcp-smoke (`link_tasks`); win-keys (two Link steps); Narrator Manual |
 | Sub-tasks, estimates, extra fields | no | n/a | n/a | n/a |
 
 ## Board
@@ -103,7 +104,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Bold / italic shortcuts | Cmd+B / Cmd+I | Same (Ctrl+B / Ctrl+I) | `LiveMarkdownNotesControl.cs` | Manual only |
 | Headings, quote, checklist, inline code buttons | no toolbar | Windows-native | `LiveMarkdownNotesControl.cs` | Manual only |
 | Enter continues a list or quote (bullets; numbers that count up; a fresh unticked checkbox; `>`), splits an item with its marker, and ends the list on an empty item | not found in the Mac editor (`Markdown.swift`) | Windows-native (extra) | `ListContinuation.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (31 cases); win-keys (real Enter presses, saved note read back) |
-| Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped; see `next-session.md` | n/a | n/a |
+| Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped | n/a | n/a |
 | Fenced code panel with language label, copy button and syntax colors (light and dark) | yes | Same (in the preview; a regex tokenizer, fewer languages than the Mac) | `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | win-smoke (in-app self-test checks the text and that color is applied) |
 | Checklist boxes you can click (real check boxes in the preview; the click rewrites the note and autosaves) | yes | Windows-native | `MarkdownPreview.cs`, `ChecklistText.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (line rewrite); win-keys (tick a box, note saved) |
 | Links (http/https), strikethrough, horizontal rules | yes | Same | `MarkdownPreview.cs` | win-smoke (in-app self-test) |
@@ -167,9 +168,14 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Hide sidebar | Cmd+S | Windows-native (Ctrl+\) | `MainWindow.xaml.cs` (`ToggleSidebar`) | Manual only |
 | Page frame toggle | Opt+Cmd+F | Same (Ctrl+Alt+F) | `MainWindow.xaml.cs` | Manual only |
 | Manage projects | Opt+Cmd+P | Same (Ctrl+Alt+P) | `MainWindow.xaml.cs` | Manual only |
-| Delete / rename task | menu items | Windows-native (Delete, F2) | `MainWindow.xaml.cs` | win-keys |
+| Add link to task | no | Windows-native (Ctrl+Shift+L; ignored while typing or with a dialog open; acts on the focused card, else the selected one) | `MainWindow.xaml.cs`, `MainWindow.Tasks.cs` (`AddLinkKeyAsync`) | win-keys; win-smoke (`CheckLinksAsync` drives the command) |
+| Delete / rename task | menu items | Windows-native (Delete, F2; on the focused card, else the selected one) | `MainWindow.xaml.cs` | win-keys |
+| Full screen | Ctrl+Cmd+F | Windows-native (F11; View menu). Never saved as the window's size | `MainWindow.Layout.cs` (`ToggleFullScreen`) | win-keys (F11 round trip); win-smoke |
+| Focus after commands (delete, archive, done, add, lane commands go to the next/previous card, new card or header, in the list too; never the menu bar) | no | Windows-native | `OpenBoard.Shell/BoardNav.cs` (`Plan`, `Resolve`), `BoardPage.Keyboard.cs` (`ExpectBoardFocus`), `ShellDialogs.cs`; see `windows/FOCUS.md` | BoardNav unit tests; win-smoke (`CheckBoardFocusAfterCommandsAsync`, `CheckBoardListFocusAfterCommandsAsync`, `CheckBoardFocusMechanismAsync`); win-keys (four Board focus steps, one List focus step) |
+| Board keyboard navigation | no | Windows-native: Tab enters the board as one stop (a lane); Left/Right between lanes, Up/Down through cards, Enter/Space opens a card and moves focus to the panel, Tab goes to the card's `...` button then out of the board, Esc steps back. Focus is not selection. The list layout has the same model with rows and group headers as the stops: Up/Down in reading order across groups, Home/End, PageUp/PageDown between headers, Enter on a header goes to its first row, Esc on a row goes to its header, empty groups are not shown | `OpenBoard.Shell/BoardNav.cs`, `BoardPage.Keyboard.cs`, `Design/BoardFocusItem.cs` | BoardNav and RouteList unit tests; win-smoke (self-tests incl. `CheckBoardListKeyboardAsync`); win-keys (five Board keyboard steps, one List keyboard step); Narrator Manual |
+| Hover and pressed states (one shared fill in both themes and High Contrast; cards and list rows change fill only; dialog fields and combo boxes keep a single focus indicator) | no | Windows-native | `Themes/ControlStyles.xaml` (`ObHoverFillBrush`), `Design/DialogChrome.cs`, `BoardPage.Drag.cs`; see `windows/FOCUS.md` | win-smoke (`CheckFocusVisualsAsync`) |
 | Import / export | menu | Windows-native (Ctrl+Shift+I / E) | `MainWindow.xaml.cs` | win-smoke (import sample + export notice via self-test hook); picker UI Manual |
-| Next/previous tab or lane via Ctrl+[ and Ctrl+] | no | Windows-native (accelerators on OEM keys) | `MainWindow.xaml.cs` | win-keys (Ctrl+bracket lane nudge) |
+| Next/previous lane via Ctrl+[ and Ctrl+] | no | Windows-native (handled in the root preview key handler) | `MainWindow.Accelerators.cs` | win-keys (Ctrl+bracket lane nudge) |
 | Mac gestures (two-finger swipe, overscroll "+" page) | yes | Skipped by design | n/a | n/a |
 
 ## Distribution and releases
@@ -189,7 +195,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 Missing: none known. Unchecked in code: none known. Skipped on purpose: see the "Skipped by design" rows, and the
 in-place Markdown styling prototype above.
 
-Not parity, but still open (details and next steps in `next-session.md`):
+Not parity, but still open:
 
 - **Never tried by hand:** the card menu's Labels, Pin, Rename and Delete items; dragging a pinned item to reorder;
   running the palette's commands (only that they are listed is tested); the due-date presets on screen; clicking the

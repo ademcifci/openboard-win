@@ -15,6 +15,17 @@ public sealed partial class MainWindow
 {
     private string? _inspectorReturnTaskId;
 
+    internal static bool IsInside(DependencyObject? element, DependencyObject host)
+    {
+        for (; element is not null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, host)) return true;
+        return false;
+    }
+
+    internal bool IsInTaskPanel(DependencyObject? element) => IsInside(element, TaskPanelHost);
+
+    internal BoardPage? ActiveBoardPage => TryGetBoardPage(out var page) ? page : null;
+
     private void OnSessionChanged()
     {
         UpdateMenuAvailability();
@@ -24,6 +35,7 @@ public sealed partial class MainWindow
             _inspectorReturnTaskId = Session.SelectedTask?.Id;
         }
 
+        var focusInPanel = !open && IsInside(FocusManager.GetFocusedElement(RootGrid.XamlRoot) as DependencyObject, TaskPanelHost);
         TaskPanelHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         TaskPanelHost.RequestedTheme = ObTheme.PageChromeTheme(ShellNav.ActiveProject, RootGrid.ActualTheme);
         TaskPanelFrame.RequestedTheme = TaskPanelHost.RequestedTheme;
@@ -42,7 +54,8 @@ public sealed partial class MainWindow
             _inspectorReturnTaskId = null;
             if (!string.IsNullOrEmpty(returnId) && TryGetBoardPage(out var boardPage))
             {
-                boardPage.BringTaskIntoView(returnId);
+                if (focusInPanel) boardPage.FocusTaskForReturn(returnId);
+                else boardPage.BringTaskIntoView(returnId);
             }
         }
 

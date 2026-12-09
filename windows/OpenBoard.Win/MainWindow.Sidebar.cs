@@ -241,8 +241,8 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Style = (Style)Application.Current.Resources["SidebarNavRowStyle"],
-            Margin = new Thickness(0, 2, 0, 0),
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, title.TrimEnd('…'));
         button.Click += async (_, _) => await action();
         SidebarNavList.Children.Add(button);
     }
@@ -368,6 +368,7 @@ public sealed partial class MainWindow
             Padding = new Thickness(6, 4, 6, 4),
             Content = headerGrid,
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(header, title);
         header.Click += (_, _) => toggle();
         return header;
     }
@@ -537,6 +538,7 @@ public sealed partial class MainWindow
                 Children = { icon, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center } },
             },
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, title);
         row.Click += (_, _) => action();
         SidebarNavList.Children.Add(row);
     }

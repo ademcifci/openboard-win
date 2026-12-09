@@ -110,12 +110,12 @@ public static class TaskChrome
         };
     }
 
-    public static Border CreateTextChip(string text, bool muted = true)
+    public static Border CreateTextChip(string text, bool muted = true, string? glyph = null)
     {
         var brush = muted
             ? (TryBrush("OpenBoardMutedBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Gray))
             : (TryBrush("OpenBoardPageTextBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Black));
-        return CreateChip(new TextBlock
+        UIElement content = new TextBlock
         {
             Text = text,
             FontSize = 12,
@@ -124,7 +124,33 @@ public static class TaskChrome
                 : Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = brush,
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        if (glyph is not null)
+        {
+            // An icon next to the words, so the state is never carried by colour alone.
+            content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children =
+                {
+                    new FontIcon { Glyph = glyph, FontFamily = ProjectGlyph.FontFamilyResource, FontSize = 10, Foreground = brush, VerticalAlignment = VerticalAlignment.Center },
+                    content,
+                },
+            };
+        }
+
+        return CreateChip(content);
+    }
+
+    /// <summary>"Blocked" chip with a lock icon; only informs, never stops anything.</summary>
+    public static Border CreateBlockedChip(int blockers)
+    {
+        var chip = CreateTextChip("Blocked", muted: false, glyph: "");
+        var tip = $"Blocked by {blockers} open item{(blockers == 1 ? "" : "s")}";
+        ToolTipService.SetToolTip(chip, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, tip);
+        return chip;
     }
 
     public static Border CreateDueChip(string dueDate, bool done)

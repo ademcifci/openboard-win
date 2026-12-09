@@ -604,6 +604,64 @@ public static class StoreClient
             DeserializeHistory(InvokeRead(storePath, path =>
                 NativeMethods.openboard_task_history_json(path, taskIdUtf8))));
 
+    /// <summary>The task's links in both directions, oldest first.</summary>
+    public static IReadOnlyList<LinkSummary> LoadLinks(string storePath, string taskId) =>
+        WithOne(taskId, taskIdUtf8 =>
+            DeserializeLinks(InvokeRead(storePath, path =>
+                NativeMethods.openboard_task_links_json(path, taskIdUtf8))));
+
+    /// <summary>
+    /// Links <paramref name="sourceId"/> to <paramref name="target"/>: a task id for blocks and relates, a URL or
+    /// path for evidence. "Blocked by" is the same link with source and target swapped. Throws with the core's
+    /// message when refused (itself, duplicate, loop). Returns the board of <paramref name="projectId"/>.
+    /// </summary>
+    public static BoardSnapshot AddLink(
+        string storePath,
+        string projectId,
+        string sourceId,
+        LinkKind kind,
+        string target) =>
+        ChangeLink(storePath, projectId, sourceId, kind, target, NativeMethods.openboard_add_link);
+
+    /// <summary>Removes a link added with <see cref="AddLink"/>, by the same source, kind and target.</summary>
+    public static BoardSnapshot RemoveLink(
+        string storePath,
+        string projectId,
+        string sourceId,
+        LinkKind kind,
+        string target) =>
+        ChangeLink(storePath, projectId, sourceId, kind, target, NativeMethods.openboard_remove_link);
+
+    private static BoardSnapshot ChangeLink(
+        string storePath,
+        string projectId,
+        string sourceId,
+        LinkKind kind,
+        string target,
+        Func<nint, nint, nint, nint, nint, nint> call)
+    {
+        NativeUtf8.Pin(projectId, out var projectHandle);
+        NativeUtf8.Pin(sourceId, out var sourceHandle);
+        NativeUtf8.Pin(kind.ToWireName(), out var kindHandle);
+        NativeUtf8.Pin(target, out var targetHandle);
+        try
+        {
+            return DeserializeBoard(Invoke(storePath, path => call(
+                path,
+                projectHandle.AddrOfPinnedObject(),
+                sourceHandle.AddrOfPinnedObject(),
+                kindHandle.AddrOfPinnedObject(),
+                targetHandle.AddrOfPinnedObject())));
+        }
+        finally
+        {
+            targetHandle.Free();
+            kindHandle.Free();
+            sourceHandle.Free();
+            projectHandle.Free();
+        }
+    }
+
     public static BoardSnapshot SetTaskLabels(
         string storePath,
         string projectId,
@@ -829,6 +887,12 @@ public static class StoreClient
     {
         ThrowIfError(json);
         return JsonSerializer.Deserialize(json, StoreJsonContext.Default.ListPinSummary) ?? [];
+    }
+
+    private static IReadOnlyList<LinkSummary> DeserializeLinks(string json)
+    {
+        ThrowIfError(json);
+        return JsonSerializer.Deserialize(json, StoreJsonContext.Default.ListLinkSummary) ?? [];
     }
 
     private static ProjectContext DeserializeContext(string json)

@@ -13,23 +13,98 @@ namespace OpenBoard_Win;
 
 public sealed partial class MainWindow
 {
-    internal void NudgeSelectedTaskLaneFromKeyboard(int delta) => _ = NudgeSelectedTaskLaneAsync(delta);
+    internal void NudgeSelectedTaskLaneFromKeyboard(int delta) => _ = NudgeSelectedTaskLaneAsync(delta, CommandTarget());
 
-    private async Task NudgeSelectedTaskLaneAsync(int delta)
+    internal async Task DeleteKeyAsync()
     {
+        // Asks first when "Confirm before deleting tasks" is on; see DeleteSelectedTaskAsync.
+        if (!IsTyping() && !ShellDialogs.IsDialogOpen && CommandTarget() is { } t && TryGetBoardPage(out _))
+            await DeleteSelectedTaskAsync(t);
+    }
+
+    internal async Task MarkDoneKeyAsync()
+    {
+        if (!IsTyping() && !ShellDialogs.IsDialogOpen && CommandTarget() is { } t && TryGetBoardPage(out var page))
+            await page.MarkTaskDoneAsync(t);
+    }
+
+    internal async Task RenameKeyAsync()
+    {
+        if (IsTyping() || ShellDialogs.IsDialogOpen || CommandTarget() is not { } t) return;
+        if (t.Id == Session.SelectedTask?.Id)
+        {
+            if (TaskPanelFrame.Content is TaskPanelPage panel) panel.FocusTitleField();
+            return;
+        }
+
+        if (!await SelectFocusedTargetAsync(t)) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => FocusSelectedTaskTitle());
+    }
+
+    internal async Task AddLinkKeyAsync()
+    {
+        if (!IsTyping() && !ShellDialogs.IsDialogOpen && CommandTarget() is not null && TryGetBoardPage(out _))
+            await AddLinkAsync();
+    }
+
+    /// <summary>Opens Add link for <paramref name="target"/> (default: the command target); focus stays where it was.</summary>
+    internal async Task AddLinkAsync(TaskSummary? target = null)
+    {
+        var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
-        if (Session.Project is not { } project || Session.SelectedTask is not { } task || Session.Board is not { } board)
+        if (Session.Project is not { } project || (target ?? CommandTarget()) is not { } picked) return;
+        // The flush can rebuild the board; use the current copy of the task.
+        var task = Session.Board?.Tasks.FirstOrDefault(t => t.Id == picked.Id) ?? picked;
+        var dialog = new AddLinkDialog(project.StorePath, project.Project.Id, task, project.Project.Key) { XamlRoot = Content.XamlRoot };
+        if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary || dialog.Board is not { } board) return;
+        ExpectFocus(BoardFocus.Keep, task.Id, focus);
+        Session.SetBoard(board);
+        if (TaskPanelFrame.Content is TaskPanelPage panel) await panel.RefreshLinksAsync(focusNew: focus.InPanel, status: "Link added");
+    }
+
+    internal async Task OpenEditorKeyAsync()
+    {
+        if (CommandTarget() is { } t && t.Id != Session.SelectedTask?.Id && !await SelectFocusedTargetAsync(t)) return;
+        await ShowTaskEditorAsync();
+    }
+
+    // Makes the keyboard-focused card the selected task (saving the open task first); false if the switch was refused.
+    private async Task<bool> SelectFocusedTargetAsync(TaskSummary t)
+    {
+        if (!TryGetBoardPage(out var page) || !await FlushInspectorAsync()) return false;
+        page.SelectTask(t);
+        return Session.SelectedTask?.Id == t.Id;
+    }
+
+    // Focus at the start of a command: after a flush or dialog it has usually moved (to the title bar, say).
+    internal bool FocusInTaskPanel => FocusManager.GetFocusedElement(Content.XamlRoot) is DependencyObject f && IsInTaskPanel(f);
+
+    private (BoardFocusRequest? Origin, bool InPanel) CaptureFocus() => (ActiveBoardPage?.FocusOrigin(), FocusInTaskPanel);
+
+    private void ExpectFocus(BoardFocus kind, string taskId, (BoardFocusRequest? Origin, bool InPanel) c) =>
+        ActiveBoardPage?.ExpectBoardFocus(kind, taskId, fromPanel: c.InPanel && taskId == Session.SelectedTask?.Id, origin: c.Origin);
+
+    private async Task NudgeSelectedTaskLaneAsync(int delta, TaskSummary? target = null)
+    {
+        var focus = CaptureFocus();
+        if (!await FlushInspectorAsync()) return;
+        if (Session.Project is not { } project || (target ?? Session.SelectedTask) is not { } picked || Session.Board is not { } board)
         {
             return;
         }
+
+        // The flush can rebuild the board; use the current copy of the task.
+        var task = board.Tasks.FirstOrDefault(t => t.Id == picked.Id);
+        if (task is null) return;
 
         try
         {
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.NudgeLane(project.StorePath, project.Project.Id, board, task, delta));
+            ExpectFocus(BoardFocus.Keep, task.Id, focus);
             Session.SetBoard(snapshot);
             var updated = snapshot.Tasks.FirstOrDefault(t => t.Id == task.Id);
-            if (updated is not null)
+            if (updated is not null && Session.SelectedTask?.Id == task.Id)
             {
                 Session.SelectTask(updated);
             }
@@ -42,6 +117,7 @@ public sealed partial class MainWindow
 
     private async Task MarkSelectedTaskDoneAsync()
     {
+        var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task)
         {
@@ -53,6 +129,7 @@ public sealed partial class MainWindow
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.MarkDone(project.StorePath, project.Project.Id, task.Id));
             ResetInspectorDirty();
+            ExpectFocus(BoardFocus.Leave, task.Id, focus);
             Session.SetBoard(snapshot);
             Session.SelectTask(null);
         }
@@ -64,6 +141,7 @@ public sealed partial class MainWindow
 
     private async Task ArchiveSelectedTaskAsync()
     {
+        var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || Session.SelectedTask is not { } task)
         {
@@ -75,6 +153,7 @@ public sealed partial class MainWindow
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.Archive(project.StorePath, project.Project.Id, task.Id));
             ResetInspectorDirty();
+            ExpectFocus(BoardFocus.Leave, task.Id, focus);
             Session.SetBoard(snapshot);
             Session.SelectTask(null);
         }
@@ -86,6 +165,7 @@ public sealed partial class MainWindow
 
     internal async Task DeleteSelectedTaskAsync(TaskSummary? target = null)
     {
+        var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
         if (Session.Project is not { } project || (target ?? Session.SelectedTask) is not { } task)
         {
@@ -111,8 +191,9 @@ public sealed partial class MainWindow
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.Delete(project.StorePath, project.Project.Id, task.Id));
             ResetInspectorDirty();
+            ExpectFocus(BoardFocus.Leave, task.Id, focus);
             Session.SetBoard(snapshot);
-            Session.SelectTask(null);
+            if (Session.SelectedTask?.Id == task.Id) Session.SelectTask(null);
         }
         catch (Exception error)
         {

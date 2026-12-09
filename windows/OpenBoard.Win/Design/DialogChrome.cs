@@ -33,11 +33,14 @@ internal static class DialogChrome
         box.Foreground = ObTheme.Brush(ObTheme.PageText(theme));
         box.PlaceholderForeground = ObTheme.Brush(ObTheme.MutedText(theme));
         box.Background = ObTheme.Brush(ObTheme.DialogFieldFill(theme));
-        box.BorderBrush = ObTheme.Brush(ObTheme.Divider(theme));
+        box.BorderBrush = ObTheme.Brush(ObTheme.FieldBorder(theme)); // >= 3:1 at rest (WCAG 1.4.11); the fill alone is not enough
         box.Resources["TextControlBackground"] = box.Background;
+        box.Resources["TextControlBackgroundPointerOver"] = box.Background; // fields keep their fill on hover
         box.Resources["TextControlBackgroundFocused"] = box.Background;
         box.Resources["TextControlBorderBrush"] = box.BorderBrush;
-        box.Resources["TextControlBorderBrushFocused"] = box.BorderBrush;
+        box.Resources["TextControlBorderBrushPointerOver"] = box.BorderBrush;
+        box.Resources["TextControlBorderBrushFocused"] = RingBrush(theme); // the one focus indicator: accent ring token, 2px all round
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(2);
         box.Resources["TextControlForeground"] = box.Foreground;
         box.Resources["TextControlPlaceholderForeground"] = box.PlaceholderForeground;
         if (box.Tag as string == BorderlessTag)
@@ -46,12 +49,16 @@ internal static class DialogChrome
             box.Background = none;
             box.BorderBrush = none;
             box.BorderThickness = new Thickness(0);
-            foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused" })
+            foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver" })
             {
                 box.Resources[key] = none;
             }
         }
     }
+
+    /// <summary>The focus ring brush the theme resolves to (ObFocusRingBrush), so fields focus like every other control.</summary>
+    private static Brush RingBrush(ElementTheme theme) =>
+        FocusRing.RingBrush(theme) ?? ObTheme.Brush(ObTheme.PageText(theme));
 
     internal static void StyleCombo(ComboBox box) => StyleCombo(box, Theme);
 
@@ -66,13 +73,18 @@ internal static class DialogChrome
 
         box.Foreground = ObTheme.Brush(ObTheme.PageText(theme));
         box.Background = ObTheme.Brush(ObTheme.DialogFieldFill(theme));
-        box.BorderBrush = ObTheme.Brush(ObTheme.Divider(theme));
+        box.BorderBrush = ObTheme.Brush(ObTheme.FieldBorder(theme));
+        // Hover/pressed use the shared fill over the field; the border never changes and WinUI's accent underline is
+        // switched off in every state, so the system focus ring (FocusVisualMargin -4) is the only focus indicator.
         box.Resources["ComboBoxBackground"] = box.Background;
-        box.Resources["ComboBoxBackgroundPointerOver"] = box.Background;
-        box.Resources["ComboBoxBackgroundPressed"] = box.Background;
-        box.Resources["ComboBoxBorderBrush"] = box.BorderBrush;
-        box.Resources["ComboBoxBorderBrushPointerOver"] = box.BorderBrush;
-        box.Resources["ComboBoxBorderBrushPressed"] = box.BorderBrush;
+        box.Resources["ComboBoxBackgroundPointerOver"] = ObTheme.Brush(ObTheme.FieldFillHover(theme));
+        box.Resources["ComboBoxBackgroundPressed"] = ObTheme.Brush(ObTheme.FieldFillPressed(theme));
+        box.Resources["ComboBoxBackgroundFocused"] = box.Background;
+        box.Resources["ComboBoxBackgroundFocusedPressed"] = ObTheme.Brush(ObTheme.FieldFillPressed(theme));
+        foreach (var key in new[] { "ComboBoxBorderBrush", "ComboBoxBorderBrushPointerOver", "ComboBoxBorderBrushPressed", "ComboBoxBorderBrushFocused", "ComboBoxBorderBrushFocusedPressed" })
+        {
+            box.Resources[key] = box.BorderBrush;
+        }
         box.Resources["ComboBoxForeground"] = box.Foreground;
         var glyph = ObTheme.Brush(ObTheme.PageText(theme));
         box.Resources["ComboBoxDropDownGlyphForeground"] = glyph;
@@ -94,6 +106,7 @@ internal static class DialogChrome
         if (element is TextBox textBox && textBox.Header is not null)
         {
             var label = textBox.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(textBox, label); // the visible label moves out of the control
             textBox.Header = null;
             StyleField(textBox, theme);
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), textBox } };
@@ -102,6 +115,7 @@ internal static class DialogChrome
         if (element is ComboBox comboBox && comboBox.Header is not null)
         {
             var label = comboBox.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(comboBox, label); // the visible label moves out of the control
             comboBox.Header = null;
             StyleCombo(comboBox, theme);
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), comboBox } };
@@ -110,6 +124,7 @@ internal static class DialogChrome
         if (element is Slider slider && slider.Header is not null)
         {
             var label = slider.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, label); // the visible label moves out of the control
             slider.Header = null;
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), slider } };
         }
@@ -117,6 +132,7 @@ internal static class DialogChrome
         if (element is ToggleSwitch toggle && toggle.Header is not null)
         {
             var label = toggle.Header.ToString() ?? string.Empty;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, label); // the visible label moves out of the control
             toggle.Header = null;
             return new StackPanel { Spacing = 4, Children = { Section(label, theme), toggle } };
         }
@@ -278,7 +294,7 @@ internal static class DialogChrome
         new()
         {
             MaxHeight = maxHeight,
-            Padding = new Thickness(0, 0, 12, 0),
+            Padding = new Thickness(4, 4, 12, 4), // 4px so the control focus ring (-4) is not clipped by the viewport
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -487,5 +503,17 @@ internal static class DialogChrome
     {
         var surface = ObTheme.Brush(ObTheme.DialogSurface(theme));
         dialog.Background = surface;
+        SetButtonFocusMargin(dialog);
+    }
+
+    // Dialog footer buttons come from the ContentDialog template, so the implicit Button style never reaches them: CONTROLS tier ring (-4).
+    private static void SetButtonFocusMargin(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is Button { Name: "PrimaryButton" or "SecondaryButton" or "CloseButton" } button) button.FocusVisualMargin = new Thickness(-4);
+            else SetButtonFocusMargin(child);
+        }
     }
 }

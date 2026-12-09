@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -16,7 +16,7 @@ public sealed class PropertyPicker
     public PropertyPicker(string name, Func<FrameworkElement?> icon)
     {
         _name = name;
-        Button = new DropDownButton { Content = _content, Height = 36, HorizontalContentAlignment = HorizontalAlignment.Left,  };
+        Button = new DropDownButton { Content = _content, Height = 36, HorizontalContentAlignment = HorizontalAlignment.Left, FocusVisualMargin = new Thickness(-4) };
         var first = icon();
         if (first is not null)
         {

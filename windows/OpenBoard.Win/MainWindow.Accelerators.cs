@@ -16,10 +16,10 @@ public sealed partial class MainWindow
     private void AddShellAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
     {
         var accel = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        accel.Invoked += (_, _) =>
+        accel.Invoked += (_, args) =>
         {
+            args.Handled = true; // else one F11 press toggled full screen twice
             action();
-            return;
         };
         RootGrid.KeyboardAccelerators.Add(accel);
     }
@@ -28,27 +28,35 @@ public sealed partial class MainWindow
     private bool IsTyping() =>
         FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or RichEditBox or PasswordBox or AutoSuggestBox;
 
+    // The keyboard-focused card wins over the selected task: arrowing between cards does not select.
+    internal TaskSummary? CommandTarget() =>
+        TryGetBoardPage(out var b) && b.KeyboardFocusedTask is { } t ? t : Session.SelectedTask;
+
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (ShellDialogs.IsDialogOpen || Session.SelectedTask is null || !TryGetBoardPage(out _))
-        {
-            return;
-        }
-
-        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (!ctrl)
-        {
-            return;
-        }
+        var ctrl = Down(VirtualKey.Control);
+        var alt = Down(VirtualKey.Menu);
+        var shift = Down(VirtualKey.Shift);
+        var rightAlt = Down(VirtualKey.RightMenu);
 
-        switch (e.Key)
+        switch (ShellKeys.Route((int)e.Key, ctrl, alt, shift, rightAlt, IsTyping(), ShellDialogs.IsDialogOpen,
+                    CommandTarget() is not null && TryGetBoardPage(out _)))
         {
-            case (VirtualKey)0xDD:
+            case ShellKeyAction.NextProject:
+                e.Handled = true;
+                CycleProject(1);
+                break;
+            case ShellKeyAction.PreviousProject:
+                e.Handled = true;
+                CycleProject(-1);
+                break;
+            case ShellKeyAction.NextLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(1);
                 break;
-            case (VirtualKey)0xDB:
+            case ShellKeyAction.PreviousLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(-1);
                 break;

@@ -75,6 +75,7 @@ public sealed class IconPickerDialog : ContentDialog
                     Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
                 };
                 ToolTipService.SetToolTip(button, icon.Name);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, icon.Name);
                 button.Click += (_, _) => pick(icon.Value);
                 grid.Items.Add(button);
             }

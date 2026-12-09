@@ -39,6 +39,7 @@
                     <StackPanel
                         x:Name="ListHost"
                         AutomationProperties.Name="Board list"
+                        Margin="4"
                         Spacing="6"
                         Visibility="Collapsed" />
                 </Grid>

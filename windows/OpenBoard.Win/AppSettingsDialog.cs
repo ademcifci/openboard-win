@@ -185,12 +185,15 @@ public sealed class AppSettingsDialog : ContentDialog
                     "Ctrl+K  Search · Ctrl+Shift+P  Projects · Ctrl+0  Home\n" +
                     "Ctrl+1–4  Tabs · Alt+1–9  Jump to project\n" +
                     "Ctrl+N  New task · Ctrl+Alt+O  New project\n" +
-                    "Ctrl+Shift+I/E  Import / Export · View menu  Previous / next project\n" +
+                    "Ctrl+Shift+I/E  Import / Export · F11  Full screen\n" +
+                    "Ctrl+Alt+←/→  Previous / next project\n" +
                     "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
                     "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
                     "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
+                    "Ctrl+Shift+L  Add link to task\n" +
                     "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
-                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings"),
+                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
+                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back"),
                 DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display."),
             },
         };

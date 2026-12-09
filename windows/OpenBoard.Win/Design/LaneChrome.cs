@@ -33,6 +33,8 @@ public static class LaneChrome
                 box.Text = string.Empty;
                 box.Visibility = Visibility.Collapsed;
                 add!.Visibility = Visibility.Visible;
+                add.UpdateLayout();
+                add.Focus(FocusState.Keyboard); // Esc puts focus back on the button that opened the composer
             }
         };
         add = new Button
@@ -53,6 +55,7 @@ public static class LaneChrome
             CornerRadius = new CornerRadius(7),
             Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add work item");
         add.Click += (_, _) =>
         {
             add.Visibility = Visibility.Collapsed;

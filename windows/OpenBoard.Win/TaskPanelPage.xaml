@@ -166,6 +166,7 @@
                             </StackPanel>
                             <DropDownButton
                                 x:Name="DueButton"
+                                FocusVisualMargin="-4"
                                 Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Left"
@@ -196,6 +197,16 @@
                     <StackPanel Spacing="8">
                         <TextBlock
                             Style="{StaticResource OpenBoardSectionLabelStyle}"
+                            Text="Links"
+                            VerticalAlignment="Center" />
+                        <StackPanel x:Name="LinksHost" Spacing="4" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource ObPanelStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            Style="{StaticResource OpenBoardSectionLabelStyle}"
                             Text="Notes"
                             VerticalAlignment="Center" />
                         <StackPanel x:Name="NotesHost" />
@@ -205,6 +216,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button
                         x:Name="SaveButton"
+                        AutomationProperties.Name="Save"
                         Click="OnSaveClick"
                         Style="{StaticResource ObAccentButtonStyle}"
                         Visibility="Collapsed">
@@ -221,6 +233,7 @@
                         Style="{StaticResource BoardToolbarButtonStyle}"
                         Visibility="Collapsed" />
                     <Button
+                        AutomationProperties.Name="Mark done"
                         Click="OnDoneClick"
                         Style="{StaticResource BoardToolbarButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
@@ -228,7 +241,7 @@
                             <TextBlock Text="Mark done" />
                         </StackPanel>
                     </Button>
-                    <Button Click="OnArchiveClick" Style="{StaticResource ObSubtleButtonStyle}">
+                    <Button AutomationProperties.Name="Archive" Click="OnArchiveClick" Style="{StaticResource ObSubtleButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe66d;" FontSize="12" />
                             <TextBlock Text="Archive" />
@@ -237,6 +250,7 @@
                 </StackPanel>
                 <TextBlock
                     x:Name="PanelStatus"
+                    AutomationProperties.LiveSetting="Polite"
                     FontSize="12"
                     Foreground="{StaticResource OpenBoardMutedBrush}"
                     TextWrapping="WrapWholeWords" />

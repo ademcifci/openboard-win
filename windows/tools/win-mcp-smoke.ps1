@@ -21,6 +21,10 @@ $lines = @(
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
     '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}'
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_task","arguments":{"project":"ST","title":"Blocker"}}}'
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_task","arguments":{"project":"ST","title":"Blocked"}}}'
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"link_tasks","arguments":{"id":"ST-1","kind":"blocks","target":"ST-2"}}}'
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"link_tasks","arguments":{"id":"ST-2","kind":"blocks","target":"ST-1"}}}'
 )
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -58,8 +62,8 @@ try {
     }
 
     $responses = $stdout.Trim() -split "`n" | Where-Object { $_.Trim() }
-    if ($responses.Count -lt 2) {
-        throw "Expected at least two JSON-RPC responses; got: $stdout"
+    if ($responses.Count -lt 6) {
+        throw "Expected six JSON-RPC responses; got: $stdout"
     }
 
     $init = $responses[0] | ConvertFrom-Json
@@ -73,6 +77,16 @@ try {
     $text = $list.result.content[0].text
     if ($text -notmatch "Smoke test") {
         throw "list_projects did not mention the seeded project. text: $text"
+    }
+
+    # link_tasks: the first call links, the reverse is a loop and must be refused as a tool error.
+    $linked = $responses[4] | ConvertFrom-Json
+    if ($linked.error -or $linked.result.isError -or $linked.result.content[0].text -notmatch "ST-2") {
+        throw "link_tasks did not link ST-1 to ST-2: $($responses[4])"
+    }
+    $loop = $responses[5] | ConvertFrom-Json
+    if (-not ($loop.error -or $loop.result.isError)) {
+        throw "link_tasks accepted a blocks loop: $($responses[5])"
     }
 
     Write-Host "MCP smoke passed ($($responses.Count) responses)."

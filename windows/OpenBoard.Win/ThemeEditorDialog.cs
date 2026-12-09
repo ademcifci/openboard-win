@@ -41,6 +41,8 @@ public sealed class ThemeEditorDialog : ContentDialog
         _intensitySlider.Value = project.ThemeIntensity;
         _grainSlider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 1 };
         _grainSlider.Value = project.ThemeGrain;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_intensitySlider, "Intensity");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_grainSlider, "Grain");
 
         _sidebarMode = new ComboBox { Header = "Sidebar appearance" };
         DialogChrome.StyleCombo(_sidebarMode);

@@ -71,7 +71,16 @@ internal static class ShellDialogs
             }
         };
 
-        return await dialog.ShowAsync();
+        var board = (App.MainWindowInstance as MainWindow)?.ActiveBoardPage;
+        var origin = board?.FocusOrigin();
+        var result = await dialog.ShowAsync();
+        // Low priority so the dialog's own focus return has run; it fails if the board was rebuilt meanwhile.
+        if (board is not null && origin is { } o)
+            board.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!IsDialogOpen) board.ReturnFocusIfLost(o);
+            });
+        return result;
     }
 
     internal const string WideDialogTag = "ob-dialog-wide";

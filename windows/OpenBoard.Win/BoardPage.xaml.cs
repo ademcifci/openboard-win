@@ -1,5 +1,6 @@
 ﻿using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -42,6 +43,8 @@ public sealed partial class BoardPage : Page, IContentPage
     public BoardPage()
     {
         InitializeComponent();
+        LanesHost.PreviewKeyDown += OnLanesPreviewKeyDown;
+        ListHost.PreviewKeyDown += OnLanesPreviewKeyDown;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -96,7 +99,8 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void OnSessionBoardUpdated(BoardSnapshot board)
     {
-        if (_args is null || board.DataVersion == _lastDataVersion)
+        // Same version with a focus request waiting: the store poll can draw this board first; draw again to place focus.
+        if (_args is null || (board.DataVersion == _lastDataVersion && _pending is null))
         {
             return;
         }
@@ -174,22 +178,6 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void WireBoardShortcuts()
     {
-        var markDone = new KeyboardAccelerator
-        {
-            Key = VirtualKey.Enter,
-            Modifiers = VirtualKeyModifiers.Control,
-        };
-        markDone.Invoked += (_, _) =>
-        {
-            if (_selectedTask is not null)
-            {
-                _ = MarkTaskDoneAsync(_selectedTask);
-            }
-
-            return;
-        };
-        KeyboardAccelerators.Add(markDone);
-
         var taskNext = new KeyboardAccelerator
         {
             Key = VirtualKey.J,
@@ -244,7 +232,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             foreach (var child in stack.Children)
             {
-                if (child is Border { Tag: TaskSummary task } border && task.Id == taskId)
+                if (CardBorder(child) is { Tag: TaskSummary task } border && task.Id == taskId)
                 {
                     border.StartBringIntoView();
                     return;
@@ -450,11 +438,12 @@ public sealed partial class BoardPage : Page, IContentPage
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 ResetFilterToAll();
-                ApplyBoard(snapshot, reselect: false);
                 var created = snapshot.Tasks
                     .Where(task => task.LaneId == laneId)
                     .OrderByDescending(task => task.Number)
                     .FirstOrDefault();
+                if (created is not null) ExpectBoardFocus(BoardFocus.Show, created.Id);
+                ApplyBoard(snapshot, reselect: false);
                 if (created is not null)
                 {
                     SelectTask(created);
@@ -478,14 +467,21 @@ public sealed partial class BoardPage : Page, IContentPage
         }
     }
 
-    private void RenderLanes(BoardSnapshot board)
+    private void RenderLanes(BoardSnapshot board, NavFocus? saved = null)
     {
         ClearDragVisuals();
+        saved ??= CaptureNavFocus();
         LanesHost.Children.Clear();
         _laneStacks.Clear();
+        _navItems.Clear();
+        _navLanes.Clear();
         var laneWidth = _laneWidth;
-        foreach (var lane in BoardLanes(board))
+        var lanes = BoardLanes(board).ToList();
+        var laneCount = lanes.Count;
+        var laneIndex = -1;
+        foreach (var lane in lanes)
         {
+            laneIndex++;
             var laneTasks = VisibleTasks(board)
                 .Where(task => task.LaneId == lane.Id)
                 .OrderBy(task => task.SortOrder)
@@ -543,8 +539,16 @@ public sealed partial class BoardPage : Page, IContentPage
             Grid.SetColumn(menuButton, 1);
             header.Children.Add(menuButton);
             var laneCopy = lane;
+            menuButton.IsTabStop = false;
+            var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin, CornerRadius = new CornerRadius(8) };
+            header.Margin = new Thickness(0);
+            AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
+            AutomationProperties.SetPositionInSet(headerItem, laneIndex + 1);
+            AutomationProperties.SetSizeOfSet(headerItem, laneCount);
             header.DoubleTapped += async (_, _) => await RenameLaneAsync(laneCopy);
-            AttachLaneHeaderMenu(header, laneCopy);
+            _navItems[new(laneIndex, 0)] = (headerItem, menuButton);
+            _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
+            AttachLaneHeaderMenu(headerItem, laneCopy);
             AttachLaneHeaderMenu(menuButton, laneCopy);
             menuButton.Click += (_, _) => menuButton.ContextFlyout?.ShowAt(menuButton);
 
@@ -552,7 +556,7 @@ public sealed partial class BoardPage : Page, IContentPage
             _laneStacks[lane.Id] = taskStack;
             if (laneTasks.Count == 0)
             {
-                // Not a Border, so drag hit-testing skips it (only task cards count).
+                // Not a card (see CardBorder), so drag hit-testing skips it.
                 var placeholder = new Grid { Height = 56 };
                 placeholder.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
                 {
@@ -574,9 +578,15 @@ public sealed partial class BoardPage : Page, IContentPage
                 taskStack.Children.Add(placeholder);
             }
 
-            foreach (var task in laneTasks)
+            for (var i = 0; i < laneTasks.Count; i++)
             {
-                taskStack.Children.Add(CreateTaskCard(task));
+                var card = CreateTaskCard(laneTasks[i]);
+                var cardId = laneTasks[i].Id;
+                card.InvokeAction = () => _ = OpenTaskFromKeyboardAsync(cardId);
+                _navItems[new(laneIndex, i + 1)] = (card, card.Inner);
+                AutomationProperties.SetPositionInSet(card, i + 1);
+                AutomationProperties.SetSizeOfSet(card, laneTasks.Count);
+                taskStack.Children.Add(card);
             }
 
             var hiddenDone = HiddenDoneTaskCount(board, lane);
@@ -593,12 +603,16 @@ public sealed partial class BoardPage : Page, IContentPage
             }
 
             var laneId = lane.Id;
-            taskStack.Children.Add(LaneChrome.BuildComposer(
+            var composer = LaneChrome.BuildComposer(
                 laneId,
-                async (id, box) => await CreateTaskInLaneAsync(id, box?.Text ?? string.Empty, laneComposer: box)));
+                async (id, box) => await CreateTaskInLaneAsync(id, box?.Text ?? string.Empty, laneComposer: box));
+            var addButton = (Button)composer.Children[0];
+            addButton.IsTabStop = false;
+            _navItems[new(laneIndex, laneTasks.Count + 1)] = (addButton, null);
+            taskStack.Children.Add(composer);
 
             var laneGrid = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() } };
-            laneGrid.Children.Add(header);
+            laneGrid.Children.Add(headerItem);
             Grid.SetRow(taskStack, 1);
             laneGrid.Children.Add(taskStack);
             LanesHost.Children.Add(new Border
@@ -612,6 +626,7 @@ public sealed partial class BoardPage : Page, IContentPage
         }
 
         AppendAddLaneColumn();
+        RestoreNavFocus(saved);
     }
 
     private void AppendAddLaneColumn()
@@ -666,6 +681,8 @@ public sealed partial class BoardPage : Page, IContentPage
                 nameBox.Text = string.Empty;
                 formCard!.Visibility = Visibility.Collapsed;
                 reveal!.Visibility = Visibility.Visible;
+                reveal.UpdateLayout();
+                reveal.Focus(FocusState.Keyboard); // Esc puts focus back on "Add lane"
             }
         };
         form.Children.Add(nameBox);
@@ -696,6 +713,7 @@ public sealed partial class BoardPage : Page, IContentPage
             Padding = new Thickness(12, 8, 12, 8),
             Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reveal, "Add lane");
         reveal!.Click += (_, _) =>
         {
             reveal!.Visibility = Visibility.Collapsed;
@@ -710,6 +728,7 @@ public sealed partial class BoardPage : Page, IContentPage
     private void AttachLaneHeaderMenu(UIElement host, LaneSummary lane)
     {
         var flyout = new MenuFlyout();
+        flyout.Opening += (_, _) => RememberMenuOrigin();
         var rename = new MenuFlyoutItem { Text = "Rename…" };
         rename.Click += async (_, _) => await RenameLaneAsync(lane);
         flyout.Items.Add(rename);
@@ -753,12 +772,13 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         try
         {
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.SetLaneStatus(_args.StorePath, _args.Project.Id, laneId, status));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -790,12 +810,13 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         try
         {
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.MoveLane(_args.StorePath, _args.Project.Id, laneId, (uint)target));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -814,6 +835,7 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
+        var origin = FocusOrigin();
         var fallback = _board.Lanes
             .Where(item => item.Id != lane.Id)
             .OrderBy(item => item.SortOrder)
@@ -843,7 +865,7 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.DeleteLane(_args.StorePath, _args.Project.Id, lane.Id, fallback.Id));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -867,7 +889,12 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.CreateLane(_args.StorePath, _args.Project.Id, name, status));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () =>
+            {
+                var created = snapshot.Lanes.FirstOrDefault(l => _board is null || _board.Lanes.All(o => o.Id != l.Id));
+                if (created is not null) ExpectBoardFocus(BoardFocus.Show, laneId: created.Id);
+                ApplyBoard(snapshot, reselect: false);
+            });
         }
         catch (Exception error)
         {
@@ -898,6 +925,7 @@ public sealed partial class BoardPage : Page, IContentPage
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot,
         };
+        var origin = FocusOrigin();
         var result = await ShellDialogs.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary)
         {
@@ -915,7 +943,7 @@ public sealed partial class BoardPage : Page, IContentPage
             BeginStoreMutation();
             var snapshot = await Task.Run(() =>
                 StoreClient.RenameLane(_args.StorePath, _args.Project.Id, lane.Id, name));
-            await UiThread.InvokeAsync(DispatcherQueue, () => ApplyBoard(snapshot, reselect: false));
+            await UiThread.InvokeAsync(DispatcherQueue, () => { ExpectBoardFocus(BoardFocus.Keep, origin: origin); ApplyBoard(snapshot, reselect: false); });
         }
         catch (Exception error)
         {
@@ -937,7 +965,7 @@ public sealed partial class BoardPage : Page, IContentPage
         Shell?.Session.SelectTask(task);
     }
 
-    private void ClearTaskSelection()
+    internal void ClearTaskSelection()
     {
         _selectedTask = null;
         _highlightedTaskId = null;
@@ -949,6 +977,8 @@ public sealed partial class BoardPage : Page, IContentPage
     internal async Task MarkTaskDoneAsync(TaskSummary task)
     {
         if (_args is not { } args) return;
+        var origin = FocusOrigin();
+        var inPanel = Shell?.FocusInTaskPanel == true && task.Id == SelectedTaskId;
         if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
 
         try
@@ -958,6 +988,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 StoreClient.MarkDone(args.StorePath, args.Project.Id, task.Id));
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
+                ExpectBoardFocus(BoardFocus.Leave, task.Id, fromPanel: inPanel, origin: origin);
                 Shell?.ResetInspectorDirty();
                 ClearTaskSelection();
                 ApplyBoard(snapshot, reselect: false);
@@ -1041,6 +1072,7 @@ public sealed partial class BoardPage : Page, IContentPage
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 ResetFilterToAll();
+                ExpectBoardFocus(BoardFocus.Show, dialog.RestoredTaskId);
                 ApplyBoard(snapshot, reselect: false);
                 var task = snapshot.Tasks.FirstOrDefault(task => task.Id == dialog.RestoredTaskId);
                 if (task is not null)
@@ -1201,6 +1233,8 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void RenderBoardView(BoardSnapshot board)
     {
+        // Before any Visibility change: collapsing the host that holds focus throws focus away.
+        var saved = CaptureNavFocus();
         ShowScopeFilterStatus();
         var visibleCount = VisibleTasks(board).Count();
         UpdateEmptyState(board, visibleCount);
@@ -1209,14 +1243,14 @@ public sealed partial class BoardPage : Page, IContentPage
             LanesHost.Visibility = Visibility.Collapsed;
             ListHost.Visibility = Visibility.Visible;
             BoardScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            RenderList(board);
+            RenderList(board, saved);
         }
         else
         {
             LanesHost.Visibility = Visibility.Visible;
             ListHost.Visibility = Visibility.Collapsed;
             BoardScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            RenderLanes(board);
+            RenderLanes(board, saved);
         }
 
         RebuildVisibleTaskOrder(board);
@@ -1255,21 +1289,22 @@ public sealed partial class BoardPage : Page, IContentPage
         EmptyStateAddButton.Visibility = filtered ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void RenderList(BoardSnapshot board)
+    private void RenderList(BoardSnapshot board, NavFocus? saved = null)
     {
         ClearDragVisuals();
+        saved ??= CaptureNavFocus();
         ListHost.Children.Clear();
         _laneStacks.Clear();
-        foreach (var lane in BoardLanes(board))
+        _navItems.Clear();
+        _navLanes.Clear();
+        var groups = BoardLanes(board)
+            .Select(lane => (lane, tasks: VisibleTasks(board).Where(task => task.LaneId == lane.Id).OrderBy(task => task.SortOrder).ToList()))
+            .Where(g => g.tasks.Count > 0)
+            .ToList();
+        var groupIndex = -1;
+        foreach (var (lane, laneTasks) in groups)
         {
-            var laneTasks = VisibleTasks(board)
-                .Where(task => task.LaneId == lane.Id)
-                .OrderBy(task => task.SortOrder)
-                .ToList();
-            if (laneTasks.Count == 0)
-            {
-                continue;
-            }
+            groupIndex++;
 
             var taskStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 4) };
             _laneStacks[lane.Id] = taskStack;
@@ -1298,14 +1333,29 @@ public sealed partial class BoardPage : Page, IContentPage
                 Foreground = TryBrush("OpenBoardMutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            ListHost.Children.Add(laneHeader);
-            foreach (var task in laneTasks)
+            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = laneHeader.Margin, CornerRadius = new CornerRadius(8) };
+            laneHeader.Margin = new Thickness(0);
+            AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
+            AutomationProperties.SetPositionInSet(headerItem, groupIndex + 1);
+            AutomationProperties.SetSizeOfSet(headerItem, groups.Count);
+            _navItems[new(groupIndex, 0)] = (headerItem, null);
+            _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
+            ListHost.Children.Add(headerItem);
+            for (var i = 0; i < laneTasks.Count; i++)
             {
-                taskStack.Children.Add(CreateListRow(task));
+                var row = CreateListRow(laneTasks[i]);
+                var rowId = laneTasks[i].Id;
+                row.InvokeAction = () => _ = OpenTaskFromKeyboardAsync(rowId);
+                _navItems[new(groupIndex, i + 1)] = (row, row.Inner);
+                AutomationProperties.SetPositionInSet(row, i + 1);
+                AutomationProperties.SetSizeOfSet(row, laneTasks.Count);
+                taskStack.Children.Add(row);
             }
 
             ListHost.Children.Add(taskStack);
         }
+
+        RestoreNavFocus(saved);
     }
 
     private void UpdateCardHighlights()
@@ -1314,7 +1364,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             foreach (var child in stack.Children)
             {
-                if (child is Border card && card.Tag is TaskSummary task)
+                if (CardBorder(child) is { Tag: TaskSummary task } card)
                 {
                     StyleTaskCard(card, task.Id == _highlightedTaskId);
                 }

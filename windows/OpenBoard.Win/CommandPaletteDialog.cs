@@ -52,6 +52,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         _results = new ListView
         {
             MinHeight = 220,
+            Padding = new Thickness(4), // room for the -4 focus ring inside the ScrollViewer clip
             SelectionMode = ListViewSelectionMode.Single,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
@@ -144,10 +145,14 @@ public sealed class CommandPaletteDialog : ContentDialog
             return;
         }
 
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, row.Title);
         var foreground = ObTheme.Brush(ObTheme.PageText(ShellDialogs.DialogTheme));
         var muted = ObTheme.Brush(ObTheme.MutedText(ShellDialogs.DialogTheme));
         item.Foreground = foreground;
         item.IsTabStop = !row.IsHeader;
+        item.FocusVisualMargin = new Thickness(-4); // ITEM tier: single ring, offset 2px gap
+        item.FocusVisualSecondaryThickness = new Thickness(0);
+        item.Margin = new Thickness(0, 2, 0, 2); // 4px between rows so the ring stays in its own gap
         if (item.ContentTemplateRoot is Grid { Children: [FontIcon icon, TextBlock title, TextBlock shortcut] })
         {
             icon.Glyph = row.Icon;
@@ -387,6 +392,7 @@ internal static class PaletteCommands
             "task-done" => "\ue460",
             "task-rename" => "\uef5d",
             "task-pin" => "\uee75",
+            "task-add-link" => "\ueb68",
             "task-archive" => "\ue085",
             "task-delete" => "\ue66d",
             "task-next-lane" => "\ue141",
@@ -437,6 +443,7 @@ internal static class PaletteCommands
             list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true, Shortcut: "Ctrl+Enter"));
             list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true, Shortcut: "F2"));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
+            list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true, Shortcut: "Ctrl+Shift+L"));
             list.Add(new("task-next-lane", "Move task to next lane", "Task", BoardOnly: true, Shortcut: "Ctrl+]"));
             list.Add(new("task-prev-lane", "Move task to previous lane", "Task", BoardOnly: true, Shortcut: "Ctrl+["));
             list.Add(new("task-archive", "Archive task", "Task", BoardOnly: true));

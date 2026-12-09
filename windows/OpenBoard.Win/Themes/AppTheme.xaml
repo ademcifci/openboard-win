@@ -50,6 +50,7 @@
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="10,8" />
+        <Setter Property="FocusVisualMargin" Value="-4" />
     </Style>
 
     <Style x:Key="SidebarTextBoxStyle" TargetType="TextBox">
@@ -117,6 +118,7 @@
         <Setter Property="Foreground" Value="{StaticResource OpenBoardMutedBrush}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-4" />
     </Style>
 
     <Style x:Key="OpenBoardFieldStyle" TargetType="TextBox">
@@ -140,6 +142,8 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Foreground" Value="{StaticResource OpenBoardPageTextBrush}" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-4" />
     </Style>
 
     <Style x:Key="ObAccentButtonStyle" TargetType="Button" BasedOn="{StaticResource BoardToolbarButtonStyle}">

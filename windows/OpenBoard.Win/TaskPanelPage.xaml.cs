@@ -79,10 +79,11 @@ public sealed partial class TaskPanelPage : Page
     internal void ReloadFromSession() => OnSessionChanged();
     internal Task<bool> SavePendingAsync() => FlushSaveIfNeededAsync();
 
-    public void FocusTitleField()
+    public void FocusTitleField(bool selectAll = true)
     {
         InspectorTitleBox.Focus(FocusState.Programmatic);
-        InspectorTitleBox.SelectAll();
+        if (selectAll) InspectorTitleBox.SelectAll();
+        else InspectorTitleBox.Select(InspectorTitleBox.Text.Length, 0);
     }
 
     private void OnSessionChanged()
@@ -108,6 +109,7 @@ public sealed partial class TaskPanelPage : Page
                 PopulateMoveLanes(board, session.SelectedTask?.LaneId);
                 _suppressAutosave = prev;
             }
+            _ = RefreshLinksAsync(); // a linked item may have changed elsewhere; rebuilds only on a difference
             return;
         }
 
@@ -184,6 +186,8 @@ public sealed partial class TaskPanelPage : Page
             SetSaveStatus(string.Empty);
         }
 
+        _linksKey = null;
+        _ = RefreshLinksAsync();
         if (TabHistory.IsChecked == true)
         {
             await LoadHistoryAsync(task.Id);

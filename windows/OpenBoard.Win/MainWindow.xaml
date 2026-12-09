@@ -80,6 +80,7 @@
                         <MenuFlyoutItem Click="OnMenuTaskNextLaneClick" Text="Move to next lane" KeyboardAcceleratorTextOverride="Ctrl+]" />
                         <MenuFlyoutItem Click="OnMenuTaskPrevLaneClick" Text="Move to previous lane" KeyboardAcceleratorTextOverride="Ctrl+[" />
                         <MenuFlyoutItem Click="OnMenuTaskDoneClick" Text="Mark as done" />
+                        <MenuFlyoutItem Click="OnMenuTaskAddLinkClick" Text="Add link…" KeyboardAcceleratorTextOverride="Ctrl+Shift+L" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="OnMenuTaskArchiveClick" Text="Archive task" />
                         <MenuFlyoutItem Click="OnMenuTaskDeleteClick" Text="Delete task…" KeyboardAcceleratorTextOverride="Del" />
@@ -94,9 +95,10 @@
                         <MenuFlyoutItem Click="OnMenuModulesClick" Text="Modules" />
                         <MenuFlyoutItem Click="OnMenuLabelsClick" Text="Labels" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Click="OnMenuNextProjectClick" Text="Next project" />
-                        <MenuFlyoutItem Click="OnMenuPrevProjectClick" Text="Previous project" />
+                        <MenuFlyoutItem Click="OnMenuNextProjectClick" Text="Next project" KeyboardAcceleratorTextOverride="Ctrl+Alt+Right" />
+                        <MenuFlyoutItem Click="OnMenuPrevProjectClick" Text="Previous project" KeyboardAcceleratorTextOverride="Ctrl+Alt+Left" />
                         <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MenuFullScreenItem" Click="OnMenuFullScreenClick" Text="Full screen" KeyboardAcceleratorTextOverride="F11" />
                         <MenuFlyoutItem
                             x:Name="MenuTogglePageFrameItem"
                             Click="OnMenuTogglePageFrameClick"
@@ -149,6 +151,7 @@
 
                     <Button
                         x:Name="PaletteShortcutButton"
+                        AutomationProperties.Name="Find anything"
                         Grid.Row="1"
                         Margin="0,0,0,8"
                         HorizontalAlignment="Stretch"
@@ -175,7 +178,7 @@
                         MaxHeight="260"
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="SidebarNavList" Spacing="2" />
+                        <StackPanel x:Name="SidebarNavList" Margin="4" Spacing="4" />
                     </ScrollViewer>
 
                     <StackPanel
@@ -217,15 +220,18 @@
                         x:Name="SidebarProjects"
                         Grid.Row="5"
                         Margin="0,0,0,6"
+                        Padding="4"
                         IsItemClickEnabled="True"
                         ItemClick="OnSidebarProjectItemClick"
                         SelectionChanged="OnSidebarProjectSelectionChanged"
                         SelectionMode="Single">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
+                                <Setter Property="FocusVisualMargin" Value="-4" />
+                                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="Margin" Value="0,2" />
                                 <Setter Property="Background" Value="Transparent" />
                                 <Setter Property="BorderThickness" Value="0" />
                             </Style>
