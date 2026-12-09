@@ -30,6 +30,8 @@ use crate::error::CoreError;
 
 mod apply;
 mod changes;
+#[cfg(feature = "sync-net")]
+pub mod net;
 #[cfg(test)]
 mod tests;
 
@@ -149,6 +151,13 @@ CREATE TABLE IF NOT EXISTS sync_tombstone (tbl TEXT NOT NULL, row_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS sync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
 ";
 
+/// Paired devices and this device's display name (at most one row). Also created on demand for stores that enabled
+/// sync before M2.
+pub(crate) const NET_SQL: &str = "
+CREATE TABLE IF NOT EXISTS sync_peer (device TEXT PRIMARY KEY, name TEXT NOT NULL, paired_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS sync_name (name TEXT NOT NULL);
+";
+
 /// Turns sync on for this store: tables, triggers, and a cell for every existing row. Idempotent.
 pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
     if device.trim().is_empty() {
@@ -159,6 +168,7 @@ pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
     }
     in_tx(conn, |tx| {
         tx.execute_batch(TABLES_SQL)?;
+        tx.execute_batch(NET_SQL)?;
         tx.execute("INSERT OR IGNORE INTO sync_device (id) VALUES (?1)", [device])?;
         tx.execute(
             "INSERT INTO sync_self (dev, counter, hlc, applying) SELECT (SELECT n FROM sync_device WHERE id = ?1), 0, 0, 0
@@ -166,6 +176,31 @@ pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
             [device],
         )?;
         install(tx)
+    })
+}
+
+/// A store that came from another PC (or a backup) keeps its cells but gets this PC's device id. The old id stays a
+/// known device; peers paired by the old device mean nothing to the new one, so they go. Idempotent.
+pub(crate) fn rebind(conn: &Connection, device: &str) -> Result<(), CoreError> {
+    require_enabled(conn)?;
+    if device.trim().is_empty() {
+        return Err(CoreError::invalid("A sync device id can't be empty."));
+    }
+    if own_device(conn)?.as_deref() == Some(device) {
+        return Ok(());
+    }
+    in_tx(conn, |tx| {
+        tx.execute_batch(NET_SQL)?;
+        tx.execute("INSERT OR IGNORE INTO sync_device (id) VALUES (?1)", [device])?;
+        // The counter restarts: counters are per device, and a device id seen for the first time has none yet.
+        tx.execute(
+            "UPDATE sync_self SET dev = (SELECT n FROM sync_device WHERE id = ?1),
+               counter = coalesce((SELECT max(counter) FROM (SELECT counter, dev FROM sync_cell UNION ALL
+                 SELECT counter, dev FROM sync_tombstone) c WHERE c.dev = (SELECT n FROM sync_device WHERE id = ?1)), 0)",
+            [device],
+        )?;
+        tx.execute("DELETE FROM sync_peer", [])?;
+        Ok(())
     })
 }
 
@@ -177,7 +212,8 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
         }
         tx.execute_batch(
             "DROP TABLE IF EXISTS sync_cell; DROP TABLE IF EXISTS sync_tombstone; DROP TABLE IF EXISTS sync_dirty;
-             DROP TABLE IF EXISTS sync_self; DROP TABLE IF EXISTS sync_device;",
+             DROP TABLE IF EXISTS sync_self; DROP TABLE IF EXISTS sync_device; DROP TABLE IF EXISTS sync_peer;
+             DROP TABLE IF EXISTS sync_name;",
         )?;
         Ok(())
     })
@@ -290,8 +326,9 @@ fn install(conn: &Connection) -> Result<(), CoreError> {
     }
     conn.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS task_change_sync_id ON task_change (sync_id);
-         UPDATE task_change SET sync_id = lower(hex(randomblob(16))) WHERE sync_id IS NULL",
+         ",
     )?;
+    history_ids(conn)?;
     let (create, drop) = trigger_diff(conn)?;
     for name in drop {
         conn.execute_batch(&format!("DROP TRIGGER {name}"))?;
@@ -301,6 +338,41 @@ fn install(conn: &Connection) -> Result<(), CoreError> {
     }
     backfill(conn)?;
     save_stamp(conn)
+}
+
+/// Ids for history rows from before sync come from their content (not at random), so two copies of one store
+/// give the same id to the same row and pairing them does not double the history. Identical rows are told apart
+/// by their order of appearance, which copies share.
+fn history_ids(conn: &Connection) -> Result<(), CoreError> {
+    // FNV-1a: stable on every platform and build, unlike std's hasher.
+    fn fnv(parts: &[&str], mut h: u64) -> u64 {
+        for part in parts {
+            for b in part.bytes().chain([0xff]) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+    let mut statement = conn.prepare(
+        "SELECT seq, task_id, at, field, old_value, new_value FROM task_change WHERE sync_id IS NULL ORDER BY seq",
+    )?;
+    let rows: Vec<(i64, [String; 5])> = statement
+        .query_map([], |r| {
+            Ok((r.get(0)?, [r.get(1)?, r.get::<_, i64>(2)?.to_string(), r.get(3)?, r.get(4)?, r.get(5)?]))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut seen: BTreeMap<[String; 5], u32> = BTreeMap::new();
+    let mut set = conn.prepare("UPDATE task_change SET sync_id = ?2 WHERE seq = ?1")?;
+    for (seq, content) in rows {
+        let nth = seen.entry(content.clone()).and_modify(|n| *n += 1).or_insert(0).to_string();
+        let mut parts: Vec<&str> = content.iter().map(String::as_str).collect();
+        parts.push(&nth);
+        set.execute(params![
+            seq,
+            format!("{:016x}{:016x}", fnv(&parts, 0xcbf2_9ce4_8422_2325), fnv(&parts, 0x9e37_79b9_7f4a_7c15))
+        ])?;
+    }
+    Ok(())
 }
 
 /// Cells for rows that have none (data from before sync, or written while the triggers were missing).

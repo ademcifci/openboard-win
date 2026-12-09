@@ -17,7 +17,13 @@ path = "src/bin/openboard.rs"
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
+[features]
+# Sync over iroh (sync/net.rs, `openboard sync`). Off by default: a plain build has no network code.
+sync-net = ["dep:iroh", "dep:tokio", "dep:keyring"]
+
 [dependencies]
+iroh = { version = "1.6", optional = true, default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "time", "sync", "io-util", "signal", "macros"] }
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
 # compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
 rusqlite = "0.43"
@@ -29,6 +35,10 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
+
+# The OS credential store holds the sync key. Elsewhere a key file is used instead (see sync/net.rs).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+keyring = { version = "4.2", optional = true }
 
 [profile.release]
 codegen-units = 1

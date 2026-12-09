@@ -908,6 +908,11 @@ impl ProjectStore {
         crate::sync::enable(&self.connection(), &device)
     }
 
+    /// For a store copied from another PC: keeps every cell, continues as `device`, forgets the old PC's peers.
+    pub fn sync_rebind(&self, device: String) -> Result<(), CoreError> {
+        crate::sync::rebind(&self.connection(), &device)
+    }
+
     /// Turns sync off and removes its tables and triggers.
     pub fn sync_disable(&self) -> Result<(), CoreError> {
         crate::sync::disable(&self.connection())

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -675,4 +676,54 @@ fn performance() {
         c1 / c0 <= 2.0 && m1 / m0 <= 2.0 && (size - data) as f64 / data as f64 <= 3.5,
         "the spec asks for about 2x on size; see the shortcut in TABLES_SQL"
     );
+}
+
+#[test]
+fn rebind_continues_a_copied_store_as_a_new_device() {
+    let path = fresh_path();
+    std::fs::copy(template(), &path).unwrap();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    s.connection().execute_batch(crate::sync::NET_SQL).unwrap();
+    s.connection().execute("INSERT INTO sync_peer VALUES ('old-peer', 'Old', 1)", []).unwrap();
+    s.sync_rebind("c".into()).unwrap();
+    s.sync_rebind("c".into()).unwrap(); // idempotent
+    let lane = s.lanes(s.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone();
+    s.create_task(lane, "after the copy".into(), false).unwrap();
+    let vector: BTreeMap<String, i64> = serde_json::from_str(&s.sync_vector().unwrap()).unwrap();
+    assert!(vector["a"] > 0, "the old device stays known with its counter: {vector:?}");
+    assert!(vector["c"] > 0, "new writes are stamped by the new device: {vector:?}");
+    let all: serde_json::Value = serde_json::from_str(&s.sync_changes_since("{}".into()).unwrap()).unwrap();
+    let cells = all["cells"].as_array().unwrap();
+    assert!(cells.iter().any(|c| c["d"] == "a") && cells.iter().any(|c| c["d"] == "c"));
+    let peers: i64 = s.connection().query_row("SELECT count(*) FROM sync_peer", [], |r| r.get(0)).unwrap();
+    assert_eq!(peers, 0, "peers paired by the old PC mean nothing to the new one");
+}
+
+#[test]
+fn history_of_two_copies_is_not_duplicated_when_they_pair() {
+    let (origin, pa, pb) = (fresh_path(), fresh_path(), fresh_path());
+    let _files = Cleanup(vec![origin.clone(), pa.clone(), pb.clone()]);
+    {
+        let s = open(&origin);
+        seed(&s);
+        let p = s.projects(false).unwrap()[0].id.clone();
+        for mut t in s.tasks(p).unwrap().into_iter().take(4) {
+            t.title = format!("{} edited", t.title);
+            s.update_task(t.clone()).unwrap();
+            s.set_task_status(t.id, TaskStatus::Doing).unwrap();
+        }
+    }
+    std::fs::copy(&origin, &pa).unwrap();
+    std::fs::copy(&origin, &pb).unwrap();
+    let (a, b) = (open(&pa), open(&pb));
+    let rows = |s: &ProjectStore| -> i64 {
+        s.connection().query_row("SELECT count(*) FROM task_change", [], |r| r.get(0)).unwrap()
+    };
+    let before = rows(&a);
+    assert!(before >= 8, "the fixture should have history, has {before}");
+    a.sync_enable("a".into()).unwrap();
+    b.sync_enable("b".into()).unwrap();
+    converge(&a, &b, "copies");
+    assert_eq!((rows(&a), rows(&b)), (before, before));
 }

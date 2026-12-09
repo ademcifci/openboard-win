@@ -16,6 +16,9 @@ pub fn run(mut args: Vec<String>) -> i32 {
         .or_else(|| std::env::var("OPENBOARD_STORE").ok().filter(|path| !path.is_empty()))
         .unwrap_or_else(default_store);
 
+    if args.first().map(String::as_str) == Some("sync") {
+        return sync(&store_path, args.split_off(1));
+    }
     let command = match agent::parse_command(&args) {
         Ok(command) => command,
         Err(error) => return fail(&error.to_string()),
@@ -86,4 +89,14 @@ fn default_store() -> String {
 fn fail(message: &str) -> i32 {
     eprintln!("openboard: {message}");
     1
+}
+
+#[cfg(feature = "sync-net")]
+fn sync(store_path: &str, args: Vec<String>) -> i32 {
+    crate::sync::net::cli(store_path, args)
+}
+
+#[cfg(not(feature = "sync-net"))]
+fn sync(_store_path: &str, _args: Vec<String>) -> i32 {
+    fail("this build of OpenBoard has no sync (it was built without the sync-net feature).")
 }

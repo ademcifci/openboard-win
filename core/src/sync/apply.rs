@@ -72,6 +72,10 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
     if let Some(o) = set.orders.iter().find(|o| !ORDERS.contains(&o.t.as_str())) {
         return Err(CoreError::invalid(format!("Unknown order cell {}.", o.t)));
     }
+    if set.cells.is_empty() && set.orders.is_empty() && set.tombstones.is_empty() {
+        // Writing nothing keeps `PRAGMA data_version` still, so two settled peers do not wake each other for ever.
+        return Ok(serde_json::to_string(&Summary::default()).expect("a summary serializes"));
+    }
     flush(conn)?;
     let summary = in_tx(conn, |tx| run(tx, &set))?;
     Ok(serde_json::to_string(&summary).expect("a summary serializes"))
