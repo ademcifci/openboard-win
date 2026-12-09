@@ -2,3 +2,8 @@
 # For the Mac build only (it does nothing on Windows). Must match LSMinimumSystemVersion in Info.plist.in and
 # .macOS(.v15) in Package.swift, now in mac-reference/ (see its README).
 MACOSX_DEPLOYMENT_TARGET = "15.0"
+
+# Windows: link the C runtime into openboard_core.dll and openboard.exe, so they start on a PC without the
+# Visual C++ Redistributable (a clean Windows has no vcruntime140.dll). Other platforms are unaffected.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

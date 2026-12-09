@@ -2,7 +2,8 @@
 param(
     [int]$UiSeconds = 5,
     [switch]$SkipUi,
-    [switch]$Debug
+    [switch]$Debug,
+    [switch]$NoBuild  # use the existing build (test-sandbox.ps1: the sandbox has no Rust toolchain)
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,9 +12,11 @@ Stop-StaleTestApp
 $windows = Split-Path $PSScriptRoot -Parent
 Set-Location $windows
 
-Write-Host "Building…"
-& .\build.ps1 -Debug:$Debug
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not $NoBuild) {
+    Write-Host "Building…"
+    & .\build.ps1 -Debug:$Debug
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 $configuration = if ($Debug) { "Debug" } else { "Release" }
 $out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net8.0-windows10.0.26100.0\win-x64"

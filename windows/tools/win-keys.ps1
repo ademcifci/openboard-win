@@ -1463,7 +1463,8 @@ try {
         Send "{F11}"
         Start-Sleep -Milliseconds 900
         $r = $main.Current.BoundingRectangle
-        if ([math]::Abs($r.X - $before.X) -gt 2 -or [math]::Abs($r.Y - $before.Y) -gt 2 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
+        # Windows may pull a window that started under the taskbar (a 1080p screen) up into the work area, so Y may only move up.
+        if ([math]::Abs($r.X - $before.X) -gt 2 -or $r.Y -gt $before.Y + 2 -or $before.Y - $r.Y -gt 100 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
             throw "F11 did not restore the window (was $($before.X),$($before.Y) $($before.Width)x$($before.Height); now $($r.X),$($r.Y) $($r.Width)x$($r.Height))."
         }
     }
