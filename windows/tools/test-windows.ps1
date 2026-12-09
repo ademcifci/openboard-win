@@ -1,4 +1,4 @@
-﻿# Runs Windows port checks: Rust core, Shell xUnit, PresetCheck, BackupCheck; optional UI (build + smoke + keys).
+﻿# Runs Windows port checks: Rust core, Shell xUnit, PresetCheck, BackupCheck, SyncCheck; optional UI (build + smoke + keys).
 param([switch]$Ui, [switch]$Debug, [switch]$Narrow, [switch]$CorruptStore, [switch]$Installers, [switch]$Mcp)
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +13,8 @@ try {
     # `cargo test` writes progress to stderr; that must not abort the script under $ErrorActionPreference Stop.
     $ErrorActionPreference = "Continue"
     & cargo test
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & cargo test --features sync-net
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     $ErrorActionPreference = $nativeErrors
@@ -30,6 +32,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "BackupCheck…"
 & dotnet run --project (Join-Path $PSScriptRoot "BackupCheck\BackupCheck.csproj")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Needs the DLL with sync-net: run .\build.ps1 first (it copies the DLL to runtimes\).
+Write-Host "SyncCheck…"
+& dotnet run --project (Join-Path $PSScriptRoot "SyncCheck\SyncCheck.csproj")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Mcp) {

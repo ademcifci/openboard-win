@@ -81,6 +81,35 @@ function Invoke-ConfirmButton([string] $name) {
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+# Sync dialog helpers. The test store's sync key lives in Credential Manager under this temp folder's name.
+function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
+    $cond = New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)))
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($hit) { return $hit }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+function Open-SyncDialog() {
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-TextContains "Sync" 1000)) { throw "Settings has no Sync section." }
+    Invoke-ConfirmButton "Sync settings"
+    if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
+}
+
+function Remove-TestCredentials() {
+    $leaf = Split-Path $root -Leaf
+    foreach ($line in @(cmdkey /list)) {
+        if ($line -match 'Target:\s*(?:LegacyGeneric:target=)?(.+)$' -and $Matches[1] -like "*$leaf*") { cmdkey "/delete:$($Matches[1].Trim())" | Out-Null }
+    }
+}
+
 # FindAll throws an empty COM exception when the board rebuilds mid-walk; retry before giving up.
 function Find-AllSafe($condition) {
     for ($try = 0; ; $try++) {
@@ -778,6 +807,28 @@ try {
             if ((Task-Count) -ne $beforeDelete) { throw "Escape deleted the task." }
         }
 
+        Step "The Sync dialog fits at 800x600 and every control is on screen" {
+            Dismiss-Overlays
+            Open-SyncDialog
+            Invoke-ConfirmButton "Turn on sync"
+            if (-not (Find-TextContains "This PC:" 8000)) { throw "Sync did not turn on." }
+            $win = $main.Current.BoundingRectangle
+            foreach ($label in "Show a code", "Pair", "Sync now", "Turn off sync", "Close") {
+                $button = Find-ByNameAndType $label ([Windows.Automation.ControlType]::Button) 3000
+                if (-not $button) { throw "No '$label' button." }
+                $r = $button.Current.BoundingRectangle
+                if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$label' is outside the window horizontally." }
+            }
+            $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+            if ($close.Bottom -gt $win.Bottom + 1) { throw "The dialog's Close button is below the window." }
+            Invoke-ConfirmButton "Turn off sync"
+            Invoke-ConfirmButton "Yes, turn off sync"
+            if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button) 8000)) { throw "Sync did not turn off again." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            Send "{ESC}"
+        }
+
         if ($app.HasExited) { $failures += "app exited during the run" }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
         Write-Host "Keyboard checks passed (narrow)."
@@ -798,6 +849,52 @@ try {
         Send "^,"
         Send "{ESC}"
         if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+    }
+
+    Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
+        Open-SyncDialog
+        if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }
+        Invoke-ConfirmButton "Turn on sync"
+        if (-not (Find-TextContains "This PC: $env:COMPUTERNAME" 8000)) { throw "The PC's name did not show after turning sync on." }
+        if (-not (Find-Text "No paired devices yet.")) { throw "A new sync had paired devices." }
+    }
+
+    Step "Show a code shows a code and Copy puts it on the clipboard" {
+        Invoke-ConfirmButton "Show a code"
+        $box = Find-ByNameAndType "Pairing code" ([Windows.Automation.ControlType]::Edit) 8000
+        if (-not $box) { throw "No pairing code box appeared." }
+        $code = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($code -notmatch '^ob1-[0-9a-f]+$') { throw "That is not a pairing code: '$code'." }
+        if (-not $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly) { throw "The code box is editable." }
+        Invoke-ConfirmButton "Copy code"
+        Start-Sleep -Milliseconds 300
+        if ((Get-Clipboard -Raw).Trim() -ne $code) { throw "The clipboard does not hold the code." }
+        if (-not (Find-Text "Code copied." 2000)) { throw "Copy gave no message." }
+    }
+
+    Step "Enter a code with nonsense shows an error and pairs nothing" {
+        $entry = Find-ByNameAndType "Code from the other PC" ([Windows.Automation.ControlType]::Edit)
+        if (-not $entry) { throw "No code entry box." }
+        $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("nonsense")
+        Invoke-ConfirmButton "Pair"
+        if (-not (Find-TextContains "not an OpenBoard pairing code" 8000)) { throw "No error under the code box." }
+        if (-not (Find-Text "No paired devices yet." 1000)) { throw "A device was paired by nonsense." }
+    }
+
+    Step "Turn off sync asks first, then turns off" {
+        Invoke-ConfirmButton "Turn off sync"
+        if (-not (Find-TextContains "forgets its paired devices" 3000)) { throw "Turn off did not ask first." }
+        Invoke-ConfirmButton "Cancel"
+        if (-not (Find-ByNameAndType "Turn off sync" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Cancel turned sync off." }
+        Invoke-ConfirmButton "Turn off sync"
+        Invoke-ConfirmButton "Yes, turn off sync"
+        if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button) 8000)) { throw "Sync did not turn off." }
+        if (-not (Find-TextContains "Your projects stay" 3000)) { throw "No confirmation that projects stay." }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 600
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 400
+        if (Find-Text "Command line" 1500) { throw "Escape did not close the dialogs." }
     }
 
     Step "Ctrl+K opens search and Escape closes it" {
@@ -1609,6 +1706,7 @@ finally {
     if ($null -ne $savedWidth) { $env:OPENBOARD_NAV_SELFTEST_WIDTH = $savedWidth } else { Remove-Item Env:OPENBOARD_NAV_SELFTEST_WIDTH -ErrorAction SilentlyContinue }
     if ($null -ne $savedKeysHarness) { $env:OPENBOARD_WIN_KEYS = $savedKeysHarness } else { Remove-Item Env:OPENBOARD_WIN_KEYS -ErrorAction SilentlyContinue }
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    Remove-TestCredentials
     Unregister-TestApp
     $env:LOCALAPPDATA = $saved.L
     $env:OPENBOARD_PREFERENCES_DIR = $saved.P

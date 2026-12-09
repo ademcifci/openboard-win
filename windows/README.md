@@ -47,9 +47,10 @@ All of these use temporary stores and preferences, never your real data.
 | `.\tools\win-keys.ps1 -Debug` | Real keystrokes/clicks: tabs (Ctrl+1–4), projects (Alt+1–9; Alt+2 and Ctrl+Alt+←/→ with `-SeedTwo`), focus after delete/add (`FOCUS.md`), F11 full screen, board and list keyboard navigation (Tab in, arrows, Enter, Tab out, Delete on the focused card), new project (Ctrl+Alt+O / palette), mark done, archive, rename, pin and new-module palette commands, list/Kanban, Ctrl+N, lane nudge, Copy ID, due presets, sidebar, dirty inspector, Delete (with and without confirmation), F2, checklist, Enter lists, CLI poll. `-Narrow` / `-SeedTwo` as documented. Leave the machine idle. |
 | `.\tools\win-mcp-smoke.ps1` | `openboard mcp` on a temp store: `initialize` and `list_projects`. |
 | `.\tools\win-corrupt-store.ps1` | Startup dialog when the SQLite file is unreadable (isolated temp data only). |
-| `.\tools\test-windows.ps1` | Core, Shell tests, PresetCheck, BackupCheck; `-Ui` (includes `win-keys`, `win-keys -SeedTwo`, MCP smoke, optional `-Narrow`), `-CorruptStore`, `-Mcp`, `-Installers` (needs `package.ps1 -Installer -Msi` first). |
+| `.\tools\test-windows.ps1` | Core (with and without `--features sync-net`), Shell tests, PresetCheck, BackupCheck, SyncCheck; `-Ui` (includes `win-keys`, `win-keys -SeedTwo`, MCP smoke, optional `-Narrow`), `-CorruptStore`, `-Mcp`, `-Installers` (needs `package.ps1 -Installer -Msi` first). |
 | `dotnet run --project tools\PresetCheck` | Pure logic: due-date presets, adding to PATH, checklist and list-continuation rules. |
 | `dotnet run --project tools\BackupCheck` | Backups, stale saves, and a damaged data file. |
+| `dotnet run --project tools\SyncCheck` | Two temp stores pair over loopback, sync both ways, unpair and turn sync off (needs `.\build.ps1` first for the DLL with sync; leaves no Credential Manager entries). |
 | `.\tools\win-installers.ps1` | Really installs, upgrades and uninstalls `OpenBoard-Setup.exe` and the MSI from `dist\` (run `package.ps1 -Installer -Msi` first). Refuses to run if OpenBoard is installed. |
 
 `tools\test-app.ps1` makes the scripts close the test copy of the app they start, even if they are cut short.
@@ -124,6 +125,22 @@ openboard add WEB "First project"
 ```
 
 Override the file with `--store` or `OPENBOARD_STORE`.
+
+## Sync between PCs
+
+Settings › Sync keeps your projects the same on your own PCs, with no account and no server of ours. **Turn on sync** on
+each PC, then pair them once: on one PC choose **Show a code** (valid for 10 minutes, used once), on the other choose
+**Enter a code** and paste it. Windows may ask whether to allow OpenBoard on the network; allowing it lets the PCs
+connect directly. After that a change on one PC shows up on the other by itself while both are running. The Sync dialog
+lists the paired devices (online, last synced) and can unpair them or turn sync off; turning it off keeps your
+projects. OpenBoard saves a backup before it first syncs with a new device.
+
+Your data goes straight between your PCs, encrypted. To find each other the PCs use relay and DNS servers (n0's by
+default); those see network addresses and how much is sent, never your projects or tasks. To use a relay of your own,
+set `OPENBOARD_SYNC_RELAY` to its URL before starting OpenBoard. This PC's sync key is kept in Windows Credential
+Manager ("OpenBoard sync"). `openboard sync` (see `openboard sync help`) does the same from the command line; do not
+run its `serve` or `run` for a store while the app is running, because the app already runs the sync for it. Sync
+needs the core built with the `sync-net` feature, which `build.ps1` does; a plain `cargo build` leaves it out.
 
 ## Architecture
 

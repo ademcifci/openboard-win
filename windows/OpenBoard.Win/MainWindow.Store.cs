@@ -135,6 +135,7 @@ public sealed partial class MainWindow
             {
                 ShowShellError("Automatic backup failed", backupError.Message);
             }
+            StartSync();
             RebuildGoToProjectMenu();
             RebuildSidebarNav();
             if (NavigationSelfTestEnabled)
@@ -159,6 +160,20 @@ public sealed partial class MainWindow
 
             RootFrame.Navigate(typeof(MainPage));
             ShowShellError("OpenBoard could not load the store", error.Message);
+        }
+    }
+
+    /// <summary>Starts the sync service when the store has sync on (a no-op otherwise); only a failure to start shows.</summary>
+    private async void StartSync()
+    {
+        var path = _storePath;
+        try
+        {
+            await Task.Run(() => StoreClient.SyncStart(path));
+        }
+        catch (Exception error)
+        {
+            ShowShellError("Sync could not start", error.Message);
         }
     }
 

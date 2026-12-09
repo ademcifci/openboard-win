@@ -399,8 +399,14 @@ public sealed partial class MainWindow
             }
         }
 
-        var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
-        await ShellDialogs.ShowAsync(dialog);
+        // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
+        while (true)
+        {
+            var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+            await ShellDialogs.ShowAsync(dialog);
+            if (!dialog.SyncRequested) return;
+            await ShellDialogs.ShowAsync(new SyncDialog(_storePath, await SyncDialog.LoadStatusAsync(_storePath)) { XamlRoot = Content.XamlRoot });
+        }
     }
 
     private bool TryGetBoardPage(out BoardPage page)

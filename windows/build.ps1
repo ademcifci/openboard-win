@@ -24,7 +24,8 @@ $runtimeDir = Join-Path $here "runtimes\$rid\native"
 $rustProfile = if ($Debug) { "dev" } else { "release" }
 $rustOutput = if ($Debug) { "debug" } else { "release" }
 $dotnetConfig = if ($Debug) { "Debug" } else { "Release" }
-$cargoArgs = if ($Debug) { @("build", "--lib", "--bin", "openboard") } else { @("build", "--release", "--lib", "--bin", "openboard") }
+# sync-net: sync between PCs (iroh). The core's default build has none of it; the app and openboard.exe ship with it.
+$cargoArgs = if ($Debug) { @("build", "--lib", "--bin", "openboard", "--features", "sync-net") } else { @("build", "--release", "--lib", "--bin", "openboard", "--features", "sync-net") }
 # Cargo puts cross-target output under target\<triple>\; the host target stays at target\<profile>\.
 $rustOutDir = Join-Path $core "target"
 if ($rustTarget) {

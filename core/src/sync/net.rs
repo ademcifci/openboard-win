@@ -31,7 +31,7 @@ use crate::{CoreError, ProjectStore};
 
 pub const SYNC_ALPN: &[u8] = b"openboard/sync/1";
 pub const PAIR_ALPN: &[u8] = b"openboard/pair/1";
-const KEY_SERVICE: &str = "OpenBoard sync";
+pub const KEY_SERVICE: &str = "OpenBoard sync";
 const PROTOCOL: u32 = 1;
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const MAX_PAIR_MESSAGE: usize = 4 * 1024;
@@ -68,12 +68,12 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 // MARK: Identity
 
 /// The user value of the credential: which store this key belongs to (two stores on one PC get two identities).
-fn key_user(store_path: &str) -> String {
+pub(crate) fn key_user(store_path: &str) -> String {
     std::fs::canonicalize(store_path).map_or_else(|_| store_path.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn read_key(service: &str, user: &str) -> Result<Option<Vec<u8>>, CoreError> {
+pub(crate) fn read_key(service: &str, user: &str) -> Result<Option<Vec<u8>>, CoreError> {
     match keyring::Entry::new(service, user).map_err(net)?.inner.get_secret() {
         Ok(bytes) => Ok(Some(bytes)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -87,7 +87,7 @@ fn write_key(service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
 }
 
 /// Removes the key; the store would pair again under a new identity.
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn forget_key(service: &str, store_path: &str) -> Result<(), CoreError> {
     match keyring::Entry::new(service, &key_user(store_path)).map_err(net)?.inner.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -103,7 +103,7 @@ fn key_file(user: &str) -> String {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read_key(_service: &str, user: &str) -> Result<Option<Vec<u8>>, CoreError> {
+pub(crate) fn read_key(_service: &str, user: &str) -> Result<Option<Vec<u8>>, CoreError> {
     match std::fs::read_to_string(key_file(user)) {
         Ok(text) => Ok(unhex(text.trim())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -122,7 +122,7 @@ fn write_key(_service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> 
     Ok(())
 }
 
-#[cfg(all(test, not(any(windows, target_os = "macos"))))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn forget_key(_service: &str, store_path: &str) -> Result<(), CoreError> {
     match std::fs::remove_file(key_file(&key_user(store_path))) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -671,13 +671,22 @@ pub struct SyncService {
 impl SyncService {
     /// Starts sync for the store at `store_path`: key from the OS credential store, relay from `OPENBOARD_SYNC_RELAY`.
     pub fn start(store_path: &str, device_name: &str) -> Result<Self, CoreError> {
+        Self::start_as(KEY_SERVICE, store_path, device_name)
+    }
+
+    /// `start` with the key kept under `service` (tests use their own, never the real one).
+    pub fn start_as(service: &str, store_path: &str, device_name: &str) -> Result<Self, CoreError> {
+        // Test hook: with OPENBOARD_SYNC_LOCAL set there is no relay and no DNS; services in this process find each
+        // other (SyncCheck pairs two stores offline this way).
+        static LOCAL: std::sync::OnceLock<MemoryLookup> = std::sync::OnceLock::new();
+        let local = std::env::var_os("OPENBOARD_SYNC_LOCAL").is_some();
         Self::start_with(
             store_path,
             Options {
                 name: device_name.to_string(),
-                key: load_key(KEY_SERVICE, store_path)?,
+                key: load_key(service, store_path)?,
                 relay: std::env::var("OPENBOARD_SYNC_RELAY").ok().filter(|v| !v.is_empty()),
-                lookup: None,
+                lookup: local.then(|| LOCAL.get_or_init(MemoryLookup::new).clone()),
                 background: true,
             },
         )
@@ -792,6 +801,56 @@ impl Drop for SyncService {
     }
 }
 
+// MARK: Store-level operations (the CLI and the app's FFI share these)
+
+/// Turns sync on for the store (making this PC's key on first use) and names this device. Returns (device, name).
+pub fn enable_store(
+    store: &ProjectStore,
+    service: &str,
+    store_path: &str,
+    name: Option<&str>,
+) -> Result<(String, String), CoreError> {
+    let device = load_key(service, store_path)?.public().to_string();
+    let conn = store.connection();
+    adopt(&conn, &device)?;
+    if let Some(name) = name {
+        set_name(&conn, name)?;
+    }
+    Ok((device, own_name(&conn)))
+}
+
+pub fn is_enabled(store: &ProjectStore) -> Result<bool, CoreError> {
+    enabled(&store.connection())
+}
+
+pub fn stored_name(store: &ProjectStore) -> String {
+    own_name(&store.connection())
+}
+
+/// When a pairing code stops working (unix seconds).
+pub fn code_expires(code: &str) -> Result<u64, CoreError> {
+    Ok(decode_code(code)?.expires)
+}
+
+/// Whether sync is on, this PC's id and name, and the paired devices. With the service running the peers carry
+/// online, last sync and last error; without it they are read from the store and those are empty.
+pub fn status_json(store: &ProjectStore, service: Option<&SyncService>) -> Result<String, CoreError> {
+    let conn = store.connection();
+    let peers: serde_json::Value = match service {
+        Some(s) => serde_json::from_str::<serde_json::Value>(&s.status()).map_err(net)?["peers"].clone(),
+        None => peers_of(&conn)?
+            .into_iter()
+            .map(|(device, name, paired_at)| {
+                json!({ "device": device, "name": name, "paired_at": paired_at,
+                "online": false, "last_sync": null, "last_error": null })
+            })
+            .collect(),
+    };
+    Ok(json!({ "enabled": enabled(&conn)?, "running": service.is_some(), "device": own_device(&conn)?,
+        "name": own_name(&conn), "peers": peers })
+    .to_string())
+}
+
 // MARK: Command line
 
 const USAGE: &str = "usage: openboard sync <command> [--relay URL]
@@ -803,6 +862,7 @@ const USAGE: &str = "usage: openboard sync <command> [--relay URL]
   unpair <device>      forget a paired device (and tell it, if it is reachable)
   run --once           sync with every reachable paired device, then exit (1 if none was reached)
   serve                stay online and sync until Ctrl+C
+Do not run pair-code, pair, run or serve for a store while the OpenBoard app is running it (one key, two services).
 Relays: n0's by default; --relay URL or OPENBOARD_SYNC_RELAY for your own.";
 
 fn flag(args: &mut Vec<String>, name: &str) -> Option<String> {
@@ -857,13 +917,8 @@ pub fn cli(store_path: &str, mut args: Vec<String>) -> i32 {
             Ok(0)
         }
         ("enable", []) => {
-            let device = load_key(KEY_SERVICE, store_path)?.public().to_string();
-            let conn = store.connection();
-            adopt(&conn, &device)?;
-            if let Some(name) = &name {
-                set_name(&conn, name)?;
-            }
-            println!("{}", json!({ "enabled": true, "device": device, "name": own_name(&conn) }));
+            let (device, name) = enable_store(&store, KEY_SERVICE, store_path, name.as_deref())?;
+            println!("{}", json!({ "enabled": true, "device": device, "name": name }));
             Ok(0)
         }
         ("peers", []) => {

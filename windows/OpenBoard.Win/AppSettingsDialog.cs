@@ -1,10 +1,14 @@
 using Microsoft.UI.Xaml.Controls;
+using OpenBoard.Core;
 using OpenBoard_Win.Design;
 
 namespace OpenBoard_Win;
 
 public sealed class AppSettingsDialog : ContentDialog
 {
+    /// <summary>Set when the Sync button closed this dialog: the caller shows the Sync dialog, then this one again.</summary>
+    public bool SyncRequested { get; private set; }
+
     public AppSettingsDialog(string storePath)
     {
         Title = "Settings";
@@ -100,6 +104,16 @@ public sealed class AppSettingsDialog : ContentDialog
             try { pathStatus.Text = CliPath.AddToUserPath(); }
             catch (Exception error) { pathStatus.Text = $"Could not change PATH: {error.Message}"; }
         };
+        SyncStatus syncStatus;
+        try { syncStatus = OpenBoard.Core.StoreClient.SyncStatus(storePath); }
+        catch { syncStatus = new(); } // a DLL without sync, or a store that will not open: show "Off"
+        var syncSummary = DialogChrome.Hint(OpenBoard.Shell.SyncText.Summary(syncStatus.Enabled, syncStatus.Peers.Count));
+        var openSync = new Button { Content = "Sync settings" };
+        openSync.Click += (_, _) =>
+        {
+            SyncRequested = true;
+            Hide();
+        };
         var appearanceBox = WindowAppearance.BuildAppearanceCombo();
         appearanceBox.SelectionChanged += (_, _) =>
         {
@@ -162,6 +176,9 @@ public sealed class AppSettingsDialog : ContentDialog
                 DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."),
                 addToPath,
                 pathStatus,
+                DialogChrome.Section("Sync"),
+                syncSummary,
+                openSync,
                 DialogChrome.Section("Launch"),
                 DialogChrome.EnsureLabeled(startWithWindows),
                 DialogChrome.EnsureLabeled(launchBox),
