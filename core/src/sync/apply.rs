@@ -1,0 +1,671 @@
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
+use serde::Serialize;
+
+use super::{
+    ChangeSet, ORDERS, Stamp, TABLES, Tomb, bump, cell_cols, flush, in_tx, keys, own_device, require_enabled,
+    where_keys,
+};
+use crate::db;
+use crate::error::CoreError;
+use crate::model::{TaskItem, TaskStatus};
+
+#[derive(Default, Serialize)]
+struct Summary {
+    cells_applied: usize,
+    cells_lost: usize,
+    rows_inserted: usize,
+    rows_deleted: usize,
+    tombstones: usize,
+    /// Cells of rows this store has no way to build (it never saw the row's `present` cell).
+    skipped: usize,
+    orphans_removed: usize,
+    renumbered: Vec<Renumbered>,
+    rescued: Vec<String>,
+    /// Tasks whose title or notes lost to a remote value; the local text is kept in History.
+    conflicts: Vec<Conflict>,
+    /// Pins and links dropped because another with the same target and a lower id exists.
+    clashes: Vec<String>,
+    failed: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Renumbered {
+    task: String,
+    from: i64,
+    to: i64,
+}
+
+#[derive(Serialize)]
+struct Conflict {
+    task: String,
+    field: String,
+}
+
+type Columns = BTreeMap<&'static str, Vec<String>>;
+
+pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> {
+    let set: ChangeSet =
+        serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Not a change set: {e}")))?;
+    require_enabled(conn)?;
+    // Names go into SQL below, so a change set from another device must name only what this store has.
+    let mut columns = Columns::new();
+    for t in TABLES {
+        columns.insert(t, cell_cols(conn, t)?);
+    }
+    let row_ok = |t: &str, r: &str| r.split('|').count() == keys(t).len();
+    for c in &set.cells {
+        let known = columns.get(c.t.as_str()).is_some_and(|cols| cols.contains(&c.c));
+        if !known || !row_ok(&c.t, &c.r) {
+            return Err(CoreError::invalid(format!(
+                "The change set names {}.{} which this store does not have.",
+                c.t, c.c
+            )));
+        }
+    }
+    for t in &set.tombstones {
+        if !TABLES.contains(&t.t.as_str()) || !row_ok(&t.t, &t.r) {
+            return Err(CoreError::invalid(format!("The change set names a table this store does not have: {}.", t.t)));
+        }
+    }
+    if let Some(o) = set.orders.iter().find(|o| !ORDERS.contains(&o.t.as_str())) {
+        return Err(CoreError::invalid(format!("Unknown order cell {}.", o.t)));
+    }
+    flush(conn)?;
+    let summary = in_tx(conn, |tx| run(tx, &set))?;
+    Ok(serde_json::to_string(&summary).expect("a summary serializes"))
+}
+
+fn cell_stamp(tx: &Connection, t: &str, r: &str, c: &str) -> Result<Option<Stamp>, CoreError> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT x.hlc, d.id FROM sync_cell x JOIN sync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2 AND x.col = ?3",
+        )?
+        .query_row(params![t, r, c], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+fn tomb_stamp(tx: &Connection, t: &str, r: &str) -> Result<Option<Stamp>, CoreError> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT x.hlc, d.id FROM sync_tombstone x JOIN sync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2",
+        )?
+        .query_row(params![t, r], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+fn put_cell(tx: &Connection, t: &str, r: &str, c: &str, h: i64, d: &str, n: i64) -> Result<(), CoreError> {
+    tx.prepare_cached(
+        "INSERT INTO sync_cell VALUES (?1, ?2, ?3, ?4, (SELECT n FROM sync_device WHERE id = ?5), ?6)
+         ON CONFLICT (tbl, row_id, col) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
+    )?
+    .execute(params![t, r, c, h, d, n])?;
+    Ok(())
+}
+
+fn put_tomb(tx: &Connection, t: &Tomb) -> Result<(), CoreError> {
+    tx.execute(
+        "INSERT INTO sync_tombstone VALUES (?1, ?2, ?3, (SELECT n FROM sync_device WHERE id = ?4), ?5)
+         ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
+        params![t.t, t.r, t.h, t.d, t.n],
+    )?;
+    Ok(())
+}
+
+/// A tombstone written by this store, for a row a remote batch brought in that must not exist (unique clash).
+fn local_tombstone(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
+    bump(tx, 1)?;
+    tx.execute(
+        "INSERT INTO sync_tombstone SELECT ?1, ?2, hlc, dev, counter FROM sync_self WHERE true
+         ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
+        params![t, r],
+    )?;
+    Ok(())
+}
+
+/// Gives every cell of a row a fresh stamp, so a row that peers deleted is sent whole and is newer than the tombstone.
+fn restamp(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
+    bump(tx, 1)?;
+    tx.execute(
+        "UPDATE sync_cell SET hlc = (SELECT hlc FROM sync_self), dev = (SELECT dev FROM sync_self),
+            counter = (SELECT counter FROM sync_self) WHERE tbl = ?1 AND row_id = ?2",
+        params![t, r],
+    )?;
+    Ok(())
+}
+
+fn set_applying(tx: &Connection, on: bool) -> Result<(), CoreError> {
+    tx.execute("UPDATE sync_self SET applying = ?1", [on])?;
+    Ok(())
+}
+
+fn to_sql(v: &serde_json::Value) -> Result<Value, CoreError> {
+    use serde_json::Value as J;
+    Ok(match v {
+        J::Null => Value::Null,
+        J::Bool(b) => Value::Integer(i64::from(*b)),
+        J::Number(n) => n.as_i64().map_or_else(|| Value::Real(n.as_f64().unwrap_or_default()), Value::Integer),
+        J::String(s) => Value::Text(s.clone()),
+        _ => return Err(CoreError::invalid("A cell value must be null, a number or a string.")),
+    })
+}
+
+fn row_exists(tx: &Connection, t: &str, r: &str) -> Result<bool, CoreError> {
+    let parts: Vec<&str> = r.split('|').collect();
+    Ok(tx
+        .prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM {t} WHERE {})", where_keys(t)))?
+        .query_row(params_from_iter(parts.iter()), |row| row.get(0))?)
+}
+
+fn violations(tx: &Connection) -> Result<Vec<(String, i64, String)>, CoreError> {
+    let mut statement = tx.prepare("PRAGMA foreign_key_check")?;
+    let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The row that already holds the same unique target as a pin or link about to be inserted.
+fn clash_with(tx: &Connection, t: &str, id: &str, v: &BTreeMap<&str, Value>) -> Result<Option<String>, CoreError> {
+    let get = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+    let found = match t {
+        "pin" => tx
+            .query_row(
+                "SELECT id FROM pin WHERE coalesce(task_id, cycle_id, module_id) = coalesce(?1, ?2, ?3) AND id <> ?4",
+                params![get("task_id"), get("cycle_id"), get("module_id"), id],
+                |r| r.get(0),
+            )
+            .optional()?,
+        "item_link" => tx
+            .query_row(
+                "SELECT id FROM item_link WHERE source_id = ?1 AND kind = ?2
+                   AND coalesce(target_item, target_ref) = coalesce(?3, ?4) AND id <> ?5",
+                params![get("source_id"), get("kind"), get("target_item"), get("target_ref"), id],
+                |r| r.get(0),
+            )
+            .optional()?,
+        _ => None,
+    };
+    Ok(found)
+}
+
+#[derive(Default)]
+struct Touched {
+    lanes: BTreeSet<String>,
+    projects: BTreeSet<String>,
+    /// Tasks and lanes that came in or moved in: not part of the order a winning cell may describe.
+    arrived: HashSet<String>,
+    winners: BTreeMap<(String, String), Vec<String>>,
+    next_numbers: Vec<(String, i64)>,
+    conflicts: Vec<(String, String, String)>,
+}
+
+fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
+    let mut s = Summary::default();
+    let baseline: HashSet<(String, i64)> = violations(tx)?.into_iter().map(|(child, row, _)| (child, row)).collect();
+    tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+    let max_hlc = set
+        .cells
+        .iter()
+        .map(|c| c.h)
+        .chain(set.orders.iter().map(|o| o.h))
+        .chain(set.tombstones.iter().map(|t| t.h))
+        .max();
+    tx.execute("UPDATE sync_self SET applying = 1, hlc = max(hlc, ?1)", [max_hlc.unwrap_or(0)])?;
+    let devices = set
+        .cells
+        .iter()
+        .map(|c| &c.d)
+        .chain(set.orders.iter().map(|o| &o.d))
+        .chain(set.tombstones.iter().map(|t| &t.d));
+    for d in devices {
+        tx.execute("INSERT OR IGNORE INTO sync_device (id) VALUES (?1)", [d])?;
+    }
+    let own = own_device(tx)?.unwrap_or_default();
+    let mut touched = Touched::default();
+
+    // Tombstones first, so the cells of rows that were deleted are skipped below.
+    for t in &set.tombstones {
+        if tomb_stamp(tx, &t.t, &t.r)?.is_none_or(|mine| mine < (t.h, t.d.clone())) {
+            put_tomb(tx, t)?;
+        }
+        s.tombstones += 1;
+    }
+
+    let mut rows: BTreeMap<(usize, &str), Vec<&super::Cell>> = BTreeMap::new();
+    for c in &set.cells {
+        let order = TABLES.iter().position(|t| *t == c.t).expect("validated");
+        rows.entry((order, c.r.as_str())).or_default().push(c);
+    }
+    for ((_, r), cells) in rows {
+        apply_row(tx, &set.vector, r, &cells, &mut s, &mut touched)?;
+    }
+
+    for o in &set.orders {
+        let table = if o.t == "lane_tasks" { "lane" } else { "project" };
+        let exists: bool =
+            tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"), [&o.r], |r| r.get(0))?;
+        if exists && cell_stamp(tx, &o.t, &o.r, "order")?.is_none_or(|mine| mine < (o.h, o.d.clone())) {
+            put_cell(tx, &o.t, &o.r, "order", o.h, &o.d, o.n)?;
+            touched.winners.insert((o.t.clone(), o.r.clone()), o.ids.clone());
+            if o.t == "lane_tasks" { &mut touched.lanes } else { &mut touched.projects }.insert(o.r.clone());
+            s.cells_applied += 1;
+        }
+    }
+
+    delete_rows(tx, set, &mut s, &mut touched)?;
+
+    // Anything still pointing at a row that is gone goes the way a cascade would (a task keeps its place and loses
+    // a vanished cycle or module). Rows that dangled before this apply are not ours to remove.
+    loop {
+        let bad: Vec<_> =
+            violations(tx)?.into_iter().filter(|(child, row, _)| !baseline.contains(&(child.clone(), *row))).collect();
+        if bad.is_empty() {
+            break;
+        }
+        for (child, row, parent) in bad {
+            s.orphans_removed += 1;
+            if child == "task" && (parent == "cycle" || parent == "module") {
+                tx.execute(&format!("UPDATE task SET {parent}_id = NULL WHERE rowid = ?1"), [row])?;
+            } else {
+                tx.execute(&format!("DELETE FROM {child} WHERE rowid = ?1"), [row])?;
+            }
+        }
+    }
+
+    for lane in &touched.lanes {
+        normalize(tx, "lane_tasks", lane, &touched)?;
+    }
+    for project in &touched.projects {
+        normalize(tx, "project_lanes", project, &touched)?;
+    }
+
+    // From here on the writes are this device's own, so they are captured and travel to the peers.
+    set_applying(tx, false)?;
+    for (task, field, local) in &touched.conflicts {
+        if !row_exists(tx, "task", task)? {
+            continue; // deleted in the same apply
+        }
+        let remote: String =
+            tx.query_row(&format!("SELECT {field} FROM task WHERE id = ?1"), [task], |r| r.get(0)).unwrap_or_default();
+        db::record_change(
+            tx,
+            &crate::TaskChange {
+                task_id: task.clone(),
+                at: db::now_millis(),
+                field: format!("{field} replaced by sync"),
+                old_value: local.clone(),
+                new_value: remote,
+            },
+        )?;
+        s.conflicts.push(Conflict { task: task.clone(), field: field.clone() });
+    }
+    for (project, number) in &touched.next_numbers {
+        tx.execute("UPDATE project SET next_number = max(next_number, ?2) WHERE id = ?1", params![project, number])?;
+    }
+    tx.execute(
+        "UPDATE project SET next_number = max(next_number, (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = project.id))",
+        [],
+    )?;
+    fix_status(tx)?;
+    renumber(tx, &own, &mut s)?;
+    Ok(s)
+}
+
+fn apply_row(
+    tx: &Connection,
+    vector: &BTreeMap<String, i64>,
+    r: &str,
+    cells: &[&super::Cell],
+    s: &mut Summary,
+    touched: &mut Touched,
+) -> Result<(), CoreError> {
+    let t = cells[0].t.as_str();
+    let present = cells.iter().find(|c| c.c == "present");
+    if let Some(ts) = tomb_stamp(tx, t, r)? {
+        let theirs = present.map(|c| (c.h, c.d.clone()));
+        let alive = theirs.is_some_and(|p| p > ts) || cell_stamp(tx, t, r, "present")?.is_some_and(|p| p > ts);
+        if !alive {
+            s.skipped += 1;
+            return Ok(());
+        }
+    }
+    let parts: Vec<&str> = r.split('|').collect();
+    let record = |c: &super::Cell| put_cell(tx, t, r, &c.c, c.h, &c.d, c.n);
+
+    if !row_exists(tx, t, r)? {
+        if present.is_none() {
+            s.skipped += 1;
+            return Ok(());
+        }
+        let mut values: BTreeMap<&str, Value> = BTreeMap::new();
+        for c in cells.iter().filter(|c| c.c != "present") {
+            values.insert(c.c.as_str(), to_sql(&c.v)?);
+        }
+        if let Some(other) = clash_with(tx, t, r, &values)? {
+            s.clashes.push(format!("{t} {r}"));
+            if other.as_str() < r {
+                local_tombstone(tx, t, r)?;
+                return Ok(());
+            }
+            tx.execute(&format!("DELETE FROM {t} WHERE id = ?1"), [&other])?;
+            local_tombstone(tx, t, &other)?;
+        }
+        let mut names: Vec<&str> = keys(t).to_vec();
+        let mut vals: Vec<Value> = parts.iter().map(|p| Value::Text((*p).to_string())).collect();
+        for (k, v) in &values {
+            names.push(k);
+            vals.push(v.clone());
+        }
+        if t == "task" || t == "lane" {
+            names.push("sort_order");
+            vals.push(Value::Integer(0)); // placed by `normalize`
+        }
+        let marks = (1..=names.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+        tx.execute_batch("SAVEPOINT row")?;
+        match tx
+            .execute(&format!("INSERT INTO {t} ({}) VALUES ({marks})", names.join(", ")), params_from_iter(vals.iter()))
+        {
+            Ok(_) => {
+                tx.execute_batch("RELEASE row")?;
+                for c in cells {
+                    record(c)?;
+                    s.cells_applied += 1;
+                }
+                s.rows_inserted += 1;
+                let text = |k: &str| match values.get(k) {
+                    Some(Value::Text(v)) => Some(v.clone()),
+                    _ => None,
+                };
+                if t == "task" {
+                    touched.arrived.insert(r.to_string());
+                    touched.lanes.extend(text("lane_id"));
+                } else if t == "lane" {
+                    touched.arrived.insert(r.to_string());
+                    touched.projects.extend(text("project_id"));
+                }
+            }
+            Err(e) => {
+                tx.execute_batch("ROLLBACK TO row; RELEASE row")?;
+                s.failed.push(format!("insert {t} {r}: {e}"));
+            }
+        }
+        return Ok(());
+    }
+
+    for c in cells {
+        let mine = cell_stamp(tx, t, r, &c.c)?;
+        if c.c == "present" {
+            if mine.is_none_or(|m| m < (c.h, c.d.clone())) {
+                record(c)?;
+            }
+            continue;
+        }
+        if t == "project" && c.c == "next_number" {
+            // Max wins, not the last writer; applied as a local write below so the peers get the larger value.
+            touched.next_numbers.push((r.to_string(), c.v.as_i64().unwrap_or(0)));
+            continue;
+        }
+        if mine.as_ref().is_some_and(|m| *m >= (c.h, c.d.clone())) {
+            s.cells_lost += 1;
+            continue;
+        }
+        let new = to_sql(&c.v)?;
+        let old: Value = tx
+            .prepare_cached(&format!("SELECT {} FROM {t} WHERE {}", c.c, where_keys(t)))?
+            .query_row(params_from_iter(parts.iter()), |row| row.get(0))?;
+        if t == "task" && (c.c == "title" || c.c == "notes") && old != new {
+            // Not a conflict when the sender had already seen the local edit (it just edited on top of it).
+            let seen = mine.as_ref().is_some_and(|(_, d)| {
+                let counter: i64 = tx
+                    .query_row(
+                        "SELECT counter FROM sync_cell WHERE tbl = ?1 AND row_id = ?2 AND col = ?3",
+                        params![t, r, c.c],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(i64::MAX);
+                vector.get(d).is_some_and(|v| *v >= counter)
+            });
+            if let (Value::Text(local), false) = (&old, seen) {
+                touched.conflicts.push((r.to_string(), c.c.clone(), local.clone()));
+            }
+        }
+        if t == "task" && c.c == "lane_id" {
+            touched.arrived.insert(r.to_string());
+            touched.lanes.extend(new_text(&new));
+            touched.lanes.extend(new_text(&old));
+        }
+        let mut p = vec![new];
+        p.extend(parts.iter().map(|x| Value::Text((*x).to_string())));
+        let wh = keys(t).iter().enumerate().map(|(i, k)| format!("{k} = ?{}", i + 2)).collect::<Vec<_>>().join(" AND ");
+        match tx.execute(&format!("UPDATE {t} SET {} = ?1 WHERE {wh}", c.c), params_from_iter(p.iter())) {
+            Ok(_) => {
+                record(c)?;
+                s.cells_applied += 1;
+            }
+            Err(e) => s.failed.push(format!("update {t} {r}.{}: {e}", c.c)),
+        }
+    }
+    Ok(())
+}
+
+fn new_text(v: &Value) -> Option<String> {
+    if let Value::Text(s) = v { Some(s.clone()) } else { None }
+}
+
+/// Tasks of `container` (a lane or project) with a cell newer than the delete.
+fn edited_after(tx: &Connection, column: &str, container: &str, ts: &Stamp) -> Result<Vec<String>, CoreError> {
+    let sql = format!(
+        "SELECT t.id FROM task t WHERE t.{column} = ?1
+           AND (SELECT max(hlc) FROM sync_cell WHERE tbl = 'task' AND row_id = t.id) > ?2"
+    );
+    let ids = tx.prepare(&sql)?.query_map(params![container, ts.0], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut Touched) -> Result<(), CoreError> {
+    let mut doomed: BTreeMap<(usize, String, String), Stamp> = BTreeMap::new();
+    for t in &set.tombstones {
+        if !row_exists(tx, &t.t, &t.r)? {
+            continue;
+        }
+        let ts = tomb_stamp(tx, &t.t, &t.r)?.expect("recorded above");
+        if cell_stamp(tx, &t.t, &t.r, "present")?.is_some_and(|p| p > ts) {
+            continue; // re-created after the delete (import Replace)
+        }
+        let order = TABLES.iter().position(|x| *x == t.t).expect("validated");
+        doomed.insert((order, t.t.clone(), t.r.clone()), ts);
+    }
+    let of = |doomed: &BTreeMap<(usize, String, String), Stamp>, t: &str| {
+        doomed.iter().filter(|((_, x, _), _)| x == t).map(|((_, _, r), ts)| (r.clone(), ts.clone())).collect::<Vec<_>>()
+    };
+
+    // Deletes win over edits, except that a task this store edited after the delete is kept: its project stays, and
+    // so does the project's Backlog lane, where the task goes. The kept rows are re-stamped so peers get them back.
+    let mut rescued: BTreeSet<String> = BTreeSet::new();
+    let mut keep: Vec<(String, String)> = vec![];
+    for (project, ts) in of(&doomed, "project") {
+        if edited_after(tx, "project_id", &project, &ts)?.is_empty() {
+            continue;
+        }
+        let Some(backlog) = db::first_lane_with_status(tx, &project, TaskStatus::Backlog)? else { continue };
+        keep.push(("project".into(), project));
+        keep.push(("lane".into(), backlog.id));
+    }
+    for (t, r) in &keep {
+        let order = TABLES.iter().position(|x| x == t).expect("known");
+        doomed.remove(&(order, t.clone(), r.clone()));
+        restamp(tx, t, r)?;
+    }
+    let mut moves: Vec<(String, String)> = vec![];
+    for (lane, ts) in of(&doomed, "lane") {
+        if !doomed.contains_key(&(1, "lane".into(), lane.clone())) {
+            continue; // kept with its project
+        }
+        let project: String = tx.query_row("SELECT project_id FROM lane WHERE id = ?1", [&lane], |r| r.get(0))?;
+        let Some(backlog) = db::first_lane_with_status(tx, &project, TaskStatus::Backlog)? else { continue };
+        if backlog.id == lane || doomed.contains_key(&(1, "lane".into(), backlog.id.clone())) {
+            continue; // the whole project goes
+        }
+        for task in edited_after(tx, "lane_id", &lane, &ts)? {
+            moves.push((task, backlog.id.clone()));
+        }
+    }
+    set_applying(tx, false)?;
+    for (task, backlog) in &moves {
+        let lane = db::lane(tx, backlog)?;
+        let item = db::task(tx, task)?;
+        touched.lanes.insert(item.lane_id.clone());
+        touched.lanes.insert(backlog.clone());
+        let next: i64 =
+            tx.query_row("SELECT coalesce(max(sort_order), 0) + 1 FROM task WHERE lane_id = ?1", [backlog], |r| {
+                r.get(0)
+            })?;
+        db::upsert_task(tx, &TaskItem { lane_id: backlog.clone(), sort_order: next, ..item }.with_status(lane.status))?;
+        // The other side may have dropped it, or its history, labels, links and pins, with no word: send them all again.
+        let mut family: Vec<(&str, String)> = vec![("task", task.clone())];
+        let ids = |sql: &str| -> Result<Vec<String>, CoreError> {
+            Ok(tx.prepare(sql)?.query_map([task], |r| r.get(0))?.collect::<Result<_, _>>()?)
+        };
+        for (t, sql) in [
+            ("task_change", "SELECT sync_id FROM task_change WHERE task_id = ?1"),
+            ("task_label", "SELECT task_id || '|' || label_id FROM task_label WHERE task_id = ?1"),
+            ("item_link", "SELECT id FROM item_link WHERE source_id = ?1 OR target_item = ?1"),
+            ("pin", "SELECT id FROM pin WHERE task_id = ?1"),
+        ] {
+            family.extend(ids(sql)?.into_iter().map(|id| (t, id)));
+        }
+        for (t, id) in family {
+            restamp(tx, t, &id)?;
+            doomed.remove(&(TABLES.iter().position(|x| *x == t).expect("known"), t.into(), id));
+        }
+        rescued.insert(task.clone());
+    }
+    set_applying(tx, true)?;
+    s.rescued.extend(rescued);
+    // The other side dropped what it received for a project it had deleted, and will not be sent it again unless it
+    // is re-stamped: send the whole kept project once more.
+    for (t, project) in &keep {
+        if t != "project" {
+            continue;
+        }
+        let rows: Vec<(String, String)> = tx
+            .prepare(
+                "SELECT 'lane', id FROM lane WHERE project_id = ?1 UNION ALL SELECT 'label', id FROM label WHERE project_id = ?1
+                 UNION ALL SELECT 'module', id FROM module WHERE project_id = ?1 UNION ALL SELECT 'cycle', id FROM cycle WHERE project_id = ?1
+                 UNION ALL SELECT 'pin', id FROM pin WHERE project_id = ?1 UNION ALL SELECT 'task', id FROM task WHERE project_id = ?1
+                 UNION ALL SELECT 'task_label', task_id || '|' || label_id FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'item_link', id FROM item_link WHERE source_id IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'task_change', sync_id FROM task_change WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)",
+            )?
+            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (table, id) in rows {
+            let order = TABLES.iter().position(|x| *x == table).expect("known");
+            if !doomed.contains_key(&(order, table.clone(), id.clone())) {
+                restamp(tx, &table, &id)?;
+            }
+        }
+    }
+
+    for ((_, t, r), _) in doomed {
+        if row_exists(tx, &t, &r)? {
+            let parts: Vec<&str> = r.split('|').collect();
+            tx.execute(&format!("DELETE FROM {t} WHERE {}", where_keys(&t)), params_from_iter(parts.iter()))?;
+            s.rows_deleted += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the tasks of a lane (or the lanes of a project) in the order of the winning order cell, or in their current
+/// order when no remote cell won. Members the order does not name go last in their current order. That result is
+/// this device's opinion, so it is marked dirty and stamped as a local write that wins on the peers.
+fn normalize(tx: &Connection, kind: &str, container: &str, touched: &Touched) -> Result<(), CoreError> {
+    let (select, update, first) = if kind == "lane_tasks" {
+        (
+            "SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order, id",
+            "UPDATE task SET sort_order = ?2 WHERE id = ?1 AND sort_order IS NOT ?2",
+            1,
+        )
+    } else {
+        (
+            "SELECT id FROM lane WHERE project_id = ?1 ORDER BY sort_order, id",
+            "UPDATE lane SET sort_order = ?2 WHERE id = ?1 AND sort_order IS NOT ?2",
+            0,
+        )
+    };
+    let members: Vec<String> = tx.prepare(select)?.query_map([container], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let winner = touched.winners.get(&(kind.to_string(), container.to_string()));
+    let mut seen = HashSet::new();
+    let mut order: Vec<String> = match winner {
+        Some(ids) => ids.iter().filter(|id| members.contains(id) && seen.insert((*id).clone())).cloned().collect(),
+        None => members
+            .iter()
+            .filter(|id| !touched.arrived.contains(*id))
+            .inspect(|id| _ = seen.insert((*id).clone()))
+            .cloned()
+            .collect(),
+    };
+    let tail: Vec<String> = members.iter().filter(|id| !seen.contains(*id)).cloned().collect();
+    order.extend(tail.iter().cloned());
+    let mut statement = tx.prepare_cached(update)?;
+    for (i, id) in order.iter().enumerate() {
+        statement.execute(params![id, i as i64 + first])?;
+    }
+    if !tail.is_empty() {
+        tx.execute("INSERT INTO sync_dirty VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![kind, container])?;
+    }
+    Ok(())
+}
+
+/// A task's status is its lane's status (the core keeps that for local writes; a merge can break it).
+fn fix_status(tx: &Connection) -> Result<(), CoreError> {
+    let ids: Vec<(String, String)> = tx
+        .prepare("SELECT t.id, t.lane_id FROM task t JOIN lane l ON l.id = t.lane_id WHERE t.status IS NOT l.status")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (task, lane) in ids {
+        let status = db::lane(tx, &lane)?.status;
+        db::upsert_task(tx, &db::task(tx, &task)?.with_status(status))?;
+    }
+    Ok(())
+}
+
+/// Two tasks with one number in a project: the one created later (creation stamp, then id) gets the next free number,
+/// but only on the device that created it, so just one side writes.
+// shortcut: a loser whose creating device never syncs again keeps the duplicate number; show both ids then.
+fn renumber(tx: &Connection, own: &str, s: &mut Summary) -> Result<(), CoreError> {
+    let dups: Vec<(String, String, i64)> = tx
+        .prepare(
+            "SELECT t.id, t.project_id, t.number FROM task t WHERE EXISTS
+               (SELECT 1 FROM task o WHERE o.project_id = t.project_id AND o.number = t.number AND o.id <> t.id)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    type Creation = (i64, String, String); // stamp, task id, creating device
+    let mut groups: BTreeMap<(String, i64), Vec<Creation>> = BTreeMap::new();
+    for (id, project, number) in dups {
+        let (hlc, device) = cell_stamp(tx, "task", &id, "present")?.unwrap_or((i64::MAX, String::new()));
+        groups.entry((project, number)).or_default().push((hlc, id, device));
+    }
+    for ((project, number), mut tasks) in groups {
+        tasks.sort();
+        for (_, id, _) in tasks.into_iter().skip(1).filter(|(_, _, device)| device == own) {
+            let new = db::take_task_number(tx, &project)?;
+            tx.execute("UPDATE task SET number = ?2 WHERE id = ?1", params![id, new])?;
+            let key = db::project(tx, &project)?.key;
+            db::record_change(
+                tx,
+                &crate::TaskChange {
+                    task_id: id.clone(),
+                    at: db::now_millis(),
+                    field: format!("renumbered from {key}-{number}"),
+                    old_value: format!("{key}-{number}"),
+                    new_value: format!("{key}-{new}"),
+                },
+            )?;
+            s.renumbered.push(Renumbered { task: id, from: number, to: new });
+        }
+    }
+    Ok(())
+}

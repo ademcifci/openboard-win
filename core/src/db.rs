@@ -8,7 +8,7 @@ use crate::model::{
     PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
-type Migration = fn(&Connection) -> Result<(), CoreError>;
+pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
 
 const MIGRATIONS: &[Migration] = &[
     create_projects_and_tasks,
@@ -45,11 +45,13 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
     )?;
-    migrate(conn, MIGRATIONS)?;
-    ensure_item_links(conn)
+    crate::sync::before_migrations(conn, MIGRATIONS.len())?;
+    let migrated = migrate(conn, MIGRATIONS).and_then(|()| ensure_item_links(conn));
+    crate::sync::after_migrations(conn)?;
+    migrated
 }
 
-fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(), CoreError> {
+pub(crate) fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(), CoreError> {
     let applied: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let applied = usize::try_from(applied).unwrap_or(usize::MAX);
     if applied > migrations.len() {

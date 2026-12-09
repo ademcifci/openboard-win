@@ -10,6 +10,7 @@ pub mod paths;
 pub mod previous;
 mod search;
 mod store;
+mod sync;
 mod transfer;
 
 pub use error::CoreError;
