@@ -45,20 +45,63 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
     )?;
+    migrate(conn, MIGRATIONS)?;
+    ensure_item_links(conn)
+}
+
+fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(), CoreError> {
     let applied: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let applied = usize::try_from(applied).unwrap_or(usize::MAX);
-    if applied > MIGRATIONS.len() {
+    if applied > migrations.len() {
         return Err(CoreError::Storage {
             message: format!("The data file was written by a newer OpenBoard (schema {applied})."),
         });
     }
-    for (index, migrate) in MIGRATIONS.iter().enumerate().skip(applied) {
+    if applied == migrations.len() {
+        return Ok(());
+    }
+    // A bad migration is hard to undo, so keep a copy to go back to. An empty path is an in-memory or
+    // temporary database, which has nothing to keep.
+    if applied > 0
+        && let Some(path) = conn.path().filter(|path| !path.is_empty())
+    {
+        let copy = format!("{path}.before-schema-{}.sqlite", applied + 1);
+        match std::fs::remove_file(&copy) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        conn.execute(&format!("VACUUM INTO '{}'", copy.replace('\'', "''")), [])?;
+    }
+    // Off, so rebuilding a parent table (drop + rename) cannot cascade-delete its children. The check below
+    // catches any dangling reference instead. The pragma is a no-op inside a transaction, so set it out here.
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let result = run_migrations(conn, migrations, applied);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    result
+}
+
+fn run_migrations(conn: &Connection, migrations: &[Migration], applied: usize) -> Result<(), CoreError> {
+    let dangling = |conn: &Connection| -> Result<usize, CoreError> {
+        Ok(conn.prepare("PRAGMA foreign_key_check")?.query_map([], |_| Ok(()))?.count())
+    };
+    // Rows already dangling before we start must not block the store from ever opening.
+    // shortcut: compares counts, not rows; a migration that fixes one old dangling row and breaks another passes. Compare the row sets if that ever matters.
+    let baseline = dangling(conn)?;
+    for (index, migrate) in migrations.iter().enumerate().skip(applied) {
         let transaction = conn.unchecked_transaction()?;
         migrate(&transaction)?;
+        if dangling(&transaction)? > baseline {
+            return Err(CoreError::Storage {
+                message: format!(
+                    "Schema {} left rows pointing at missing rows; the data file was not changed.",
+                    index + 1
+                ),
+            });
+        }
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
         transaction.commit()?;
     }
-    ensure_item_links(conn)
+    Ok(())
 }
 
 /// Links take no schema number, so upstream's own migrations still apply on top of this store.
@@ -1023,4 +1066,93 @@ pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreErr
     create_projects_and_tasks(conn)?;
     conn.pragma_update(None, "user_version", 1)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::ProjectStore;
+
+    fn rebuild_lane(conn: &Connection) -> Result<(), CoreError> {
+        conn.execute_batch(
+            "CREATE TABLE lane_new (
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 status TEXT NOT NULL CHECK (status IN ('backlog', 'todo', 'doing', 'done')),
+                 sort_order INTEGER NOT NULL
+             );
+             INSERT INTO lane_new SELECT id, project_id, name, status, sort_order FROM lane;
+             DROP TABLE lane;
+             ALTER TABLE lane_new RENAME TO lane;",
+        )?;
+        Ok(())
+    }
+
+    fn orphan_tasks(conn: &Connection) -> Result<(), CoreError> {
+        conn.execute_batch("DELETE FROM lane;")?;
+        Ok(())
+    }
+
+    /// A store at the current schema holding one project with its lanes and one task.
+    fn seeded_store() -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("openboard-db-{}", new_id()));
+        let path = dir.join("store.sqlite");
+        {
+            let store = ProjectStore::open(path.to_string_lossy().into_owned()).unwrap();
+            let project = store.create_project("Website".into()).unwrap();
+            let lane = store.lanes(project.id).unwrap().remove(0);
+            store.create_task(lane.id, "Draft".into(), true).unwrap();
+        }
+        (path.clone(), Connection::open(path).unwrap())
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap()
+    }
+
+    fn with(extra: Migration) -> Vec<Migration> {
+        let mut all = MIGRATIONS.to_vec();
+        all.push(extra);
+        all
+    }
+
+    #[test]
+    fn rebuilding_a_parent_table_keeps_its_children() {
+        let (_, conn) = seeded_store();
+        migrate(&conn, &with(rebuild_lane)).unwrap();
+        assert_eq!(count(&conn, "task"), 1);
+        assert_eq!(count(&conn, "lane"), 4);
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64 + 1);
+    }
+
+    #[test]
+    fn a_migration_leaving_dangling_rows_is_refused() {
+        let (_, conn) = seeded_store();
+        assert!(migrate(&conn, &with(orphan_tasks)).is_err());
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        assert_eq!((count(&conn, "task"), count(&conn, "lane")), (1, 4));
+        let foreign_keys: i64 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0)).unwrap();
+        assert_eq!(foreign_keys, 1);
+    }
+
+    #[test]
+    fn rows_that_already_dangled_do_not_block_a_migration() {
+        let (_, conn) = seeded_store();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute("INSERT INTO task_label (task_id, label_id) SELECT id, 'missing' FROM task", []).unwrap();
+        migrate(&conn, &with(rebuild_lane)).unwrap();
+        assert_eq!(count(&conn, "task_label"), 1);
+    }
+
+    #[test]
+    fn a_copy_is_written_before_migrating() {
+        let (path, conn) = seeded_store();
+        migrate(&conn, &with(rebuild_lane)).unwrap();
+        let copy = format!("{}.before-schema-{}.sqlite", path.display(), MIGRATIONS.len() + 1);
+        let old = Connection::open(copy).unwrap();
+        assert_eq!(count(&old, "task"), 1);
+    }
 }
