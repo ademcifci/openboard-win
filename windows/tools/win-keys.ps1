@@ -751,6 +751,7 @@ try {
 
         Step "Small round buttons (add labels, card menu) are square at narrow width" {
             Ensure-BoardOpen
+            Dismiss-TaskPanel             # at 800px the open panel covers the lanes
             Click-Card "Checklist task"
             if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open for the chrome check." }
             $name = [Windows.Automation.AutomationElement]::NameProperty
