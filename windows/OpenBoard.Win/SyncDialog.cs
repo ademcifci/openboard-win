@@ -186,12 +186,15 @@ public sealed class SyncDialog : ContentDialog
         if (signature == _peerSignature) return;
         _peerSignature = signature;
 
-        var focusedDevice = (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag as string;
+        // XamlRoot is null on the first Apply, called from the constructor.
+        var focusedDevice = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag as string;
         _peers.Children.Clear();
         foreach (var peer in status.Peers)
         {
             var unpair = new Button { Content = "Unpair", Tag = peer.Device };
             AutomationProperties.SetName(unpair, $"Unpair {peer.Name}");
+            // A StackPanel has no automation peer, so the row's state is read with its button.
+            AutomationProperties.SetFullDescription(unpair, $"{SyncText.Presence(peer.Online)}, {SyncText.LastSynced(peer.LastSync, now)}");
             unpair.Click += (_, _) => Ask(
                 $"Unpair {peer.Name}? Neither PC will sync with the other until you pair them again.",
                 "Yes, unpair", unpair, () => UnpairAsync(peer));
@@ -206,7 +209,6 @@ public sealed class SyncDialog : ContentDialog
             lines.Children.Add(DialogChrome.Hint(SyncText.LastSynced(peer.LastSync, now)));
             if (!string.IsNullOrEmpty(peer.LastError)) lines.Children.Add(DialogChrome.Hint(peer.LastError));
             var row = new StackPanel { Spacing = 4, Children = { lines, unpair } };
-            AutomationProperties.SetName(row, $"{peer.Name}, {SyncText.Presence(peer.Online)}, {SyncText.LastSynced(peer.LastSync, now)}");
             _peers.Children.Add(row);
         }
 
