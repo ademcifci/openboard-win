@@ -45,6 +45,17 @@ if (-not $NoRestore) {
 if ((Get-VM -Name $VmName).State -ne "Running") { Start-VM -Name $VmName }
 Wait-Guest
 
+# A checkpoint taken before the SDK went in still works: the missing SDK is downloaded (about a minute).
+Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+    if (Test-Path "C:\Program Files\dotnet\sdk\8.0.427") { return }
+    Write-Host "Installing the .NET SDK in the VM..."
+    Set-ExecutionPolicy -Scope Process Bypass -Force
+    $ProgressPreference = "SilentlyContinue"
+    $s = Join-Path $env:TEMP "dotnet-install.ps1"
+    Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $s -UseBasicParsing
+    & $s -Version 8.0.427 -InstallDir "C:\Program Files\dotnet" -NoPath | Out-Null
+}
+
 # Stage the source and the one build the tests use (the host's bin\ and dist\ folders are too big to copy whole).
 Write-Host "Copying the build into the VM..."
 $stage = Join-Path $results "stage"
