@@ -1,0 +1,13 @@
+[package]
+name = "sync-spike-db"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+openboard-core = { path = "../../core" }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = "1"
+rand = "0.8"

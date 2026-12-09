@@ -1,0 +1,15 @@
+[package]
+name = "dll-a"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[lib]
+name = "dll_a"
+crate-type = ["cdylib"]
+[dependencies]
+openboard-core = { path = "../../../core" }
+[profile.release]
+codegen-units = 1
+opt-level = "s"
+lto = true
