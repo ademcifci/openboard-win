@@ -70,7 +70,7 @@ fn wait(what: &str, mut ok: impl FnMut() -> bool) {
 fn peer_count(path: &Path) -> i64 {
     let s = ProjectStore::open(path_str(path)).unwrap();
     let conn = s.connection();
-    conn.query_row("SELECT count(*) FROM sync_peer", [], |r| r.get(0)).unwrap_or(0)
+    conn.query_row("SELECT count(*) FROM obsync_peer", [], |r| r.get(0)).unwrap_or(0)
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn an_unpaired_key_is_refused_and_changes_nothing() {
     let id: EndpointId = sa.device().parse().unwrap();
     sc.sh.allow(id, true); // the stranger is willing; A must still say no
     let result = sc.rt.block_on(sc.sh.sync_with(id));
-    assert!(result.is_err(), "a key that is not in sync_peer must be refused");
+    assert!(result.is_err(), "a key that is not in obsync_peer must be refused");
     assert_eq!(titles(&a), ["secret work"]);
     assert_eq!(titles(&c), ["stranger"]);
 }

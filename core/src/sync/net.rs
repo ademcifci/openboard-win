@@ -2,7 +2,7 @@
 //!
 //! One iroh endpoint per store, keyed by a secret key kept in the OS credential store. Two ALPNs:
 //! - `openboard/pair/1`: open to strangers. One bounded message carrying the one-time secret from a pairing code.
-//! - `openboard/sync/1`: only for keys in `sync_peer`; refused in `after_handshake`, before any stream is read.
+//! - `openboard/sync/1`: only for keys in `obsync_peer`; refused in `after_handshake`, before any stream is read.
 //!
 //! Sync session (one bidirectional stream, both sides symmetric, frames are a u32 big-endian length + JSON, at most
 //! 64 MB): `{protocol, vector}` both ways, then each side's `changes_since(peer vector)`, then each side applies what
@@ -155,7 +155,7 @@ fn peers_of(conn: &Db) -> Result<Vec<(String, String, i64)>, CoreError> {
         return Ok(vec![]);
     }
     conn.execute_batch(NET_SQL)?;
-    let mut statement = conn.prepare("SELECT device, name, paired_at FROM sync_peer ORDER BY paired_at, device")?;
+    let mut statement = conn.prepare("SELECT device, name, paired_at FROM obsync_peer ORDER BY paired_at, device")?;
     let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -173,7 +173,7 @@ fn adopt(conn: &Db, device: &str) -> Result<(), CoreError> {
 
 fn add_peer(conn: &Db, device: &str, name: &str) -> Result<(), CoreError> {
     conn.execute(
-        "INSERT OR REPLACE INTO sync_peer (device, name, paired_at) VALUES (?1, ?2, ?3)",
+        "INSERT OR REPLACE INTO obsync_peer (device, name, paired_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![device, name, unix() as i64],
     )?;
     Ok(())
@@ -193,13 +193,14 @@ pub fn default_name() -> String {
 }
 
 pub fn own_name(conn: &Db) -> String {
-    conn.query_row("SELECT name FROM sync_name", [], |r| r.get(0)).unwrap_or_else(|_| default_name())
+    conn.query_row("SELECT name FROM obsync_name", [], |r| r.get(0)).unwrap_or_else(|_| default_name())
 }
 
 /// The relay set for this store (None: n0's) and whether it syncs only on the local network.
 pub fn settings(conn: &Db) -> (Option<String>, bool) {
-    let get =
-        |k: &str| conn.query_row("SELECT value FROM sync_setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
+    let get = |k: &str| {
+        conn.query_row("SELECT value FROM obsync_setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok()
+    };
     (get("relay"), get("local_only").as_deref() == Some("1"))
 }
 
@@ -211,22 +212,22 @@ pub fn set_settings(conn: &Db, relay: Option<&str>, local_only: bool) -> Result<
     }
     // Its own table, not NET_SQL: settings can be made before sync is turned on.
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS sync_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
+        "CREATE TABLE IF NOT EXISTS obsync_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
     )?;
-    conn.execute("DELETE FROM sync_setting", [])?;
+    conn.execute("DELETE FROM obsync_setting", [])?;
     if let Some(url) = relay {
-        conn.execute("INSERT INTO sync_setting VALUES ('relay', ?1)", [url])?;
+        conn.execute("INSERT INTO obsync_setting VALUES ('relay', ?1)", [url])?;
     }
     if local_only {
-        conn.execute("INSERT INTO sync_setting VALUES ('local_only', '1')", [])?;
+        conn.execute("INSERT INTO obsync_setting VALUES ('local_only', '1')", [])?;
     }
     Ok(())
 }
 
 fn set_name(conn: &Db, name: &str) -> Result<(), CoreError> {
     conn.execute_batch(NET_SQL)?;
-    conn.execute("DELETE FROM sync_name", [])?;
-    conn.execute("INSERT INTO sync_name VALUES (?1)", [clean_name(name)])?;
+    conn.execute("DELETE FROM obsync_name", [])?;
+    conn.execute("INSERT INTO obsync_name VALUES (?1)", [clean_name(name)])?;
     Ok(())
 }
 
@@ -698,7 +699,7 @@ impl SyncHandler {
         if parse::<Head>(&first).is_ok_and(|h| h.unpair == Some(true)) {
             sh.allow(peer, false);
             sh.state.lock().unwrap_or_else(|e| e.into_inner()).remove(&peer.to_string());
-            sh.store.connection().execute("DELETE FROM sync_peer WHERE device = ?1", [peer.to_string()])?;
+            sh.store.connection().execute("DELETE FROM obsync_peer WHERE device = ?1", [peer.to_string()])?;
             conn.close(0u32.into(), b"unpaired");
             return Ok(());
         }
@@ -860,7 +861,7 @@ impl SyncService {
             let _ = told.await; // the notice goes out before the door closes on this peer
             sh.allow(id, false);
             sh.state.lock().unwrap_or_else(|e| e.into_inner()).remove(device);
-            sh.store.connection().execute("DELETE FROM sync_peer WHERE device = ?1", [device])?;
+            sh.store.connection().execute("DELETE FROM obsync_peer WHERE device = ?1", [device])?;
             Ok(())
         }))
     }

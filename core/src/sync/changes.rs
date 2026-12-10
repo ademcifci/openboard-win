@@ -10,10 +10,10 @@ fn vector_map(conn: &Connection) -> Result<BTreeMap<String, i64>, CoreError> {
     // cell, tombstone or self row is left out, as before.
     let mut statement = conn.prepare(
         "SELECT id, m FROM (SELECT d.id, max(
-               coalesce((SELECT max(counter) FROM sync_cell WHERE dev = d.n), -1),
-               coalesce((SELECT max(counter) FROM sync_tombstone WHERE dev = d.n), -1),
-               coalesce((SELECT max(counter) FROM sync_self WHERE dev = d.n), -1)) AS m
-             FROM sync_device d) WHERE m >= 0",
+               coalesce((SELECT max(counter) FROM obsync_cell WHERE dev = d.n), -1),
+               coalesce((SELECT max(counter) FROM obsync_tombstone WHERE dev = d.n), -1),
+               coalesce((SELECT max(counter) FROM obsync_self WHERE dev = d.n), -1)) AS m
+             FROM obsync_device d) WHERE m >= 0",
     )?;
     let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -46,7 +46,7 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
     let tx = conn.unchecked_transaction()?; // one snapshot for all the reads below
     let mut set = ChangeSet { vector: vector_map(&tx)?, cells: vec![], orders: vec![], tombstones: vec![] };
     let devices: Vec<(i64, String)> = tx
-        .prepare("SELECT n, id FROM sync_device")?
+        .prepare("SELECT n, id FROM obsync_device")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
@@ -55,15 +55,15 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
     let mut found: Vec<(String, String, String, i64, String, i64)> = vec![];
     for (dev, d) in &devices {
         let after = have.get(d).copied().unwrap_or(0);
-        let mut statement =
-            tx.prepare_cached("SELECT tbl, row_id, hlc, counter FROM sync_tombstone WHERE dev = ?1 AND counter > ?2")?;
+        let mut statement = tx
+            .prepare_cached("SELECT tbl, row_id, hlc, counter FROM obsync_tombstone WHERE dev = ?1 AND counter > ?2")?;
         for row in statement.query_map(params![dev, after], |r| {
             Ok(Tomb { t: r.get(0)?, r: r.get(1)?, h: r.get(2)?, d: d.clone(), n: r.get(3)? })
         })? {
             set.tombstones.push(row?);
         }
-        let mut statement =
-            tx.prepare_cached("SELECT tbl, row_id, col, hlc, counter FROM sync_cell WHERE dev = ?1 AND counter > ?2")?;
+        let mut statement = tx
+            .prepare_cached("SELECT tbl, row_id, col, hlc, counter FROM obsync_cell WHERE dev = ?1 AND counter > ?2")?;
         for row in statement.query_map(params![dev, after], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, d.clone(), r.get(4)?))
         })? {

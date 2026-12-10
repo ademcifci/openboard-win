@@ -82,8 +82,8 @@ fn pair() -> Pair {
     std::fs::copy(template(), &pb).unwrap();
     let (a, b) = (open(&pa), open(&pb));
     let c = b.connection();
-    c.execute("INSERT INTO sync_device (id) VALUES ('b')", []).unwrap();
-    c.execute("UPDATE sync_self SET dev = (SELECT n FROM sync_device WHERE id = 'b'), counter = 0", []).unwrap();
+    c.execute("INSERT INTO obsync_device (id) VALUES ('b')", []).unwrap();
+    c.execute("UPDATE obsync_self SET dev = (SELECT n FROM obsync_device WHERE id = 'b'), counter = 0", []).unwrap();
     drop(c);
     Pair { a, b, _files: Cleanup(vec![pa, pb]) }
 }
@@ -181,14 +181,14 @@ fn sync_is_off_until_enabled_and_leaves_nothing_behind() {
     let s = open(&path);
     seed(&s);
     let sql =
-        "SELECT count(*) FROM sqlite_master WHERE name LIKE 'sync\\_%' ESCAPE '\\' AND name <> 'task_change_sync_id'";
+        "SELECT count(*) FROM sqlite_master WHERE name LIKE 'obsync\\_%' ESCAPE '\\' AND name <> 'task_change_sync_id'";
     assert_eq!(count(&s, sql), 0, "a fresh store has no sync tables or triggers");
     assert!(s.sync_vector().is_err());
     s.sync_enable("x".into()).unwrap();
     s.sync_enable("x".into()).unwrap();
     assert!(s.sync_enable("y".into()).is_err(), "another device id is refused");
     assert!(count(&s, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'") > 70);
-    assert_eq!(count(&s, "SELECT count(*) FROM sync_cell WHERE tbl = 'task' AND col = 'present'"), 9);
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_cell WHERE tbl = 'task' AND col = 'present'"), 9);
     s.sync_disable().unwrap();
     assert_eq!(count(&s, sql), 0);
     assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'"), 0);
@@ -206,7 +206,7 @@ fn clock_skew_a_fast_clock_wins_until_the_others_catch_up() {
             p.b.connection()
                 .query_row("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) * 65536", [], |r| r.get(0))
                 .unwrap();
-        p.b.connection().execute("UPDATE sync_self SET hlc = ?1", [now + ahead]).unwrap();
+        p.b.connection().execute("UPDATE obsync_self SET hlc = ?1", [now + ahead]).unwrap();
         let project = first_project(&p.a);
         let title = |s: &ProjectStore| s.tasks(project.clone()).unwrap()[0].title.clone();
         let mut u = p.b.tasks(project.clone()).unwrap()[0].clone();
@@ -225,7 +225,7 @@ fn clock_skew_a_fast_clock_wins_until_the_others_catch_up() {
         converge(&p.a, &p.b, what);
         assert_eq!((title(&p.a), title(&p.b)), ("a, after the sync".into(), "a, after the sync".into()), "{what}");
         let hlc = |s: &ProjectStore| -> i64 {
-            s.connection().query_row("SELECT hlc FROM sync_self", [], |r| r.get(0)).unwrap()
+            s.connection().query_row("SELECT hlc FROM obsync_self", [], |r| r.get(0)).unwrap()
         };
         assert!(hlc(&p.a) >= now + ahead && hlc(&p.b) >= now + ahead, "{what}: both clocks start from the fast one");
     }
@@ -234,7 +234,7 @@ fn clock_skew_a_fast_clock_wins_until_the_others_catch_up() {
 #[test]
 fn rule1_last_writer_wins_per_cell() {
     let p = pair();
-    let sql = "SELECT sql FROM sqlite_master WHERE name = 'sync_cell'";
+    let sql = "SELECT sql FROM sqlite_master WHERE name = 'obsync_cell'";
     let ddl: String = p.a.connection().query_row(sql, [], |r| r.get(0)).unwrap();
     assert!(ddl.contains("WITHOUT ROWID"));
     let mut t = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
@@ -263,7 +263,7 @@ fn rule2_order_is_one_cell_per_lane_and_unknown_ids_go_last() {
     tick();
     let last = lane_order(&p.a, &lane)[2].clone();
     p.a.move_task(last.clone(), lane.clone(), 0).unwrap();
-    assert_eq!(count(&p.a, "SELECT count(*) FROM sync_cell WHERE tbl = 'task' AND col = 'sort_order'"), 0);
+    assert_eq!(count(&p.a, "SELECT count(*) FROM obsync_cell WHERE tbl = 'task' AND col = 'sort_order'"), 0);
     converge(&p.a, &p.b, "rule 2");
     for s in [&p.a, &p.b] {
         let order = lane_order(s, &lane);
@@ -277,7 +277,7 @@ fn rule3_a_recreated_row_beats_its_tombstone() {
     let p = pair();
     let before = dump(&p.a);
     p.a.import_json(p.a.export_json().unwrap(), ImportMode::Replace).unwrap();
-    assert!(count(&p.a, "SELECT count(*) FROM sync_tombstone") > 20);
+    assert!(count(&p.a, "SELECT count(*) FROM obsync_tombstone") > 20);
     converge(&p.a, &p.b, "rule 3");
     assert_eq!(count(&p.b, "SELECT count(*) FROM task"), 9);
     assert_eq!(dump(&p.b).len(), before.len());
@@ -483,11 +483,11 @@ fn migrations_that_drop_a_column_or_rebuild_a_table_work_with_sync_on() {
         super::after_migrations(&conn).unwrap();
     }
     assert_eq!(
-        count(&s, "SELECT count(*) FROM sync_cell WHERE tbl = 'lane' AND row_id = 'migrated' AND col = 'present'"),
+        count(&s, "SELECT count(*) FROM obsync_cell WHERE tbl = 'lane' AND row_id = 'migrated' AND col = 'present'"),
         1
     );
-    assert_eq!(count(&s, "SELECT count(*) FROM sync_cell WHERE tbl = 'lane_tasks' AND row_id = 'migrated'"), 1);
-    let counter = || count(&s, "SELECT counter FROM sync_self");
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = 'migrated'"), 1);
+    let counter = || count(&s, "SELECT counter FROM obsync_self");
     let before = counter();
     s.connection().execute("UPDATE lane SET name = 'renamed' WHERE id = 'migrated'", []).unwrap();
     s.connection().execute("UPDATE module SET name = 'renamed'", []).unwrap();
@@ -502,7 +502,8 @@ fn a_schema_changed_outside_our_migrations_is_repaired_on_the_next_open() {
     let s = open(&path);
     seed(&s);
     s.sync_enable("x".into()).unwrap();
-    let triggers = || count(&s, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'sync_task_u_x'");
+    let triggers =
+        || count(&s, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'obsync_task_u_x'");
     let conn = s.connection();
     super::after_migrations(&conn).unwrap(); // matching stamp: nothing to do
     conn.execute_batch("ALTER TABLE task ADD COLUMN x TEXT").unwrap();
@@ -510,13 +511,13 @@ fn a_schema_changed_outside_our_migrations_is_repaired_on_the_next_open() {
     assert_eq!(triggers(), 0);
     super::after_migrations(&s.connection()).unwrap();
     assert_eq!(triggers(), 1);
-    assert_eq!(count(&s, "SELECT count(*) FROM sync_cell WHERE tbl = 'task' AND col = 'x'"), 9);
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_cell WHERE tbl = 'task' AND col = 'x'"), 9);
     // A lost trigger, and a row written while it was missing.
-    s.connection().execute_batch("DROP TRIGGER sync_project_i; INSERT INTO project (id, name, sort_order, created_at) VALUES ('late', 'Late', 9, 1)").unwrap();
-    assert_eq!(count(&s, "SELECT count(*) FROM sync_cell WHERE row_id = 'late'"), 0);
+    s.connection().execute_batch("DROP TRIGGER obsync_project_i; INSERT INTO project (id, name, sort_order, created_at) VALUES ('late', 'Late', 9, 1)").unwrap();
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_cell WHERE row_id = 'late'"), 0);
     super::after_migrations(&s.connection()).unwrap();
-    assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE name = 'sync_project_i'"), 1);
-    assert!(count(&s, "SELECT count(*) FROM sync_cell WHERE tbl = 'project' AND row_id = 'late'") > 5);
+    assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE name = 'obsync_project_i'"), 1);
+    assert!(count(&s, "SELECT count(*) FROM obsync_cell WHERE tbl = 'project' AND row_id = 'late'") > 5);
 }
 
 struct Rng(u64);
@@ -721,7 +722,7 @@ fn rebind_continues_a_copied_store_as_a_new_device() {
     let _files = Cleanup(vec![path.clone()]);
     let s = open(&path);
     s.connection().execute_batch(crate::sync::NET_SQL).unwrap();
-    s.connection().execute("INSERT INTO sync_peer VALUES ('old-peer', 'Old', 1)", []).unwrap();
+    s.connection().execute("INSERT INTO obsync_peer VALUES ('old-peer', 'Old', 1)", []).unwrap();
     s.sync_rebind("c".into()).unwrap();
     s.sync_rebind("c".into()).unwrap(); // idempotent
     let lane = s.lanes(s.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone();
@@ -732,7 +733,7 @@ fn rebind_continues_a_copied_store_as_a_new_device() {
     let all: serde_json::Value = serde_json::from_str(&s.sync_changes_since("{}".into()).unwrap()).unwrap();
     let cells = all["cells"].as_array().unwrap();
     assert!(cells.iter().any(|c| c["d"] == "a") && cells.iter().any(|c| c["d"] == "c"));
-    let peers: i64 = s.connection().query_row("SELECT count(*) FROM sync_peer", [], |r| r.get(0)).unwrap();
+    let peers: i64 = s.connection().query_row("SELECT count(*) FROM obsync_peer", [], |r| r.get(0)).unwrap();
     assert_eq!(peers, 0, "peers paired by the old PC mean nothing to the new one");
 }
 
@@ -818,4 +819,61 @@ fn scale_a_large_store_first_sync_and_then_a_small_change() {
     let tasks =
         |s: &ProjectStore| -> i64 { s.connection().query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap() };
     assert_eq!(tasks(&b), 5000);
+}
+
+#[test]
+fn a_store_with_the_old_sync_names_is_renamed_on_open() {
+    let path = fresh_path();
+    std::fs::copy(template(), &path).unwrap();
+    let _files = Cleanup(vec![path.clone()]);
+    let before = {
+        let s = open(&path);
+        s.connection().execute_batch(crate::sync::NET_SQL).unwrap();
+        s.connection().execute("INSERT INTO obsync_peer VALUES ('p', 'Peer', 1)", []).unwrap();
+        count(&s, "SELECT count(*) FROM obsync_cell")
+    };
+    {
+        // Put the old names back by hand.
+        let c = Connection::open(&path).unwrap();
+        let triggers: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'obsync\\_%' ESCAPE '\\'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for t in triggers {
+            c.execute_batch(&format!("DROP TRIGGER {t}")).unwrap();
+        }
+        c.execute_batch(
+            "DROP INDEX obsync_cell_counter; DROP INDEX obsync_tombstone_counter; DROP INDEX obsync_task_number",
+        )
+        .unwrap();
+        for t in ["cell", "tombstone", "dirty", "self", "device", "peer", "name"] {
+            c.execute_batch(&format!("ALTER TABLE obsync_{t} RENAME TO sync_{t}")).unwrap();
+        }
+        c.execute_batch("CREATE TRIGGER sync_task_i AFTER INSERT ON task BEGIN SELECT 1; END").unwrap();
+    }
+    let s = open(&path);
+    let old = "SELECT count(*) FROM sqlite_master WHERE name LIKE 'sync\\_%' ESCAPE '\\'";
+    assert_eq!(count(&s, old), 0);
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_cell"), before);
+    assert_eq!(count(&s, "SELECT count(*) FROM obsync_peer"), 1);
+    let lane = s.lanes(s.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone();
+    let task = s.create_task(lane, "after upgrade".into(), false).unwrap();
+    let recorded = format!("SELECT count(*) FROM obsync_cell WHERE tbl = 'task' AND row_id = '{}'", task.id);
+    assert!(count(&s, &recorded) > 0, "the recreated triggers record the write");
+}
+
+#[test]
+fn foreign_sync_tables_are_left_alone() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    drop(open(&path));
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("CREATE TABLE sync_device (id TEXT, name TEXT); CREATE TABLE sync_self (x INTEGER)").unwrap();
+    }
+    let s = open(&path);
+    assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE name IN ('sync_device', 'sync_self')"), 2);
 }

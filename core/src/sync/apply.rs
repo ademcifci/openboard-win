@@ -84,7 +84,7 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
 fn cell_stamp(tx: &Connection, t: &str, r: &str, c: &str) -> Result<Option<Stamp>, CoreError> {
     Ok(tx
         .prepare_cached(
-            "SELECT x.hlc, d.id FROM sync_cell x JOIN sync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2 AND x.col = ?3",
+            "SELECT x.hlc, d.id FROM obsync_cell x JOIN obsync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2 AND x.col = ?3",
         )?
         .query_row(params![t, r, c], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
@@ -93,7 +93,7 @@ fn cell_stamp(tx: &Connection, t: &str, r: &str, c: &str) -> Result<Option<Stamp
 fn tomb_stamp(tx: &Connection, t: &str, r: &str) -> Result<Option<Stamp>, CoreError> {
     Ok(tx
         .prepare_cached(
-            "SELECT x.hlc, d.id FROM sync_tombstone x JOIN sync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2",
+            "SELECT x.hlc, d.id FROM obsync_tombstone x JOIN obsync_device d ON d.n = x.dev WHERE x.tbl = ?1 AND x.row_id = ?2",
         )?
         .query_row(params![t, r], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
@@ -101,7 +101,7 @@ fn tomb_stamp(tx: &Connection, t: &str, r: &str) -> Result<Option<Stamp>, CoreEr
 
 fn put_cell(tx: &Connection, t: &str, r: &str, c: &str, h: i64, d: &str, n: i64) -> Result<(), CoreError> {
     tx.prepare_cached(
-        "INSERT INTO sync_cell VALUES (?1, ?2, ?3, ?4, (SELECT n FROM sync_device WHERE id = ?5), ?6)
+        "INSERT INTO obsync_cell VALUES (?1, ?2, ?3, ?4, (SELECT n FROM obsync_device WHERE id = ?5), ?6)
          ON CONFLICT (tbl, row_id, col) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
     )?
     .execute(params![t, r, c, h, d, n])?;
@@ -110,7 +110,7 @@ fn put_cell(tx: &Connection, t: &str, r: &str, c: &str, h: i64, d: &str, n: i64)
 
 fn put_tomb(tx: &Connection, t: &Tomb) -> Result<(), CoreError> {
     tx.execute(
-        "INSERT INTO sync_tombstone VALUES (?1, ?2, ?3, (SELECT n FROM sync_device WHERE id = ?4), ?5)
+        "INSERT INTO obsync_tombstone VALUES (?1, ?2, ?3, (SELECT n FROM obsync_device WHERE id = ?4), ?5)
          ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
         params![t.t, t.r, t.h, t.d, t.n],
     )?;
@@ -121,7 +121,7 @@ fn put_tomb(tx: &Connection, t: &Tomb) -> Result<(), CoreError> {
 fn local_tombstone(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
     bump(tx, 1)?;
     tx.execute(
-        "INSERT INTO sync_tombstone SELECT ?1, ?2, hlc, dev, counter FROM sync_self WHERE true
+        "INSERT INTO obsync_tombstone SELECT ?1, ?2, hlc, dev, counter FROM obsync_self WHERE true
          ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
         params![t, r],
     )?;
@@ -132,15 +132,15 @@ fn local_tombstone(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
 fn restamp(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
     bump(tx, 1)?;
     tx.execute(
-        "UPDATE sync_cell SET hlc = (SELECT hlc FROM sync_self), dev = (SELECT dev FROM sync_self),
-            counter = (SELECT counter FROM sync_self) WHERE tbl = ?1 AND row_id = ?2",
+        "UPDATE obsync_cell SET hlc = (SELECT hlc FROM obsync_self), dev = (SELECT dev FROM obsync_self),
+            counter = (SELECT counter FROM obsync_self) WHERE tbl = ?1 AND row_id = ?2",
         params![t, r],
     )?;
     Ok(())
 }
 
 fn set_applying(tx: &Connection, on: bool) -> Result<(), CoreError> {
-    tx.execute("UPDATE sync_self SET applying = ?1", [on])?;
+    tx.execute("UPDATE obsync_self SET applying = ?1", [on])?;
     Ok(())
 }
 
@@ -214,7 +214,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
         .chain(set.orders.iter().map(|o| o.h))
         .chain(set.tombstones.iter().map(|t| t.h))
         .max();
-    tx.execute("UPDATE sync_self SET applying = 1, hlc = max(hlc, ?1)", [max_hlc.unwrap_or(0)])?;
+    tx.execute("UPDATE obsync_self SET applying = 1, hlc = max(hlc, ?1)", [max_hlc.unwrap_or(0)])?;
     let devices = set
         .cells
         .iter()
@@ -222,7 +222,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
         .chain(set.orders.iter().map(|o| &o.d))
         .chain(set.tombstones.iter().map(|t| &t.d));
     for d in devices {
-        tx.execute("INSERT OR IGNORE INTO sync_device (id) VALUES (?1)", [d])?;
+        tx.execute("INSERT OR IGNORE INTO obsync_device (id) VALUES (?1)", [d])?;
     }
     let own = own_device(tx)?.unwrap_or_default();
     let mut touched = Touched::default();
@@ -423,7 +423,7 @@ fn apply_row(
             let seen = mine.as_ref().is_some_and(|(_, d)| {
                 let counter: i64 = tx
                     .query_row(
-                        "SELECT counter FROM sync_cell WHERE tbl = ?1 AND row_id = ?2 AND col = ?3",
+                        "SELECT counter FROM obsync_cell WHERE tbl = ?1 AND row_id = ?2 AND col = ?3",
                         params![t, r, c.c],
                         |row| row.get(0),
                     )
@@ -461,7 +461,7 @@ fn new_text(v: &Value) -> Option<String> {
 fn edited_after(tx: &Connection, column: &str, container: &str, ts: &Stamp) -> Result<Vec<String>, CoreError> {
     let sql = format!(
         "SELECT t.id FROM task t WHERE t.{column} = ?1
-           AND (SELECT max(hlc) FROM sync_cell WHERE tbl = 'task' AND row_id = t.id) > ?2"
+           AND (SELECT max(hlc) FROM obsync_cell WHERE tbl = 'task' AND row_id = t.id) > ?2"
     );
     let ids = tx.prepare(&sql)?.query_map(params![container, ts.0], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(ids)
@@ -618,7 +618,7 @@ fn normalize(tx: &Connection, kind: &str, container: &str, touched: &Touched) ->
         statement.execute(params![id, i as i64 + first])?;
     }
     if !tail.is_empty() {
-        tx.execute("INSERT INTO sync_dirty VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![kind, container])?;
+        tx.execute("INSERT INTO obsync_dirty VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![kind, container])?;
     }
     Ok(())
 }
