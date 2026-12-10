@@ -1,0 +1,37 @@
+using OpenBoard.Shell;
+using Xunit;
+
+namespace OpenBoard.Shell.Tests;
+
+public class SettingsCatalogTests
+{
+    [Fact]
+    public void Dark_mode_finds_appearance() => Assert.Equal(["appearance"], SettingsCatalog.Search("dark mode"));
+
+    [Fact]
+    public void A_prefix_finds_both_backup_rows() => Assert.Equal(["auto-backup", "backups"], SettingsCatalog.Search("back"));
+
+    [Fact]
+    public void Accents_are_ignored() => Assert.Equal(["appearance"], SettingsCatalog.Search("thème"));
+
+    [Fact]
+    public void Shortcut_keys_are_searchable() => Assert.Equal(["shortcuts"], SettingsCatalog.Search("ctrl+k"));
+
+    [Fact]
+    public void Startup_keyword_finds_launch_rows() =>
+        Assert.Equal(["start-with-windows", "launch-page"], SettingsCatalog.Search("start"));
+
+    [Fact]
+    public void No_match_is_empty() => Assert.Empty(SettingsCatalog.Search("zzz"));
+
+    [Fact]
+    public void Empty_query_returns_every_key()
+    {
+        Assert.Equal(SettingsCatalog.Entries.Select(entry => entry.Key), SettingsCatalog.Search(""));
+        Assert.Equal(SettingsCatalog.Entries.Count, SettingsCatalog.Search("  ").Count);
+    }
+
+    [Fact]
+    public void Keys_are_unique() =>
+        Assert.Equal(SettingsCatalog.Entries.Count, SettingsCatalog.Entries.Select(entry => entry.Key).Distinct().Count());
+}
