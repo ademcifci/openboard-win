@@ -324,6 +324,14 @@ fn oversized_and_unknown_messages_are_refused() {
         far.write_all(&(MAX_PAIR_MESSAGE as u32 + 1).to_be_bytes()).await.unwrap();
         assert!(read_frame(&mut near, MAX_PAIR_MESSAGE).await.is_err(), "a stranger's message is capped much lower");
 
+        // A length under the cap, then nothing: an error, and only what arrived was held.
+        let (mut near, mut far) = tokio::io::duplex(64);
+        far.write_all(&(400u32 * 1024 * 1024).to_be_bytes()).await.unwrap();
+        far.write_all(b"only this").await.unwrap();
+        drop(far);
+        let err = read_frame(&mut near, MAX_MESSAGE).await.unwrap_err().to_string();
+        assert!(err.contains("stopped in the middle"), "{err}");
+
         // A peer that speaks another protocol version is told so.
         let store = ProjectStore::open(":memory:".into()).unwrap();
         store.sync_enable("me".into()).unwrap();

@@ -33,13 +33,17 @@ pub const SYNC_ALPN: &[u8] = b"openboard/sync/1";
 pub const PAIR_ALPN: &[u8] = b"openboard/pair/1";
 pub const KEY_SERVICE: &str = "OpenBoard sync";
 const PROTOCOL: u32 = 1;
-const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+/// One change set is one message. A store with 5,000 tasks, long notes and their history came to about 50 MB;
+/// frames are read as they arrive, so the limit only bounds what a paired PC can make this one hold.
+const MAX_MESSAGE: usize = 512 * 1024 * 1024;
 const MAX_PAIR_MESSAGE: usize = 4 * 1024;
 const CODE_TTL: u64 = 10 * 60;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Between pairing dials while the other PC's address is not published yet.
 const PAIR_RETRY: Duration = Duration::from_secs(1);
-const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
+/// A whole exchange. Long because a first sync of a big store over a relay is slow; a vanished peer ends sooner, when
+/// the connection's idle timeout closes it.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const POLL: Duration = Duration::from_secs(2);
 const FULL_ROUND: Duration = Duration::from_secs(60);
 
@@ -202,9 +206,14 @@ fn set_name(conn: &Db, name: &str) -> Result<(), CoreError> {
 // MARK: Wire
 
 async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, body: &[u8]) -> Result<(), CoreError> {
-    // shortcut: no chunking, so a change set over 64 MB cannot sync; add batches when a store gets that big.
+    // shortcut: one message per change set, so a store whose changes pass MAX_MESSAGE cannot sync. Batches would need
+    // a cut that keeps parents with children (`apply` removes orphans but keeps their stamps).
     if body.len() > MAX_MESSAGE {
-        return Err(net("The changes are too big to send in one message."));
+        return Err(net(format!(
+            "This store's changes ({} MB) are more than sync can send at once ({} MB).",
+            body.len() / 1_000_000,
+            MAX_MESSAGE / 1_000_000
+        )));
     }
     w.write_all(&(body.len() as u32).to_be_bytes()).await.map_err(net)?;
     w.write_all(body).await.map_err(net)
@@ -217,8 +226,12 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<Vec<u
     if len > max {
         return Err(net(format!("The other device sent a message of {len} bytes; the limit is {max}.")));
     }
-    let mut body = vec![0u8; len];
-    r.read_exact(&mut body).await.map_err(net)?;
+    // Grows as the bytes arrive: a length alone must not make this PC reserve it.
+    let mut body = Vec::with_capacity(len.min(1024 * 1024));
+    let got = r.take(len as u64).read_to_end(&mut body).await.map_err(net)?;
+    if got != len {
+        return Err(net("The other device stopped in the middle of a message."));
+    }
     Ok(body)
 }
 

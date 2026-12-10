@@ -727,3 +727,59 @@ fn history_of_two_copies_is_not_duplicated_when_they_pair() {
     converge(&a, &b, "copies");
     assert_eq!((rows(&a), rows(&b)), (before, before));
 }
+
+/// Scale: a heavy store's first sync, applied to an empty one, then a one-task change. Prints sizes and times.
+/// `cargo test --release scale_ -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn scale_a_large_store_first_sync_and_then_a_small_change() {
+    let (pa, pb) = (fresh_path(), fresh_path());
+    let _files = Cleanup(vec![pa.clone(), pb.clone()]);
+    let (a, b) = (open(&pa), open(&pb));
+    let started = std::time::Instant::now();
+    let note = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(36); // about 2 KB
+    let big = "x".repeat(200 * 1024);
+    for p in 0..5 {
+        let project = a.create_project(format!("Project {p}")).unwrap();
+        let lanes = a.lanes(project.id.clone()).unwrap();
+        for n in 0..1000 {
+            let task = a.create_task(lanes[n % lanes.len()].id.clone(), format!("Task {p}-{n}"), false).unwrap();
+            let notes = if p == 0 && n < 20 { big.clone() } else { format!("{note} {n}") };
+            let task = a.update_task(crate::TaskItem { notes, ..task }).unwrap();
+            a.update_task(crate::TaskItem { title: format!("Task {p}-{n} edited"), ..task }).unwrap();
+        }
+    }
+    let history: i64 = a.connection().query_row("SELECT count(*) FROM task_change", [], |r| r.get(0)).unwrap();
+    let file = std::fs::metadata(&pa).unwrap().len()
+        + std::fs::metadata(format!("{}-wal", pa.display())).map_or(0, |m| m.len());
+    println!(
+        "built 5,000 tasks, {history} history rows, store {:.1} MB, in {:.1?}",
+        file as f64 / 1e6,
+        started.elapsed()
+    );
+
+    let t = std::time::Instant::now();
+    a.sync_enable("a".into()).unwrap();
+    b.sync_enable("b".into()).unwrap();
+    println!("enable (backfill): {:.1?}", t.elapsed());
+
+    let t = std::time::Instant::now();
+    let first = a.sync_changes_since(b.sync_vector().unwrap()).unwrap();
+    println!("first change set: {:.1} MB in {:.1?}", first.len() as f64 / 1e6, t.elapsed());
+    let t = std::time::Instant::now();
+    b.sync_apply(first).unwrap();
+    println!("applied on the empty store in {:.1?}", t.elapsed());
+
+    let task = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
+    a.update_task(crate::TaskItem { title: "one more edit".into(), ..task }).unwrap();
+    let t = std::time::Instant::now();
+    let small = a.sync_changes_since(b.sync_vector().unwrap()).unwrap();
+    println!("after one edit: {} bytes in {:.1?}", small.len(), t.elapsed());
+    let t = std::time::Instant::now();
+    b.sync_apply(small).unwrap();
+    let back = b.sync_changes_since(a.sync_vector().unwrap()).unwrap();
+    println!("applied, and the reply is {} bytes, in {:.1?}", back.len(), t.elapsed());
+    let tasks =
+        |s: &ProjectStore| -> i64 { s.connection().query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap() };
+    assert_eq!(tasks(&b), 5000);
+}

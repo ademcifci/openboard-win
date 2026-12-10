@@ -153,9 +153,13 @@ CREATE TABLE IF NOT EXISTS sync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRI
 
 /// Paired devices and this device's display name (at most one row). Also created on demand for stores that enabled
 /// sync before M2.
+/// The counter indexes ride along: `vector` and `changes_since` look up per device by counter, and this SQL runs on
+/// enable, rebind and every service start, so stores that turned sync on before the indexes existed get them too.
 pub(crate) const NET_SQL: &str = "
 CREATE TABLE IF NOT EXISTS sync_peer (device TEXT PRIMARY KEY, name TEXT NOT NULL, paired_at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sync_name (name TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_cell_counter ON sync_cell (dev, counter);
+CREATE INDEX IF NOT EXISTS sync_tombstone_counter ON sync_tombstone (dev, counter);
 ";
 
 /// Turns sync on for this store: tables, triggers, and a cell for every existing row. Idempotent.
