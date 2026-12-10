@@ -246,6 +246,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         var projectRows = new List<PaletteRow>();
         var taskRows = new List<PaletteRow>();
         var moduleRows = new List<PaletteRow>();
+        var settingRows = new List<PaletteRow>();
         foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask))
         {
             if (query.Length == 0 || PaletteCommands.Matches(query, command))
@@ -256,6 +257,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
         if (query.Length > 0)
         {
+            foreach (var key in OpenBoard.Shell.SettingsCatalog.Search(query))
+            {
+                var entry = OpenBoard.Shell.SettingsCatalog.Entries.First(item => item.Key == key);
+                settingRows.Add(new PaletteRow($"Settings: {entry.Title}", "Settings", new PaletteSelection.Setting(key), "\uf00f"));
+            }
+
             (SearchSnapshot Snapshot, IReadOnlyList<ProjectSummary> Projects) result;
             try
             {
@@ -301,7 +308,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         }
 
         var rows = new List<PaletteRow>();
-        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions) })
+        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions), ("Settings", settingRows) })
         {
             if (group.Count > 0)
             {
@@ -357,6 +364,8 @@ public abstract record PaletteSelection
     public sealed record Command(string Id) : PaletteSelection;
     public sealed record Search(string ProjectId, string? TaskId) : PaletteSelection;
     public sealed record Module(string ProjectId, string ModuleId) : PaletteSelection;
+    /// <summary>A row of the Settings dialog, by its <see cref="OpenBoard.Shell.SettingEntry.Key"/>.</summary>
+    public sealed record Setting(string Key) : PaletteSelection;
 }
 
 public sealed record SearchHit(string Label, string Kind, string ProjectId, string? TaskId);

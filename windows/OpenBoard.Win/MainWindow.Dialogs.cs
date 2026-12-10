@@ -284,6 +284,9 @@ public sealed partial class MainWindow
 
                 OpenProject(project, search.TaskId);
                 break;
+            case PaletteSelection.Setting setting:
+                await ShowSettingsAsync(setting.Key);
+                break;
             case PaletteSelection.Module module:
                 var moduleProjects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
                 var moduleProject = moduleProjects.FirstOrDefault(item => item.Id == module.ProjectId);
@@ -385,7 +388,8 @@ public sealed partial class MainWindow
         }
     }
 
-    public async Task ShowSettingsAsync()
+    /// <param name="focusKey">A <see cref="OpenBoard.Shell.SettingsCatalog"/> key to scroll to and focus (from the palette).</param>
+    public async Task ShowSettingsAsync(string? focusKey = null)
     {
         if (string.IsNullOrEmpty(_storePath))
         {
@@ -402,7 +406,8 @@ public sealed partial class MainWindow
         // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
         while (true)
         {
-            var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+            var dialog = new AppSettingsDialog(_storePath, focusKey) { XamlRoot = Content.XamlRoot };
+            focusKey = null; // only the first opening; coming back from Sync starts at the top
             await ShellDialogs.ShowAsync(dialog);
             if (!dialog.SyncRequested) return;
             await ShellDialogs.ShowAsync(new SyncDialog(_storePath, await SyncDialog.LoadStatusAsync(_storePath)) { XamlRoot = Content.XamlRoot });
