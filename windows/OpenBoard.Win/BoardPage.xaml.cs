@@ -21,8 +21,7 @@ public sealed partial class BoardPage : Page, IContentPage
     private string? _highlightedTaskId;
     private long _lastDataVersion = -1;
     private double _laneWidth = BoardMetrics.LaneWidth;
-    private BoardFilterKind _filterKind = BoardFilterKind.All;
-    private string? _filterValue;
+    private BoardFilters _filters = new();
     private bool _listView;
     private ElementTheme _pageTheme = ElementTheme.Light;
     internal ElementTheme BoardChromeTheme => _pageTheme;
@@ -31,14 +30,7 @@ public sealed partial class BoardPage : Page, IContentPage
 
     internal bool UsesListLayout => _listView;
 
-    private enum BoardFilterKind
-    {
-        All,
-        HideDone,
-        Priority,
-        Kind,
-        DueSoon,
-    }
+    internal int VisibleTaskCount => _board is null ? 0 : VisibleTasks(_board).Count();
 
     public BoardPage()
     {
@@ -135,22 +127,9 @@ public sealed partial class BoardPage : Page, IContentPage
     private void ApplySessionDisplay(AppSession session)
     {
         _listView = session.BoardListView;
-        _filterKind = session.BoardFilter switch
-        {
-            "hide-done" => BoardFilterKind.HideDone,
-            "priority:none" or "priority:low" or "priority:medium" or "priority:high" or "priority:urgent" => BoardFilterKind.Priority,
-            "kind:task" or "kind:bug" or "kind:feature" or "kind:improvement" => BoardFilterKind.Kind,
-            "due" => BoardFilterKind.DueSoon,
-            _ => BoardFilterKind.All,
-        };
-        var separator = session.BoardFilter.IndexOf(':');
-        _filterValue = separator >= 0 ? session.BoardFilter[(separator + 1)..] : null;
-        _moduleFilterId = session.ModuleFilterId;
-        _labelFilterIds = session.LabelFilterIds.ToHashSet();
+        _filters = session.Filters;
     }
 
-    private string? _moduleFilterId;
-    private HashSet<string> _labelFilterIds = [];
     private readonly List<TaskSummary> _visibleTaskOrder = [];
 
     private void OnSessionSelectionChanged()
@@ -399,7 +378,8 @@ public sealed partial class BoardPage : Page, IContentPage
         }
 
         _capturePrepApplied = true;
-        Shell.Session.SetBoardDisplay(true, "all");
+        Shell.Session.ClearFilters();
+        Shell.Session.SetBoardListView(true);
         ApplySessionDisplay(Shell.Session);
         RenderBoardView(board);
         var first = board.Tasks.OrderBy(task => task.SortOrder).FirstOrDefault();
@@ -409,12 +389,7 @@ public sealed partial class BoardPage : Page, IContentPage
         }
     }
 
-    private void ResetFilterToAll()
-    {
-        _filterKind = BoardFilterKind.All;
-        _filterValue = null;
-        Shell?.Session.SetBoardDisplay(_listView, "all");
-    }
+    private void ResetFilterToAll() => Shell?.Session.ClearFilters();
 
     private async Task CreateTaskInLaneAsync(string laneId, string title, bool clearComposer = false, TextBox? laneComposer = null)
     {
@@ -1145,27 +1120,9 @@ public sealed partial class BoardPage : Page, IContentPage
             .Where(lane => lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase))
             .Select(lane => lane.Id)
             .ToHashSet();
-        IEnumerable<TaskSummary> tasks = _filterKind switch
-        {
-            BoardFilterKind.HideDone => board.Tasks.Where(task => !doneLanes.Contains(task.LaneId)),
-            BoardFilterKind.Priority => board.Tasks.Where(task =>
-                task.Priority.Equals(_filterValue, StringComparison.OrdinalIgnoreCase)),
-            BoardFilterKind.Kind => board.Tasks.Where(task =>
-                task.Kind.Equals(_filterValue, StringComparison.OrdinalIgnoreCase)),
-            BoardFilterKind.DueSoon => board.Tasks.Where(IsDueWithinWeek),
-            _ => board.Tasks,
-        };
-        if (!string.IsNullOrEmpty(_moduleFilterId))
-        {
-            tasks = tasks.Where(task => task.ModuleId == _moduleFilterId);
-        }
-
-        if (_labelFilterIds.Count > 0)
-        {
-            tasks = tasks.Where(task => task.LabelIds.Any(id => _labelFilterIds.Contains(id)));
-        }
-
-        return tasks.Where(task => PassesDoneWindow(board, task));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        return board.Tasks.Where(task =>
+            _filters.Matches(task, doneLanes, today) && PassesDoneWindow(board, task));
     }
 
     private static IEnumerable<LaneSummary> BoardLanes(BoardSnapshot board)
@@ -1220,17 +1177,6 @@ public sealed partial class BoardPage : Page, IContentPage
         return task.CompletedAt >= cutoff;
     }
 
-    private static bool IsDueWithinWeek(TaskSummary task)
-    {
-        if (string.IsNullOrEmpty(task.DueDate) || !DateOnly.TryParse(task.DueDate, out var due))
-        {
-            return false;
-        }
-
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        return due >= today && due <= today.AddDays(7);
-    }
-
     private void RenderBoardView(BoardSnapshot board)
     {
         // Before any Visibility change: collapsing the host that holds focus throws focus away.
@@ -1279,12 +1225,10 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
-        var filtered = _filterKind != BoardFilterKind.All
-            || !string.IsNullOrEmpty(_moduleFilterId)
-            || _labelFilterIds.Count > 0;
+        var filtered = _filters.IsActive;
         EmptyStateTitle.Text = filtered ? "No tasks match" : "Nothing in view";
         EmptyStateMessage.Text = filtered
-            ? "Try a different filter or clear the module/label scope."
+            ? "Try different filters or clear them."
             : "All tasks are hidden by the current filter.";
         EmptyStateAddButton.Visibility = filtered ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -1391,9 +1335,9 @@ public sealed partial class BoardPage : Page, IContentPage
     private void ShowScopeFilterStatus()
     {
         var visibleCount = _board is null ? 0 : VisibleTasks(_board).Count();
-        if (!string.IsNullOrEmpty(_moduleFilterId) && _projectContext is not null)
+        if (!string.IsNullOrEmpty(_filters.ModuleId) && _projectContext is not null)
         {
-            var name = _projectContext.Modules.FirstOrDefault(m => m.Id == _moduleFilterId)?.Name ?? "module";
+            var name = _projectContext.Modules.FirstOrDefault(m => m.Id == _filters.ModuleId)?.Name ?? "module";
             ScopeBannerText.Text = visibleCount == 0
                 ? $"Module · {name}"
                 : $"Module · {name} · {visibleCount} task{(visibleCount == 1 ? "" : "s")}";
@@ -1401,9 +1345,9 @@ public sealed partial class BoardPage : Page, IContentPage
             return;
         }
 
-        if (_labelFilterIds.Count > 0 && _projectContext is not null)
+        if (_filters.LabelIds.Count > 0 && _projectContext is not null)
         {
-            var name = $"{_labelFilterIds.Count} labels";
+            var name = $"{_filters.LabelIds.Count} labels";
             ScopeBannerText.Text = visibleCount == 0
                 ? $"Label · {name}"
                 : $"Label · {name} · {visibleCount} task{(visibleCount == 1 ? "" : "s")}";
@@ -1418,8 +1362,6 @@ public sealed partial class BoardPage : Page, IContentPage
     {
         Shell?.Session.ClearBoardScope();
         _ = Shell?.ReloadSidebarPinsAsync();
-        _moduleFilterId = null;
-        _labelFilterIds.Clear();
         if (_board is not null)
         {
             RenderBoardView(_board);

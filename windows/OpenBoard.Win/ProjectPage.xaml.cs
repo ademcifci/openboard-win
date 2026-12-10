@@ -55,6 +55,28 @@ public sealed partial class ProjectPage : Page, IContentPage
         if (ProjectIconHost.Content is FontIcon fi)
             fi.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["OpenBoardPageTextBrush"];
         ProjectNameText.Text = fresh.Name;
+        _ = RefreshContextAsync();
+    }
+
+    /// <summary>Labels and modules for the filter menus; rebuilds the toolbar only when they changed.</summary>
+    private async Task RefreshContextAsync()
+    {
+        var args = _args;
+        if (args is null) return;
+        try
+        {
+            var context = await Task.Run(() => StoreClient.LoadProjectContext(args.StorePath, args.Project.Id));
+            if (_args != args) return;
+            var changed = _context is null
+                || !_context.Labels.Select(l => (l.Id, l.Name)).SequenceEqual(context.Labels.Select(l => (l.Id, l.Name)))
+                || !_context.Modules.Select(m => (m.Id, m.Name)).SequenceEqual(context.Modules.Select(m => (m.Id, m.Name)));
+            _context = context;
+            if (changed) BuildTabActionsWhenBoard(args.Tab);
+        }
+        catch
+        {
+            // Best-effort: the menus just stay empty until the next write.
+        }
     }
 
     private void OnBoardDisplayChanged() =>
@@ -68,6 +90,10 @@ public sealed partial class ProjectPage : Page, IContentPage
         Grid.SetColumn(HeaderActionsScroll, compact ? 0 : 1);
         Grid.SetColumnSpan(HeaderActionsScroll, compact ? 2 : 1);
         HeaderActionsScroll.Margin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0);
+        if (_args?.Tab == ProjectPageTab.Board && _expandedWidth > 0 && NeedsCollapse() != _collapsed)
+        {
+            BuildTabActions(ProjectPageTab.Board);
+        }
     }
 
     private void BuildTabActionsWhenBoard(ProjectPageTab? tab)
@@ -150,50 +176,52 @@ public sealed partial class ProjectPage : Page, IContentPage
         var layout = ToolbarMenuButton(
             session?.BoardListView == true ? "\ueb7a" : "\ue235",
             session?.BoardListView == true ? "List" : "Kanban");
+        layout.Tag = "layout";
         var layoutMenu = new MenuFlyout();
         layoutMenu.Items.Add(MenuItem("Kanban", "\ue235", () =>
         {
-            session?.SetBoardDisplay(false, session.BoardFilter);
+            _restoreFocusKey = "layout";
+            session?.SetBoardListView(false);
             BuildTabActions(ProjectPageTab.Board);
         }));
         layoutMenu.Items.Add(MenuItem("List", "\ueb7a", () =>
         {
-            session?.SetBoardDisplay(true, session.BoardFilter);
+            _restoreFocusKey = "layout";
+            session?.SetBoardListView(true);
             BuildTabActions(ProjectPageTab.Board);
         }));
         layout.Flyout = layoutMenu;
 
-        var filter = CircleToolbarButton("\ue8a7", "Filter tasks");
-        if (session is not null && session.BoardFilter != "all"
-            && Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accent))
+        var filters = session?.Filters ?? new BoardFilters();
+        var categories = new[]
         {
-            filter.BorderBrush = accent as Brush;
+            new FilterCategory("type", "Type", "\ue8fd", f => f.Kinds, Kinds.Select(k => (k, Title(k))).ToList()),
+            new FilterCategory("priority", "Priority", "\ue7c1", f => f.Priorities, Priorities.Select(p => (p, Title(p))).ToList()),
+            new FilterCategory("labels", "Labels", "\ue8ec", f => f.LabelIds,
+                (_context?.Labels ?? []).OrderBy(l => l.Name).Select(l => (l.Id, l.Name)).ToList()),
+        };
+        var modules = (_context?.Modules ?? []).OrderBy(m => m.Name).Select(m => (m.Id, m.Name)).ToList();
+        var moduleText = filters.ModuleId is null ? "Module"
+            : $"Module: {modules.FirstOrDefault(m => m.Id == filters.ModuleId).Name ?? "1 selected"}";
+
+        var accent = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentBrush)
+            ? accentBrush as Brush : null;
+        var categoryButtons = new List<Button>();
+        foreach (var category in categories)
+        {
+            var selected = category.Pick(filters);
+            var button = CategoryButton(category.Key, category.Glyph, CategoryText(category, filters), selected.Count > 0 ? accent : null);
+            var menu = new MenuFlyout();
+            FillCategoryItems(menu.Items, category, session);
+            button.Flyout = menu;
+            categoryButtons.Add(button);
         }
-        var filterMenu = new MenuFlyout();
-        foreach (var (title, value) in new[]
-        {
-            ("All work items", "all"),
-            ("Hide done", "hide-done"),
-            ("Due soon", "due"),
-            ("Priority: none", "priority:none"),
-            ("Priority: low", "priority:low"),
-            ("Priority: medium", "priority:medium"),
-            ("Priority: high", "priority:high"),
-            ("Priority: urgent", "priority:urgent"),
-            ("Type: task", "kind:task"),
-            ("Type: bug", "kind:bug"),
-            ("Type: feature", "kind:feature"),
-            ("Type: improvement", "kind:improvement"),
-        })
-        {
-            var filterValue = value;
-            var item = MenuItem(
-                title,
-                session?.BoardFilter == value ? "\ue460" : null,
-                () => session?.SetBoardDisplay(session.BoardListView, filterValue));
-            filterMenu.Items.Add(item);
-        }
-        filter.Flyout = filterMenu;
+
+        var moduleButton = CategoryButton("module", "\ue8f1", moduleText, filters.ModuleId is not null ? accent : null);
+        var moduleMenu = new MenuFlyout();
+        FillModuleItems(moduleMenu.Items, modules, filters, session);
+        moduleButton.Flyout = moduleMenu;
+        categoryButtons.Add(moduleButton);
 
         var display = new Button
         {
@@ -231,10 +259,164 @@ public sealed partial class ProjectPage : Page, IContentPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add work item");
         add.Click += (_, _) => App.RequestNewTask();
 
+        // Measure the full row first: when it does not fit, the four buttons move into the Filter menu.
+        var filter = CircleToolbarButton("\ue8a7", "Filter tasks");
+        filter.Tag = "filter";
         TabActionsHost.Children.Add(layout);
+        foreach (var button in categoryButtons) TabActionsHost.Children.Add(button);
+        TabActionsHost.Children.Add(filter);
         TabActionsHost.Children.Add(display);
-        TabActionsHost.Children.Insert(1, filter);
         TabActionsHost.Children.Add(add);
+        TabActionsHost.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        _expandedWidth = TabActionsHost.DesiredSize.Width;
+        _collapsed = NeedsCollapse();
+        if (_collapsed)
+        {
+            foreach (var button in categoryButtons) TabActionsHost.Children.Remove(button);
+        }
+
+        var filterMenu = new MenuFlyout();
+        if (_collapsed)
+        {
+            foreach (var category in categories)
+            {
+                var sub = new MenuFlyoutSubItem { Text = CategoryText(category, filters) };
+                FillCategoryItems(sub.Items, category, session);
+                filterMenu.Items.Add(sub);
+            }
+
+            var moduleSub = new MenuFlyoutSubItem { Text = moduleText };
+            FillModuleItems(moduleSub.Items, modules, filters, session);
+            filterMenu.Items.Add(moduleSub);
+            filterMenu.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        filterMenu.Items.Add(ToggleItem("Hide done", filters.HideDone, session, f => f.HideDone = !f.HideDone));
+        filterMenu.Items.Add(ToggleItem("Due soon", filters.DueSoon, session, f => f.DueSoon = !f.DueSoon));
+        filterMenu.Items.Add(new MenuFlyoutSeparator());
+        var clearAll = new MenuFlyoutItem { Text = "Clear all filters", IsEnabled = filters.IsActive };
+        clearAll.Click += (_, _) => Change(session, "filter", f => f.Clear());
+        filterMenu.Items.Add(clearAll);
+        filter.Flyout = filterMenu;
+
+        // State in the name as well as the accent border; an icon-only button would say nothing about it.
+        var active = (filters.HideDone ? 1 : 0) + (filters.DueSoon ? 1 : 0)
+            + (_collapsed ? categories.Count(c => c.Pick(filters).Count > 0) + (filters.ModuleId is null ? 0 : 1) : 0);
+        var filterName = active == 0 ? "Filter tasks" : $"Filter tasks ({active} active)";
+        ToolTipService.SetToolTip(filter, filterName);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(filter, filterName);
+        if (active > 0) filter.BorderBrush = accent;
+
+        if (_restoreFocusKey is { } key)
+        {
+            _restoreFocusKey = null;
+            var target = TabActionsHost.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == key);
+            // After the closing flyout has given focus back to the button it replaced.
+            DispatcherQueue.TryEnqueue(() => target?.Focus(FocusState.Programmatic));
+        }
+    }
+
+    private static readonly string[] Kinds = ["task", "bug", "feature", "improvement"];
+    private static readonly string[] Priorities = ["none", "low", "medium", "high", "urgent"];
+
+    private ProjectContext? _context;
+    private string? _restoreFocusKey;
+    private double _expandedWidth;
+    private bool _collapsed;
+
+    private sealed record FilterCategory(
+        string Key, string Name, string Glyph,
+        Func<BoardFilters, HashSet<string>> Pick, List<(string Id, string Text)> Options);
+
+    private static string Title(string value) => char.ToUpperInvariant(value[0]) + value[1..];
+
+    /// <summary>"Type", "Type: Bug", "Type (2)".</summary>
+    private static string CategoryText(FilterCategory category, BoardFilters filters)
+    {
+        var selected = category.Pick(filters);
+        return selected.Count switch
+        {
+            0 => category.Name,
+            1 => $"{category.Name}: {category.Options.FirstOrDefault(o => selected.Contains(o.Id)).Text ?? "1 selected"}",
+            _ => $"{category.Name} ({selected.Count})",
+        };
+    }
+
+    private double AvailableActionsWidth() =>
+        ProjectHeader.ActualWidth < 620
+            ? ProjectHeader.ActualWidth
+            : ProjectHeader.ActualWidth - ProjectBreadcrumb.ActualWidth - 16;
+
+    // Before the first layout there is no width to compare with; the first SizeChanged rebuilds if needed.
+    private bool NeedsCollapse() => ProjectHeader.ActualWidth > 0 && _expandedWidth > AvailableActionsWidth();
+
+    private void Change(AppSession? session, string focusKey, Action<BoardFilters> change)
+    {
+        _restoreFocusKey = focusKey;
+        session?.ChangeFilters(change);
+    }
+
+    private ToggleMenuFlyoutItem ToggleItem(string text, bool isChecked, AppSession? session, Action<BoardFilters> change)
+    {
+        var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = isChecked };
+        item.Click += (_, _) => Change(session, "filter", change);
+        return item;
+    }
+
+    private void FillCategoryItems(IList<MenuFlyoutItemBase> items, FilterCategory category, AppSession? session)
+    {
+        var selected = category.Pick(session?.Filters ?? new BoardFilters());
+        var key = _collapsed ? "filter" : category.Key;
+        if (category.Options.Count == 0)
+        {
+            items.Add(new MenuFlyoutItem { Text = $"No {category.Name.ToLowerInvariant()} in this project", IsEnabled = false });
+            return;
+        }
+
+        foreach (var (id, text) in category.Options)
+        {
+            var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = selected.Contains(id) };
+            item.Click += (_, _) => Change(session, key, f => BoardFilters.Toggle(category.Pick(f), id));
+            items.Add(item);
+        }
+
+        items.Add(new MenuFlyoutSeparator());
+        var clear = new MenuFlyoutItem { Text = "Clear filter", IsEnabled = selected.Count > 0 };
+        clear.Click += (_, _) => Change(session, key, f => category.Pick(f).Clear());
+        items.Add(clear);
+    }
+
+    private void FillModuleItems(
+        IList<MenuFlyoutItemBase> items, List<(string Id, string Name)> modules, BoardFilters filters, AppSession? session)
+    {
+        var key = _collapsed ? "filter" : "module";
+        if (modules.Count == 0)
+        {
+            items.Add(new MenuFlyoutItem { Text = "No modules in this project", IsEnabled = false });
+            return;
+        }
+
+        foreach (var (id, name) in modules)
+        {
+            var item = new RadioMenuFlyoutItem { Text = name, GroupName = "module", IsChecked = filters.ModuleId == id };
+            item.Click += (_, _) => Change(session, key, f => f.ModuleId = id);
+            items.Add(item);
+        }
+
+        items.Add(new MenuFlyoutSeparator());
+        var clear = new MenuFlyoutItem { Text = "Clear filter", IsEnabled = filters.ModuleId is not null };
+        clear.Click += (_, _) => Change(session, key, f => f.ModuleId = null);
+        items.Add(clear);
+    }
+
+    private static Button CategoryButton(string key, string glyph, string text, Brush? accent)
+    {
+        var button = CreateToolbarButton(glyph, text);
+        button.Tag = key;
+        ((StackPanel)button.Content).Children.Add(
+            new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue70d", FontSize = 10 });
+        if (accent is not null) button.BorderBrush = accent;
+        return button;
     }
 
     private static Button ToolbarMenuButton(string glyph, string title) =>
@@ -308,7 +490,9 @@ public sealed partial class ProjectPage : Page, IContentPage
 
     internal void NavigateTab(ProjectNavigationArgs args)
     {
+        if (_args?.Project.Id != args.Project.Id) _context = null;
         _args = args;
+        _ = RefreshContextAsync();
         TabNameText.Text = TabTitle(args.Tab);
         ProjectIconHost.Content = ProjectGlyph.Icon(args.Project.Icon, 16);
         if (ProjectIconHost.Content is FontIcon fi)

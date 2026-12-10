@@ -99,7 +99,7 @@ public sealed partial class MainWindow
         AppPreferences.LastProjectId = project.Id;
         if (wasNew)
         {
-            Session.SetBoardDisplay(AppPreferences.DefaultBoardListView, "all");
+            Session.SetBoardListView(AppPreferences.DefaultBoardListView);
         }
 
         Title = $"{project.Name} — OpenBoard";
