@@ -5,8 +5,9 @@
     <!-- Hover/pressed: ObHoverFillBrush / ObPressedFillBrush are the ONE fill for every hover (buttons, cards, rows, combo boxes); Light/Dark
          values equal ObTheme.ControlHover/ControlPressed (a self-test checks that). No opacity or lift on hover anywhere.
          Focus ring: one source of truth per theme. The leaf keys (generic.xaml aliases the parents with StaticResource,
-         so only leaves reach controls) alias ObFocusRingBrush / ObFocusRingInnerBrush. FocusRing.Apply (code) only
-         changes the Color of ObFocusRingBrush when a user's accent is under 3:1 on an app surface.
+         so only leaves reach controls) alias ObFocusRingBrush / ObFocusRingInnerBrush. FocusRing.Apply (code) sets the
+         Color of ObFocusRingBrush to the accent, or to another accent shade or a fixed blue when the accent is under 3:1 on an app
+         surface, at startup and on every accent change.
          Geometry: CONTROLS use FocusVisualMargin -4 (2px gap), ITEMS (cards, rows, lane headers, list items) also -4 (2px gap so focus is not colour alone), but no inner line: one ring. -->
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
