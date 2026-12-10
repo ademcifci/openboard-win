@@ -877,3 +877,32 @@ fn foreign_sync_tables_are_left_alone() {
     let s = open(&path);
     assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE name IN ('sync_device', 'sync_self')"), 2);
 }
+
+#[test]
+fn a_change_set_with_an_unknown_column_says_to_update() {
+    let p = pair();
+    let set = r#"{"vector":{},"cells":[{"t":"task","r":"x","c":"shiny","v":null,"h":1,"d":"z","n":1}],"orders":[],"tombstones":[]}"#;
+    let e = p.a.sync_apply(set.into()).unwrap_err().to_string();
+    assert!(e.contains("Update OpenBoard") && e.contains("task.shiny"), "{e}");
+}
+
+#[cfg(feature = "sync-net")]
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
+
+#[cfg(feature = "sync-net")]
+#[test]
+fn synced_schema_is_pinned_to_the_protocol() {
+    let p = pair();
+    let c = p.a.connection();
+    let mut schema: Vec<String> = TABLES
+        .iter()
+        .map(|t| format!("{t}({})", super::cell_cols(&c, t).unwrap().join(",")))
+        .chain(super::ORDERS.iter().map(|o| format!("order:{o}")))
+        .collect();
+    schema.sort();
+    assert_eq!(
+        (super::net::PROTOCOL, schema.join(";")),
+        (1, EXPECTED.to_string()),
+        "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/net.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
+    );
+}
