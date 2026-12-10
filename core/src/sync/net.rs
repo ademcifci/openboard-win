@@ -354,6 +354,10 @@ struct Shared {
     wake: tokio::sync::Notify,
     /// Peers this service is dialing right now (see `serve`).
     dialing: Mutex<HashSet<EndpointId>>,
+    /// Set by `SyncService::close`: work in progress ends and new work is refused.
+    closing: tokio::sync::watch::Sender<bool>,
+    /// Held (shared) by every piece of work that may write the store; `close` takes it alone to wait them out.
+    writes: tokio::sync::RwLock<()>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -423,6 +427,8 @@ impl Shared {
             paired: AtomicUsize::new(0),
             wake: tokio::sync::Notify::new(),
             dialing: Mutex::default(),
+            closing: tokio::sync::watch::Sender::new(false),
+            writes: tokio::sync::RwLock::new(()),
         });
         let router = Router::builder(ep)
             .accept(SYNC_ALPN, SyncHandler(sh.clone()))
@@ -433,6 +439,18 @@ impl Shared {
 
     fn peers(&self) -> Result<Vec<(String, String, i64)>, CoreError> {
         peers_of(&self.store.connection())
+    }
+
+    /// Runs `work` (anything that may write the store) unless the service is closed, and cuts it short when `close`
+    /// is called meanwhile. Without this a pair finishing after "Turn off" would turn sync back on (`adopt`).
+    async fn guarded<T>(&self, work: impl Future<Output = Result<T, CoreError>>) -> Result<T, CoreError> {
+        let _open = self.writes.read().await;
+        let mut closing = self.closing.subscribe();
+        tokio::select! {
+            biased;
+            _ = closing.wait_for(|closed| *closed) => Err(net("Sync was stopped.")),
+            result = work => result,
+        }
     }
 
     fn record(&self, device: &str, result: &Result<(), CoreError>) {
@@ -479,7 +497,7 @@ impl Shared {
         if !self.dialing.lock().unwrap_or_else(|e| e.into_inner()).insert(id) {
             return Ok(()); // already in a session with it
         }
-        let result = self.dial(id).await;
+        let result = self.guarded(self.dial(id)).await;
         self.dialing.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         result
     }
@@ -598,7 +616,7 @@ impl PairHandler {
 impl ProtocolHandler for PairHandler {
     async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
         // Refusals are expected traffic, not a failure of the handler.
-        let _ = self.pair(&conn).await;
+        let _ = self.0.guarded(self.pair(&conn)).await;
         Ok(())
     }
 }
@@ -634,7 +652,7 @@ impl SyncHandler {
 
 impl ProtocolHandler for SyncHandler {
     async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
-        let _ = self.serve(&conn).await; // recorded in the peer's state
+        let _ = self.0.guarded(self.serve(&conn)).await; // recorded in the peer's state
         Ok(())
     }
 }
@@ -761,7 +779,7 @@ impl SyncService {
         if code.expires <= unix() {
             return Err(net("That pairing code has expired. Ask for a new one."));
         }
-        self.rt.block_on(self.sh.pair_with(code.id, &code.secret))
+        self.rt.block_on(self.sh.guarded(self.sh.pair_with(code.id, &code.secret)))
     }
 
     /// Removes the peer here and tells it, if it can be reached (best effort).
@@ -776,16 +794,25 @@ impl SyncService {
             tokio::time::timeout(Duration::from_secs(3), send.stopped()).await.ok()?.ok()?;
             Some(())
         };
-        let _ = self.rt.block_on(told); // the notice goes out before the door closes on this peer
-        sh.allow(id, false);
-        sh.state.lock().unwrap_or_else(|e| e.into_inner()).remove(device);
-        sh.store.connection().execute("DELETE FROM sync_peer WHERE device = ?1", [device])?;
-        Ok(())
+        self.rt.block_on(sh.guarded(async {
+            let _ = told.await; // the notice goes out before the door closes on this peer
+            sh.allow(id, false);
+            sh.state.lock().unwrap_or_else(|e| e.into_inner()).remove(device);
+            sh.store.connection().execute("DELETE FROM sync_peer WHERE device = ?1", [device])?;
+            Ok(())
+        }))
     }
 
     /// Syncs with every paired peer now, backoff or not. One entry per peer.
     pub fn sync_now(&self) -> Vec<(String, Result<(), CoreError>)> {
         self.rt.block_on(self.sh.round(true))
+    }
+
+    /// Ends pairs and syncs in progress and refuses new ones. When it returns this service writes nothing more to the
+    /// store, even while other callers still hold it (it stays alive until they let go). Do not call from a UI thread.
+    pub fn close(&self) {
+        self.sh.closing.send_replace(true);
+        drop(self.rt.block_on(self.sh.writes.write()));
     }
 
     /// Stops listening and closes connections (about 2 s). Do not call from a UI thread.

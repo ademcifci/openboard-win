@@ -351,6 +351,8 @@ public sealed class SyncDialog : ContentDialog
         }
         catch (Exception error)
         {
+            // Turning sync off ends a pair in progress; its panel is hidden by then, so leave message and focus alone.
+            if (!_status.Enabled) { _enterError.Text = string.Empty; return; }
             _enterError.Text = error.Message;
             _enterBox.Focus(FocusState.Programmatic);
         }

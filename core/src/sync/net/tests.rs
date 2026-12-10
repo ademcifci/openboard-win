@@ -231,6 +231,62 @@ fn a_store_from_another_pc_continues_under_this_pcs_key() {
     assert!(vector.contains_key("the-other-pc"), "the old device stays known");
 }
 
+/// A PC that takes a pairing request and answers it, but only after `delay`.
+#[derive(Debug, Clone)]
+struct SlowPairer(Duration);
+
+impl ProtocolHandler for SlowPairer {
+    async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+        let Ok((mut send, mut recv)) = conn.accept_bi().await else { return Ok(()) };
+        if read_frame(&mut recv, MAX_PAIR_MESSAGE).await.is_ok() {
+            tokio::time::sleep(self.0).await;
+            let reply = serde_json::to_vec(&PairReply { name: "Slow PC".into() }).unwrap();
+            let _ = write_frame(&mut send, &reply).await;
+            let _ = send.finish();
+            let _ = conn.closed().await;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn close_ends_a_pair_in_progress_and_it_cannot_turn_sync_back_on() {
+    let pb = fresh();
+    let _files = Files(vec![pb.clone()]);
+    let _ = store_with(&pb, &["b"]);
+    let book = MemoryLookup::new();
+    let sb = Arc::new(SyncService::start_with(&path_str(&pb), opts("PC B", &book, false)).unwrap());
+    let (slow, _router) = sb.rt.block_on(async {
+        let ep = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .address_lookup(book.clone())
+            .transport_config(QuicTransportConfig::builder().enable_segmentation_offload(false).build())
+            .bind()
+            .await
+            .unwrap();
+        let port = ep.bound_sockets().iter().find(|s| s.is_ipv4()).map(|s| s.port()).unwrap();
+        book.set_endpoint_info(EndpointAddr::from(ep.id()).with_ip_addr(([127, 0, 0, 1], port).into()));
+        (ep.id(), Router::builder(ep).accept(PAIR_ALPN, SlowPairer(Duration::from_secs(3))).spawn())
+    });
+    let code = encode_code(&slow, &[7; 16], unix() + 600);
+    let pairing = {
+        let sb = sb.clone();
+        std::thread::spawn(move || sb.pair(&code))
+    };
+    std::thread::sleep(Duration::from_millis(700)); // B has sent its request and waits for the answer
+
+    let closing = Instant::now();
+    sb.close();
+    let result = pairing.join().unwrap();
+    assert!(closing.elapsed() < Duration::from_secs(2), "close waited for the pair: {:?}", closing.elapsed());
+    assert!(result.is_err(), "a pair cut short by close must fail: {result:?}");
+    std::thread::sleep(Duration::from_secs(3)); // past the moment the slow PC answers
+    let b = ProjectStore::open(path_str(&pb)).unwrap();
+    assert!(!enabled(&b.connection()).unwrap(), "the pair turned sync back on after close");
+    assert_eq!(peer_count(&pb), 0);
+    assert!(sb.pair(&encode_code(&slow, &[8; 16], unix() + 600)).is_err(), "a closed service refuses new pairs");
+}
+
 #[test]
 fn oversized_and_unknown_messages_are_refused() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).build().unwrap();

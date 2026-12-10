@@ -1676,9 +1676,13 @@ mod sync {
         status(store)
     }
 
-    /// Blocks up to about 2 s while the service shuts down; the lock is not held meanwhile.
+    /// Blocks up to about 2 s while the service shuts down; the lock is not held meanwhile. A pair or sync still in
+    /// progress on another thread ends with an error, and nothing it was doing is written afterwards.
     pub(super) fn stop(store: &ProjectStore) -> Result<String, CoreError> {
         let stopped = services().remove(&key(store));
+        if let Some(service) = &stopped {
+            service.close();
+        }
         drop(stopped);
         status(store)
     }
@@ -1708,8 +1712,17 @@ mod sync {
 
     /// The other PCs keep their data; this store forgets its peers and its key.
     pub(super) fn disable(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
-        stop(store)?;
-        store.sync_disable()?;
+        // Closed first so an unfinished pair cannot turn sync back on; left in the map until sync is off so a call
+        // in between finds the closed service instead of starting a new one.
+        let k = key(store);
+        let closed = services().get(&k).cloned();
+        if let Some(running) = &closed {
+            running.close();
+        }
+        let off = store.sync_disable();
+        let removed = services().remove(&k);
+        drop((removed, closed)); // the lock is not held while it shuts down
+        off?;
         net::forget_key(service, store.path())?;
         status(store)
     }
