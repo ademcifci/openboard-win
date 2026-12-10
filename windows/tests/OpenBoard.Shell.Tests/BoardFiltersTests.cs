@@ -92,4 +92,24 @@ public sealed class BoardFiltersTests
         f.Clear();
         Assert.False(f.IsActive);
     }
+
+    [Fact]
+    public void Prune_removes_stale_label_and_module()
+    {
+        var f = new BoardFilters { ModuleId = "gone" };
+        f.LabelIds.UnionWith(["keep", "gone"]);
+        Assert.True(f.Prune(new HashSet<string> { "keep" }, new HashSet<string> { "m1" }));
+        Assert.Equal(["keep"], f.LabelIds);
+        Assert.Null(f.ModuleId);
+    }
+
+    [Fact]
+    public void Prune_keeps_existing_and_returns_false()
+    {
+        var f = new BoardFilters { ModuleId = "m1" };
+        f.LabelIds.Add("l1");
+        Assert.False(f.Prune(new HashSet<string> { "l1" }, new HashSet<string> { "m1" }));
+        Assert.Equal("m1", f.ModuleId);
+        Assert.Contains("l1", f.LabelIds);
+    }
 }

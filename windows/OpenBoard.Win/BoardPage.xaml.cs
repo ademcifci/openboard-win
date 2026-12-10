@@ -81,6 +81,7 @@ public sealed partial class BoardPage : Page, IContentPage
             var context = await Task.Run(() => StoreClient.LoadProjectContext(args.StorePath, args.Project.Id));
             if (_args != args || _board is null) return;
             _projectContext = context;
+            PruneStaleFilters(context);
             RenderBoardView(_board);
         }
         catch
@@ -88,6 +89,10 @@ public sealed partial class BoardPage : Page, IContentPage
             // Best-effort: the board itself still refreshes through the poll.
         }
     }
+
+    private void PruneStaleFilters(ProjectContext context) =>
+        Shell?.Session.PruneFilters(
+            context.Labels.Select(l => l.Id).ToHashSet(), context.Modules.Select(m => m.Id).ToHashSet());
 
     private void OnSessionBoardUpdated(BoardSnapshot board)
     {
@@ -245,6 +250,7 @@ public sealed partial class BoardPage : Page, IContentPage
         {
             _projectContext = await Task.Run(() =>
                 StoreClient.LoadProjectContext(_args.StorePath, _args.Project.Id));
+            PruneStaleFilters(_projectContext);
             await UiThread.InvokeAsync(DispatcherQueue, () => { });
         }
         catch (Exception error)

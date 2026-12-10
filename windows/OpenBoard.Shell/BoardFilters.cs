@@ -33,6 +33,19 @@ public sealed class BoardFilters
         LabelIds.Clear();
     }
 
+    /// <summary>Drop label and module filters whose ids no longer exist; true if anything was removed.</summary>
+    public bool Prune(ISet<string> labelIds, ISet<string> moduleIds)
+    {
+        var removed = LabelIds.RemoveWhere(id => !labelIds.Contains(id)) > 0;
+        if (ModuleId is not null && !moduleIds.Contains(ModuleId))
+        {
+            ModuleId = null;
+            removed = true;
+        }
+
+        return removed;
+    }
+
     public static void Toggle(HashSet<string> set, string value)
     {
         if (!set.Add(value))

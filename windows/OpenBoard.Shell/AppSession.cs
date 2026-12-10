@@ -125,6 +125,15 @@ public sealed class AppSession
         BoardDisplayChanged?.Invoke();
     }
 
+    /// <summary>Drop filters on deleted labels/modules; raises only when something was removed.</summary>
+    public void PruneFilters(ISet<string> labelIds, ISet<string> moduleIds)
+    {
+        if (Filters.Prune(labelIds, moduleIds))
+        {
+            BoardDisplayChanged?.Invoke();
+        }
+    }
+
     public void SetBoard(BoardSnapshot board)
     {
         Board = board;
