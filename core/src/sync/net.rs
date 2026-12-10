@@ -32,7 +32,7 @@ use crate::{CoreError, ProjectStore};
 pub const SYNC_ALPN: &[u8] = b"openboard/sync/1";
 pub const PAIR_ALPN: &[u8] = b"openboard/pair/1";
 pub const KEY_SERVICE: &str = "OpenBoard sync";
-const PROTOCOL: u32 = 1;
+pub(crate) const PROTOCOL: u32 = 1;
 /// One change set is one message. A store with 5,000 tasks, long notes and their history came to about 50 MB;
 /// frames are read as they arrive, so the limit only bounds what a paired PC can make this one hold.
 const MAX_MESSAGE: usize = 512 * 1024 * 1024;

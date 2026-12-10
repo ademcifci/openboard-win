@@ -59,18 +59,24 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
         let known = columns.get(c.t.as_str()).is_some_and(|cols| cols.contains(&c.c));
         if !known || !row_ok(&c.t, &c.r) {
             return Err(CoreError::invalid(format!(
-                "The change set names {}.{} which this store does not have.",
+                "The other PC has a newer OpenBoard (it sends {}.{}, which this one does not know). Update OpenBoard on this PC.",
                 c.t, c.c
             )));
         }
     }
     for t in &set.tombstones {
         if !TABLES.contains(&t.t.as_str()) || !row_ok(&t.t, &t.r) {
-            return Err(CoreError::invalid(format!("The change set names a table this store does not have: {}.", t.t)));
+            return Err(CoreError::invalid(format!(
+                "The other PC has a newer OpenBoard (it sends the table {}, which this one does not know). Update OpenBoard on this PC.",
+                t.t
+            )));
         }
     }
     if let Some(o) = set.orders.iter().find(|o| !ORDERS.contains(&o.t.as_str())) {
-        return Err(CoreError::invalid(format!("Unknown order cell {}.", o.t)));
+        return Err(CoreError::invalid(format!(
+            "The other PC has a newer OpenBoard (it sends the order {}, which this one does not know). Update OpenBoard on this PC.",
+            o.t
+        )));
     }
     if set.cells.is_empty() && set.orders.is_empty() && set.tombstones.is_empty() {
         // Writing nothing keeps `PRAGMA data_version` still, so two settled peers do not wake each other for ever.
