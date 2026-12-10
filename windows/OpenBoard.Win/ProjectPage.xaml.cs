@@ -84,7 +84,8 @@ public sealed partial class ProjectPage : Page, IContentPage
 
     private void OnHeaderSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var compact = e.NewSize.Width < 620;
+        _headerWidth = e.NewSize.Width;
+        var compact = _headerWidth < ToolbarFold.CompactWidth;
         Grid.SetColumnSpan(ProjectBreadcrumb, compact ? 2 : 1);
         Grid.SetRow(HeaderActionsScroll, compact ? 1 : 0);
         Grid.SetColumn(HeaderActionsScroll, compact ? 0 : 1);
@@ -210,18 +211,10 @@ public sealed partial class ProjectPage : Page, IContentPage
         foreach (var category in categories)
         {
             var selected = category.Pick(filters);
-            var button = CategoryButton(category.Key, category.Glyph, CategoryText(category, filters), selected.Count > 0 ? accent : null);
-            var menu = new MenuFlyout();
-            FillCategoryItems(menu.Items, category, session);
-            button.Flyout = menu;
-            categoryButtons.Add(button);
+            categoryButtons.Add(CategoryButton(category.Key, category.Glyph, CategoryText(category, filters), selected.Count > 0 ? accent : null));
         }
 
-        var moduleButton = CategoryButton("module", "\ue8f1", moduleText, filters.ModuleId is not null ? accent : null);
-        var moduleMenu = new MenuFlyout();
-        FillModuleItems(moduleMenu.Items, modules, filters, session);
-        moduleButton.Flyout = moduleMenu;
-        categoryButtons.Add(moduleButton);
+        categoryButtons.Add(CategoryButton("module", "\ue8f1", moduleText, filters.ModuleId is not null ? accent : null));
 
         var display = new Button
         {
@@ -274,6 +267,20 @@ public sealed partial class ProjectPage : Page, IContentPage
         {
             foreach (var button in categoryButtons) TabActionsHost.Children.Remove(button);
         }
+        else
+        {
+            // Menus are filled only now: their focus-return key depends on _collapsed.
+            for (var i = 0; i < categories.Length; i++)
+            {
+                var menu = new MenuFlyout();
+                FillCategoryItems(menu.Items, categories[i], session);
+                categoryButtons[i].Flyout = menu;
+            }
+
+            var moduleMenu = new MenuFlyout();
+            FillModuleItems(moduleMenu.Items, modules, filters, session);
+            categoryButtons[^1].Flyout = moduleMenu;
+        }
 
         var filterMenu = new MenuFlyout();
         if (_collapsed)
@@ -322,6 +329,7 @@ public sealed partial class ProjectPage : Page, IContentPage
     private ProjectContext? _context;
     private string? _restoreFocusKey;
     private double _expandedWidth;
+    private double _headerWidth;
     private bool _collapsed;
 
     private sealed record FilterCategory(
@@ -342,13 +350,13 @@ public sealed partial class ProjectPage : Page, IContentPage
         };
     }
 
-    private double AvailableActionsWidth() =>
-        ProjectHeader.ActualWidth < 620
-            ? ProjectHeader.ActualWidth
-            : ProjectHeader.ActualWidth - ProjectBreadcrumb.ActualWidth - 16;
-
-    // Before the first layout there is no width to compare with; the first SizeChanged rebuilds if needed.
-    private bool NeedsCollapse() => ProjectHeader.ActualWidth > 0 && _expandedWidth > AvailableActionsWidth();
+    // Inputs are the width from SizeChanged, the breadcrumb's natural width and the measured toolbar: no stale ActualWidth.
+    // Before the first SizeChanged _headerWidth is 0 and the first one rebuilds if needed.
+    private bool NeedsCollapse()
+    {
+        ProjectBreadcrumb.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return ToolbarFold.ShouldCollapse(_headerWidth, ProjectBreadcrumb.DesiredSize.Width, _expandedWidth);
+    }
 
     private void Change(AppSession? session, string focusKey, Action<BoardFilters> change)
     {

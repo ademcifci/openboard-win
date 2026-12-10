@@ -624,8 +624,29 @@ function Add-BoardTask([string] $title) {
 }
 
 # Filter menus by keyboard: focus the toolbar button, open it, arrow to the item, Space. Focus must come back to the (renamed) button.
+# A toolbar button by name, whatever its state suffix: "Type", "Type: Bug", "Type (2)".
+function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
+    $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
+            $n = $b.Current.Name
+            if ($n -eq $name -or $n.StartsWith("$name:") -or $n.StartsWith("$name (")) { return $b }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+# Leaves no filter on, so a failed filter step cannot hide the board from the steps after it.
+function Clear-AllFilters() {
+    try { Open-ToolbarMenu "Filter tasks"; Pick-MenuItem "Clear all filters" }
+    catch { Send "{ESC}" }
+    Start-Sleep -Milliseconds 300
+}
+
 function Open-ToolbarMenu([string] $button) {
-    $b = Find-ByNameAndType $button ([Windows.Automation.ControlType]::Button) 4000
+    $b = Find-ToolbarButton $button 4000
     if (-not $b) { throw "Toolbar button '$button' not found." }
     $b.SetFocus(); Start-Sleep -Milliseconds 300
     Send "{ENTER}"
@@ -877,17 +898,19 @@ try {
             Dismiss-Overlays
             Ensure-BoardOpen
             Dismiss-TaskPanel
-            foreach ($gone in "Type", "Priority", "Labels", "Module") {
-                if (Find-ByNameAndType $gone ([Windows.Automation.ControlType]::Button) 500) { throw "Button '$gone' is still in the toolbar at 800px." }
-            }
-            Open-ToolbarMenu "Filter tasks"
-            Pick-MenuItem "Type" "{RIGHT}"
-            Pick-MenuItem "Bug"
-            Wait-ForFocusClass $null "Filter tasks (1 active)" | Out-Null
-            Open-ToolbarMenu "Filter tasks (1 active)"
-            Pick-MenuItem "Type: Bug" "{RIGHT}"
-            Pick-MenuItem "Clear filter"
-            Wait-ForFocusClass $null "Filter tasks" | Out-Null
+            try {
+                foreach ($gone in "Type", "Priority", "Labels", "Module") {
+                    if (Find-ToolbarButton $gone 500) { throw "Button '$gone' is still in the toolbar at 800px." }
+                }
+                Open-ToolbarMenu "Filter tasks"
+                Pick-MenuItem "Type" "{RIGHT}"
+                Pick-MenuItem "Bug"
+                Wait-ForFocusClass $null "Filter tasks (1 active)" | Out-Null
+                Open-ToolbarMenu "Filter tasks (1 active)"
+                Pick-MenuItem "Type: Bug" "{RIGHT}"
+                Pick-MenuItem "Clear filter"
+                Wait-ForFocusClass $null "Filter tasks" | Out-Null
+            } finally { Clear-AllFilters }
         }
 
         Step "The Sync dialog fits at 800x600 and every control is on screen" {
@@ -1096,27 +1119,31 @@ try {
     Step "Type and Priority filter buttons combine, show their state in text and return focus" {
         Ensure-BoardOpen
         Dismiss-TaskPanel
-        Pick-FilterItem "Type" "Bug" "Type: Bug"
-        Pick-FilterItem "Priority" "High" "Priority: High"
-        Pick-FilterItem "Priority" "Urgent" "Priority (2)"
-        Pick-FilterItem "Type" "Clear filter" "Type"
-        if (-not (Find-ByNameAndType "Priority (2)" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clearing Type also cleared Priority." }
-        Pick-FilterItem "Priority (2)" "Clear filter" "Priority"
-        $typeButton = Find-ByNameAndType "Type" ([Windows.Automation.ControlType]::Button) 2000
-        $expand = $typeButton.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-        if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw "Type reports '$($expand.Current.ExpandCollapseState)' before its menu is open." }
-        Open-ToolbarMenu "Type"
-        Start-Sleep -Milliseconds 300
-        if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw "Type reports '$($expand.Current.ExpandCollapseState)' while its menu is open." }
-        Send "{ESC}"
-        Wait-ForFocusClass $null "Type" | Out-Null
+        try {
+            Pick-FilterItem "Type" "Bug" "Type: Bug"
+            Pick-FilterItem "Priority" "High" "Priority: High"
+            Pick-FilterItem "Priority" "Urgent" "Priority (2)"
+            Pick-FilterItem "Type" "Clear filter" "Type"
+            if (-not (Find-ByNameAndType "Priority (2)" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clearing Type also cleared Priority." }
+            Pick-FilterItem "Priority" "Clear filter" "Priority"
+            $typeButton = Find-ToolbarButton "Type" 2000
+            $expand = $typeButton.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw "Type reports '$($expand.Current.ExpandCollapseState)' before its menu is open." }
+            Open-ToolbarMenu "Type"
+            Start-Sleep -Milliseconds 300
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw "Type reports '$($expand.Current.ExpandCollapseState)' while its menu is open." }
+            Send "{ESC}"
+            Wait-ForFocusClass $null "Type" | Out-Null
+        } finally { Clear-AllFilters }
     }
 
     Step "The Filter button holds Hide done and Due soon and Clear all filters" {
-        Pick-FilterItem "Filter tasks" "Hide done" "Filter tasks (1 active)"
-        Pick-FilterItem "Type" "Task" "Type: Task"
-        Pick-FilterItem "Filter tasks (1 active)" "Clear all filters" "Filter tasks"
-        if (-not (Find-ByNameAndType "Type" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clear all filters left Type filtered." }
+        try {
+            Pick-FilterItem "Filter tasks" "Hide done" "Filter tasks (1 active)"
+            Pick-FilterItem "Type" "Task" "Type: Task"
+            Pick-FilterItem "Filter tasks (1 active)" "Clear all filters" "Filter tasks"
+            if (-not (Find-ByNameAndType "Type" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clear all filters left Type filtered." }
+        } finally { Clear-AllFilters }
     }
 
     Step "The command palette toggles list and Kanban layouts" {
