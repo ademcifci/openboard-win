@@ -98,7 +98,7 @@ public sealed class ShellNavigation
         ActiveTab = tab;
         if (newProject)
         {
-            _session.ClearBoardScope();
+            _session.ClearFilters();
         }
 
         RaiseChanged(newProject);

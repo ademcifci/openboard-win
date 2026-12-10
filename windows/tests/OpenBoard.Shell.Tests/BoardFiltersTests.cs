@@ -1,0 +1,95 @@
+using OpenBoard.Core;
+using OpenBoard.Shell;
+using Xunit;
+
+namespace OpenBoard.Shell.Tests;
+
+public sealed class BoardFiltersTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 11);
+    private static readonly HashSet<string> Done = ["done-lane"];
+
+    private static TaskSummary Task(string kind = "task", string priority = "none", string lane = "todo",
+        string? due = null, string? module = null, params string[] labels) =>
+        new() { Kind = kind, Priority = priority, LaneId = lane, DueDate = due, ModuleId = module, LabelIds = [.. labels] };
+
+    private static bool Match(BoardFilters f, TaskSummary t) => f.Matches(t, Done, Today);
+
+    [Fact]
+    public void Empty_filters_match_everything_and_are_inactive()
+    {
+        var f = new BoardFilters();
+        Assert.False(f.IsActive);
+        Assert.True(Match(f, Task()));
+    }
+
+    [Fact]
+    public void Or_within_a_category()
+    {
+        var f = new BoardFilters();
+        f.Kinds.Add("bug");
+        f.Kinds.Add("feature");
+        Assert.True(Match(f, Task(kind: "bug")));
+        Assert.True(Match(f, Task(kind: "Feature")));
+        Assert.False(Match(f, Task(kind: "task")));
+    }
+
+    [Fact]
+    public void And_across_categories()
+    {
+        var f = new BoardFilters();
+        f.Kinds.Add("bug");
+        f.Priorities.Add("high");
+        f.LabelIds.Add("l1");
+        Assert.True(Match(f, Task("bug", "high", labels: "l1")));
+        Assert.False(Match(f, Task("bug", "low", labels: "l1")));
+        Assert.False(Match(f, Task("task", "high", labels: "l1")));
+        Assert.False(Match(f, Task("bug", "high", labels: "l2")));
+    }
+
+    [Fact]
+    public void Module_matches_only_that_module()
+    {
+        var f = new BoardFilters { ModuleId = "m1" };
+        Assert.True(Match(f, Task(module: "m1")));
+        Assert.False(Match(f, Task(module: "m2")));
+        Assert.False(Match(f, Task()));
+    }
+
+    [Fact]
+    public void Hide_done_uses_the_done_lanes()
+    {
+        var f = new BoardFilters { HideDone = true };
+        Assert.False(Match(f, Task(lane: "done-lane")));
+        Assert.True(Match(f, Task(lane: "todo")));
+    }
+
+    [Theory]
+    [InlineData("2026-12-11", true)]
+    [InlineData("2026-12-18", true)]
+    [InlineData("2026-12-19", false)]
+    [InlineData("2026-12-10", false)]
+    [InlineData(null, false)]
+    [InlineData("soon", false)]
+    public void Due_soon_is_today_through_seven_days(string? due, bool expected)
+    {
+        var f = new BoardFilters { DueSoon = true };
+        Assert.Equal(expected, Match(f, Task(due: due)));
+    }
+
+    [Fact]
+    public void Clear_empties_every_category_and_ClearScope_only_module_and_labels()
+    {
+        var f = new BoardFilters { ModuleId = "m", HideDone = true, DueSoon = true };
+        f.Kinds.Add("bug");
+        f.Priorities.Add("high");
+        f.LabelIds.Add("l");
+
+        f.ClearScope();
+        Assert.False(f.ScopeIsActive);
+        Assert.True(f.IsActive);
+
+        f.Clear();
+        Assert.False(f.IsActive);
+    }
+}

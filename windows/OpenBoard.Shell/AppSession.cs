@@ -13,9 +13,10 @@ public sealed class AppSession
     public BoardSnapshot? Board { get; private set; }
     public TaskSummary? SelectedTask { get; private set; }
     public bool BoardListView { get; private set; }
-    public string BoardFilter { get; private set; } = "all";
-    public string? ModuleFilterId { get; private set; }
-    public HashSet<string> LabelFilterIds { get; } = [];
+    /// <summary>Change it only through the session, which raises <see cref="BoardDisplayChanged"/>.</summary>
+    public BoardFilters Filters { get; } = new();
+    public string? ModuleFilterId => Filters.ModuleId;
+    public HashSet<string> LabelFilterIds => Filters.LabelIds;
     public string? LabelFilterId => LabelFilterIds.Count == 1 ? LabelFilterIds.First() : null;
     public long DataVersion { get; private set; } = -1;
 
@@ -76,8 +77,7 @@ public sealed class AppSession
         Board = null;
         SelectedTask = null;
         DataVersion = -1;
-        ModuleFilterId = null;
-        LabelFilterIds.Clear();
+        Filters.Clear();
         _pendingExternalRefresh = false;
         Changed?.Invoke();
     }
@@ -97,13 +97,31 @@ public sealed class AppSession
 
     public void ClearBoardScope()
     {
-        if (ModuleFilterId is null && LabelFilterIds.Count == 0)
+        if (!Filters.ScopeIsActive)
         {
             return;
         }
 
-        ModuleFilterId = null;
-        LabelFilterIds.Clear();
+        Filters.ClearScope();
+        BoardDisplayChanged?.Invoke();
+    }
+
+    /// <summary>Clear every filter (type, priority, hide done, due soon, module, labels).</summary>
+    public void ClearFilters()
+    {
+        if (!Filters.IsActive)
+        {
+            return;
+        }
+
+        Filters.Clear();
+        BoardDisplayChanged?.Invoke();
+    }
+
+    /// <summary>Change one filter through <paramref name="change"/>, then tell the board and toolbar.</summary>
+    public void ChangeFilters(Action<BoardFilters> change)
+    {
+        change(Filters);
         BoardDisplayChanged?.Invoke();
     }
 
@@ -174,29 +192,21 @@ public sealed class AppSession
         Changed?.Invoke();
     }
 
-    public void SetBoardDisplay(bool listView, string filter)
+    public void SetBoardListView(bool listView)
     {
-        var filterChanged = BoardFilter != filter;
-        if (BoardListView == listView && !filterChanged)
+        if (BoardListView == listView)
         {
             return;
         }
 
         BoardListView = listView;
-        BoardFilter = filter;
-        if (filterChanged)
-        {
-            ModuleFilterId = null;
-            LabelFilterIds.Clear();
-        }
-
         BoardDisplayChanged?.Invoke();
     }
 
     public void SetBoardScope(string? moduleId, string? labelId)
     {
-        ModuleFilterId = moduleId;
-        LabelFilterIds.Clear();
+        Filters.ModuleId = moduleId;
+        Filters.LabelIds.Clear();
         if (labelId is not null)
         {
             LabelFilterIds.Add(labelId);
@@ -207,11 +217,8 @@ public sealed class AppSession
 
     public void ToggleLabelScope(string labelId)
     {
-        ModuleFilterId = null;
-        if (!LabelFilterIds.Add(labelId))
-        {
-            LabelFilterIds.Remove(labelId);
-        }
+        Filters.ModuleId = null;
+        BoardFilters.Toggle(Filters.LabelIds, labelId);
 
         BoardDisplayChanged?.Invoke();
     }

@@ -85,14 +85,39 @@ public sealed class AppSessionTests
     }
 
     [Fact]
-    public void SetBoardDisplay_clears_scope_when_filter_changes()
+    public void Sidebar_scope_and_toolbar_filters_do_not_clear_each_other()
     {
         var session = new AppSession();
-        session.SetBoardScope("mod-1", "lbl-1");
-        session.SetBoardDisplay(listView: false, filter: "pinned");
+        session.ChangeFilters(f => { f.Kinds.Add("bug"); f.Priorities.Add("high"); f.HideDone = true; });
+        session.SetBoardScope("mod-1", null);
+        session.ToggleLabelScope("lbl-1");
+        session.SetBoardListView(true);
 
         Assert.Null(session.ModuleFilterId);
-        Assert.Empty(session.LabelFilterIds);
+        Assert.Contains("lbl-1", session.LabelFilterIds);
+        Assert.Contains("bug", session.Filters.Kinds);
+        Assert.Contains("high", session.Filters.Priorities);
+        Assert.True(session.Filters.HideDone);
+
+        session.ChangeFilters(f => f.Kinds.Clear());
+        Assert.Contains("high", session.Filters.Priorities);
+        Assert.Contains("lbl-1", session.LabelFilterIds);
+    }
+
+    [Fact]
+    public void Filter_changes_raise_BoardDisplayChanged()
+    {
+        var session = new AppSession();
+        var raised = 0;
+        session.BoardDisplayChanged += () => raised++;
+
+        session.ChangeFilters(f => f.DueSoon = true);
+        session.SetBoardListView(true);
+        session.SetBoardListView(true);
+        session.ClearFilters();
+        session.ClearFilters();
+
+        Assert.Equal(3, raised);
     }
 
     [Fact]
@@ -102,9 +127,11 @@ public sealed class AppSessionTests
         session.SetProject(SampleProject());
         session.SetBoard(Board(5, "t1"));
         session.SetBoardScope("mod", "lbl");
+        session.ChangeFilters(f => { f.Kinds.Add("bug"); f.DueSoon = true; });
         session.SelectTask(session.Board!.Tasks[0]);
 
         session.SetProject(null);
+        Assert.False(session.Filters.IsActive);
 
         Assert.Null(session.Project);
         Assert.Null(session.Board);
