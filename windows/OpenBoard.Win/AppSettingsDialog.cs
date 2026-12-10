@@ -17,7 +17,7 @@ public sealed class AppSettingsDialog : ContentDialog
     private readonly Dictionary<string, StackPanel> _rows = [];
     private readonly Dictionary<string, TextBlock> _headings = [];
     private readonly TextBox _searchBox = new() { Header = "Search settings" };
-    private readonly TextBlock _searchStatus = DialogChrome.Hint(string.Empty);
+    private readonly TextBlock _searchStatus = DialogChrome.LiveHint();
     private readonly TextBlock _noMatch = DialogChrome.Hint("No settings match");
 
     /// <summary>The rows by catalog key; the self-test checks they match <see cref="SettingsCatalog"/>.</summary>
@@ -241,7 +241,6 @@ public sealed class AppSettingsDialog : ContentDialog
         _noMatch.Visibility = Visibility.Collapsed;
 
         // The search box stays above the scrolling list. Its visible label is the automation name (EnsureLabeled).
-        AutomationProperties.SetLiveSetting(_searchStatus, AutomationLiveSetting.Polite);
         _searchBox.TextChanged += (_, _) => ApplySearch();
         _searchBox.KeyDown += (_, e) =>
         {

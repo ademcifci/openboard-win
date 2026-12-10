@@ -249,6 +249,21 @@ internal static class DialogChrome
 
     internal static TextBlock Hint(string text) => Hint(text, Theme);
 
+    /// <summary>An empty polite status line. WinUI announces nothing unless the peer raises LiveRegionChanged after the text changes.</summary>
+    internal static TextBlock LiveHint()
+    {
+        var t = Hint(string.Empty);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(t, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        t.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+        {
+            if (t.Text.Length == 0) return;
+            (Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(t)
+                ?? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(t))
+                .RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        });
+        return t;
+    }
+
     internal static TextBlock Hint(string text, ElementTheme theme) =>
         new()
         {

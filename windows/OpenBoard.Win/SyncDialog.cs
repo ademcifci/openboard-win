@@ -158,11 +158,7 @@ public sealed class SyncDialog : ContentDialog
     }
 
     private static TextBlock Live()
-    {
-        var text = DialogChrome.Hint(string.Empty);
-        AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
-        return text;
-    }
+        => DialogChrome.LiveHint();
 
     internal static async Task<SyncStatus> LoadStatusAsync(string storePath)
     {
