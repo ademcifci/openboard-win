@@ -195,6 +195,42 @@ fn sync_is_off_until_enabled_and_leaves_nothing_behind() {
     s.create_project("After".into()).unwrap();
 }
 
+/// A PC whose clock runs ahead wins edits until the others have synced with it; from then on their clocks start
+/// from its stamps, so their next edits win again. Also with a clock that is wildly wrong (the year 2200).
+#[test]
+fn clock_skew_a_fast_clock_wins_until_the_others_catch_up() {
+    let ms = 65_536i64; // one millisecond of HLC
+    for (what, ahead) in [("an hour", 3_600_000 * ms), ("the year 2200", 174 * 365 * 86_400_000 * ms)] {
+        let p = pair();
+        let now: i64 =
+            p.b.connection()
+                .query_row("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) * 65536", [], |r| r.get(0))
+                .unwrap();
+        p.b.connection().execute("UPDATE sync_self SET hlc = ?1", [now + ahead]).unwrap();
+        let project = first_project(&p.a);
+        let title = |s: &ProjectStore| s.tasks(project.clone()).unwrap()[0].title.clone();
+        let mut u = p.b.tasks(project.clone()).unwrap()[0].clone();
+        u.title = "b, clock ahead".into();
+        p.b.update_task(u).unwrap();
+        tick();
+        let mut t = p.a.tasks(project.clone()).unwrap()[0].clone();
+        t.title = "a, later in real time".into();
+        p.a.update_task(t).unwrap();
+        converge(&p.a, &p.b, what);
+        assert_eq!((title(&p.a), title(&p.b)), ("b, clock ahead".into(), "b, clock ahead".into()), "{what}");
+
+        let mut t = p.a.tasks(project.clone()).unwrap()[0].clone();
+        t.title = "a, after the sync".into();
+        p.a.update_task(t).unwrap();
+        converge(&p.a, &p.b, what);
+        assert_eq!((title(&p.a), title(&p.b)), ("a, after the sync".into(), "a, after the sync".into()), "{what}");
+        let hlc = |s: &ProjectStore| -> i64 {
+            s.connection().query_row("SELECT hlc FROM sync_self", [], |r| r.get(0)).unwrap()
+        };
+        assert!(hlc(&p.a) >= now + ahead && hlc(&p.b) >= now + ahead, "{what}: both clocks start from the fast one");
+    }
+}
+
 #[test]
 fn rule1_last_writer_wins_per_cell() {
     let p = pair();

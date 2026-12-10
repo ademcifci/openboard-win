@@ -231,6 +231,67 @@ fn a_store_from_another_pc_continues_under_this_pcs_key() {
     assert!(vector.contains_key("the-other-pc"), "the old device stays known");
 }
 
+#[test]
+fn unpair_tells_the_other_pc_shuts_the_door_and_pairing_again_works() {
+    let (pa, pb) = (fresh(), fresh());
+    let _files = Files(vec![pa.clone(), pb.clone()]);
+    let (a, b) = (store_with(&pa, &["from a"]), store_with(&pb, &["from b"]));
+    let book = MemoryLookup::new();
+    let sa = SyncService::start_with(&path_str(&pa), opts("PC A", &book, false)).unwrap();
+    let sb = SyncService::start_with(&path_str(&pb), opts("PC B", &book, false)).unwrap();
+    sb.pair(&sa.pair_code()).unwrap();
+    assert!(sb.sync_now().iter().all(|r| r.1.is_ok()));
+
+    sa.unpair(sb.device()).unwrap();
+    assert_eq!(peer_count(&pa), 0);
+    wait("B to hear it was unpaired", || peer_count(&pb) == 0);
+    assert!(sb.sync_now().is_empty(), "B has no one left to sync with");
+    let a_id: EndpointId = sa.device().parse().unwrap();
+    assert!(sb.rt.block_on(sb.sh.sync_with(a_id)).is_err(), "A refuses B now");
+    let b_id: EndpointId = sb.device().parse().unwrap();
+    assert!(sa.rt.block_on(sa.sh.sync_with(b_id)).is_err(), "and B refuses A");
+
+    let edit = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
+    a.update_task(crate::TaskItem { title: "after the break".into(), ..edit }).unwrap();
+    sb.pair(&sa.pair_code()).unwrap();
+    assert!(sb.sync_now().iter().all(|r| r.1.is_ok()));
+    assert_eq!(titles(&a), titles(&b));
+    assert!(titles(&b).contains(&"after the break".to_string()));
+}
+
+#[test]
+fn a_pc_that_lost_its_key_pairs_again_and_keeps_its_data() {
+    let (pa, pb) = (fresh(), fresh());
+    let _files = Files(vec![pa.clone(), pb.clone()]);
+    let (a, b) = (store_with(&pa, &["from a"]), store_with(&pb, &["from b"]));
+    let book = MemoryLookup::new();
+    let sb = SyncService::start_with(&path_str(&pb), opts("PC B", &book, false)).unwrap();
+    let old_a = {
+        let sa = SyncService::start_with(&path_str(&pa), opts("PC A", &book, false)).unwrap();
+        sb.pair(&sa.pair_code()).unwrap();
+        assert!(sb.sync_now().iter().all(|r| r.1.is_ok()));
+        sa.device().to_string()
+    }; // A stops; its key is gone (a new Windows install, a wiped credential store)
+
+    let sa = SyncService::start_with(&path_str(&pa), opts("PC A", &book, false)).unwrap();
+    assert_ne!(sa.device(), old_a, "a new key is a new device");
+    assert_eq!(peer_count(&pa), 0, "the store forgot the peers its old key had");
+    let task = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
+    a.update_task(crate::TaskItem { title: "edited under the new key".into(), ..task }).unwrap();
+
+    sb.pair(&sa.pair_code()).unwrap();
+    let results = sb.sync_now();
+    let by_device = |d: &str| results.iter().find(|r| r.0 == d).map(|r| r.1.is_ok());
+    assert_eq!(by_device(sa.device()), Some(true), "the new key syncs");
+    assert_eq!(by_device(&old_a), Some(false), "the old one is just unreachable");
+    assert_eq!(titles(&a), titles(&b));
+    assert_eq!(titles(&b).len(), 2, "no task arrives twice");
+    assert!(titles(&b).contains(&"edited under the new key".to_string()));
+
+    sb.unpair(&old_a).unwrap(); // best effort to tell it; the old key is gone, so nobody answers
+    assert_eq!(peer_count(&pb), 1);
+}
+
 /// A PC that takes a pairing request and answers it, but only after `delay`.
 #[derive(Debug, Clone)]
 struct SlowPairer(Duration);
