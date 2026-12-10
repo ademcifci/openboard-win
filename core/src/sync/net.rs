@@ -37,6 +37,8 @@ const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const MAX_PAIR_MESSAGE: usize = 4 * 1024;
 const CODE_TTL: u64 = 10 * 60;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Between pairing dials while the other PC's address is not published yet.
+const PAIR_RETRY: Duration = Duration::from_secs(1);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_secs(2);
 const FULL_ROUND: Duration = Duration::from_secs(60);
@@ -553,13 +555,28 @@ impl Shared {
         encode_code(&self.ep.id(), &secret, expires)
     }
 
+    /// Dials the PC that showed a code, trying again for up to `CONNECT_TIMEOUT`: a code used within seconds of being
+    /// shown finds no address yet ("No addressing information available"), because A is still publishing it.
+    async fn dial_for_pairing(&self, id: EndpointId) -> Result<Connection, CoreError> {
+        let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let error = match tokio::time::timeout(left, self.ep.connect(id, PAIR_ALPN)).await {
+                Ok(Ok(conn)) => return Ok(conn),
+                Ok(Err(e)) => net(format!("Could not reach the other PC: {e}")),
+                Err(_) => net("Could not reach the other PC (timed out). Is OpenBoard running there?"),
+            };
+            if tokio::time::Instant::now() + PAIR_RETRY >= deadline {
+                return Err(error);
+            }
+            tokio::time::sleep(PAIR_RETRY).await;
+        }
+    }
+
     /// B's side of pairing: dial A, prove the secret, store each other.
     async fn pair_with(&self, id: EndpointId, secret: &[u8; 16]) -> Result<String, CoreError> {
         let refused = || net("The other PC refused the code. It may be wrong, expired or already used.");
-        let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.ep.connect(id, PAIR_ALPN))
-            .await
-            .map_err(|_| net("Could not reach the other PC (timed out). Is OpenBoard running there?"))?
-            .map_err(|e| net(format!("Could not reach the other PC: {e}")))?;
+        let conn = self.dial_for_pairing(id).await?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(net)?;
         let request = PairRequest { secret: hex(secret), name: self.name.clone() };
         write_frame(&mut send, &serde_json::to_vec(&request).map_err(net)?).await.map_err(|_| refused())?;

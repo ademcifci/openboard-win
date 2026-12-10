@@ -288,6 +288,30 @@ fn close_ends_a_pair_in_progress_and_it_cannot_turn_sync_back_on() {
 }
 
 #[test]
+fn a_code_used_before_the_other_pc_is_findable_still_pairs() {
+    let (pa, pb) = (fresh(), fresh());
+    let _files = Files(vec![pa.clone(), pb.clone()]);
+    let _ = (store_with(&pa, &["a"]), store_with(&pb, &["b"]));
+    let (book_a, book_b) = (MemoryLookup::new(), MemoryLookup::new());
+    let sa = SyncService::start_with(&path_str(&pa), opts("PC A", &book_a, false)).unwrap();
+    let sb = SyncService::start_with(&path_str(&pb), opts("PC B", &book_b, false)).unwrap();
+    let code = sa.pair_code();
+
+    // B learns where A is only after 2 s, as when A has not published its address yet.
+    let port = sa.sh.ep.bound_sockets().iter().find(|s| s.is_ipv4()).map(|s| s.port()).unwrap();
+    let a_addr = EndpointAddr::from(sa.sh.ep.id()).with_ip_addr(([127, 0, 0, 1], port).into());
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        book_b.set_endpoint_info(a_addr);
+    });
+    let started = Instant::now();
+    assert_eq!(sb.pair(&code).unwrap(), "PC A");
+    assert!(started.elapsed() >= Duration::from_secs(2), "paired before A could be found: {:?}", started.elapsed());
+    late.join().unwrap();
+    wait("A to record the pairing", || sa.pairings() == 1);
+}
+
+#[test]
 fn oversized_and_unknown_messages_are_refused() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).build().unwrap();
     rt.block_on(async {
