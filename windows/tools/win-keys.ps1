@@ -855,7 +855,10 @@ try {
         Open-SyncDialog
         if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }
         Invoke-ConfirmButton "Turn on sync"
-        if (-not (Find-TextContains "This PC: $env:COMPUTERNAME" 8000)) { throw "The PC's name did not show after turning sync on." }
+        if (-not (Find-TextContains "This PC: $env:COMPUTERNAME" 8000)) {
+            $err = Find-TextContains "Could not" 500
+            throw "The PC's name did not show after turning sync on.$(if ($err) { ' ' + $err.Current.Name })"
+        }
         if (-not (Find-Text "No paired devices yet.")) { throw "A new sync had paired devices." }
     }
 

@@ -92,7 +92,7 @@ try {
             param($arguments)
             $user = (whoami)
             $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\ob\src\tools\sandbox-guest.ps1 $arguments"
-            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $(if ($arguments -like "*installers*") { "Highest" } else { "Limited" })  # elevated has no Credential Manager (sync keys fail with NO_SUCH_LOGON_SESSION)
             Register-ScheduledTask -TaskName "OpenBoardTest" -Action $action -Principal $principal -Force | Out-Null
             Start-ScheduledTask -TaskName "OpenBoardTest"
             do { Start-Sleep -Seconds 2 } while ((Get-ScheduledTask -TaskName "OpenBoardTest").State -ne "Ready")
