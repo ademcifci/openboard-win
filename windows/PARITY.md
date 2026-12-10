@@ -81,7 +81,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Card actions: `...` button, top right (Open editor, Rename, Mark done, Status, Priority, Type, Labels, Pin, Copy ID, Archive, Delete); no right-click menu | yes | Windows-native | `BoardPage.Menu.cs` | win-keys (Mark done, Copy ID, Archive, Pin via palette); Labels Manual |
 | Card display toggles (ID, priority, due, labels, module), compact cards | partly | Windows-native | `BoardDisplayMenu.cs` | Manual only |
 | Show/hide backlog column, Done lane shows | yes | Same | `BoardDisplayMenu.cs` | Manual only |
-| Filters (hide done, priority, type, due soon, module, label) | yes | Same | `BoardPage.xaml.cs` (`BoardFilterKind`) | Manual only |
+| Filters: separate Type, Priority, Labels and Module buttons (several values each: OR inside, AND across), Hide done and Due soon in the Filter menu; the four collapse into it at narrow widths | yes | Windows menus (buttons with a chevron opening toggle and radio items), not Mac popovers | `ProjectPage.xaml.cs` (`BuildTabActions`), `OpenBoard.Shell/BoardFilters.cs`, `BoardPage.xaml.cs` | `BoardFiltersTests`, `AppSessionTests`, self-test `CheckBoardFiltersAsync`, `win-keys.ps1` (wide and `-Narrow`) |
 | Lane add / rename / reorder / delete, "Counts as" To do / In progress / Done | yes | Same (lane `...` and right-click menu) | `BoardPage.xaml.cs` (`AttachLaneHeaderMenu`) | cargo test (core rules); UI Manual only |
 | Multi-select cards | no | n/a | n/a | n/a |
 
