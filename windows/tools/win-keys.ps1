@@ -624,9 +624,12 @@ function Add-BoardTask([string] $title) {
 }
 
 # Filter menus by keyboard: focus the toolbar button, open it, arrow to the item, Space. Focus must come back to the (renamed) button.
-# A toolbar button by name, whatever its state suffix: "Type", "Type: Bug", "Type (2)".
+# A toolbar menu button by name, whatever its state suffix: "Type", "Type: Bug", "Type (2)".
+# Only buttons with ExpandCollapse (the toolbar's DropDownButtons): the sidebar has a plain "Labels" button too.
 function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
-    $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $cond = New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty, $true)))
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
         foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
