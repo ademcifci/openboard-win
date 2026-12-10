@@ -9,7 +9,7 @@ Windows version differs from the Mac one, and [PARITY.md](PARITY.md) lists every
 ## Prerequisites
 
 - [Rust](https://rustup.rs/) (stable)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **Windows 10 1809+** or Windows 11
 - **Windows App SDK** workloads (installed automatically via NuGet when you build)
 

@@ -14,7 +14,7 @@ Add-Type -Namespace Ob -Name Win -MemberDefinition @'
 $windows = Split-Path $PSScriptRoot -Parent
 if (-not $OutDir) { $OutDir = Join-Path $windows "shots" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$out = Join-Path $windows "OpenBoard.Win\bin\x64\Release\net8.0-windows10.0.26100.0\win-x64"
+$out = Join-Path $windows "OpenBoard.Win\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64"
 $ui = Join-Path $out "OpenBoard.Win.exe"
 if (-not (Test-Path $ui)) { throw "Build first (.\build.ps1): $ui" }
 $sample = Join-Path (Split-Path $windows -Parent) "samples\sample-data.json"

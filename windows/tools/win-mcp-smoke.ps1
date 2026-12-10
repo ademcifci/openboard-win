@@ -7,7 +7,7 @@ Stop-StaleTestApp
 
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
-$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net8.0-windows10.0.26100.0\win-x64"
+$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net10.0-windows10.0.26100.0\win-x64"
 $cli = Join-Path $out "openboard.exe"
 if (-not (Test-Path $cli)) { throw "Build first (.\build.ps1): $cli" }
 

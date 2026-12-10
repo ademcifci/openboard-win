@@ -70,7 +70,7 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $cliExe = Join-Path $rustOutDir "openboard.exe"
     if (Test-Path $cliExe) {
-        $outRoot = Join-Path $here "OpenBoard.Win\bin\$platform\$dotnetConfig\net8.0-windows10.0.26100.0"
+        $outRoot = Join-Path $here "OpenBoard.Win\bin\$platform\$dotnetConfig\net10.0-windows10.0.26100.0"
         $appExe = Get-ChildItem -Path $outRoot -Recurse -Filter "OpenBoard.Win.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($appExe) {
             Copy-Item -Force $cliExe (Join-Path $appExe.DirectoryName "openboard.exe")
@@ -79,7 +79,7 @@ try {
     }
 
     if ($Run) {
-        $outRoot = Join-Path $here "OpenBoard.Win\bin\$platform\$dotnetConfig\net8.0-windows10.0.26100.0"
+        $outRoot = Join-Path $here "OpenBoard.Win\bin\$platform\$dotnetConfig\net10.0-windows10.0.26100.0"
         $exe = Get-ChildItem -Path $outRoot -Recurse -Filter "OpenBoard.Win.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $exe) {
             throw "Built app not found under $outRoot — expected OpenBoard.Win.exe."

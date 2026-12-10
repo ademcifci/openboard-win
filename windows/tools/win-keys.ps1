@@ -16,6 +16,8 @@ Add-Type -Namespace Ob -Name Win -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.IntPtr dwExtra);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern ushort MapVirtualKey(ushort uCode, uint uMapType);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct INPUT {
@@ -59,7 +61,7 @@ public static void SendCtrlAltVKey(ushort vk) {
 
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
-$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net8.0-windows10.0.26100.0\win-x64"
+$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net10.0-windows10.0.26100.0\win-x64"
 $ui = Join-Path $out "OpenBoard.Win.exe"
 if (-not (Test-Path $ui)) { throw "Build first (.\build.ps1): $ui" }
 
@@ -202,13 +204,22 @@ function Dismiss-Overlays() {
     }
 }
 
+# Names the window that holds the foreground, so a "not the foreground window" failure says what took it.
+function Get-ForegroundInfo() {
+    $h = [Ob.Win]::GetForegroundWindow(); $fgPid = 0
+    [Ob.Win]::GetWindowThreadProcessId($h, [ref] $fgPid) | Out-Null
+    $cls = New-Object Text.StringBuilder 256; [Ob.Win]::GetClassName($h, $cls, 256) | Out-Null
+    $proc = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName
+    return "foreground: $proc pid $fgPid class '$cls' hwnd $h; app pid $($script:app.Id) hwnd $($script:app.MainWindowHandle)"
+}
+
 function Ensure-Foreground() {
     for ($try = 0; $try -lt 6 -and [Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle; $try++) {
         [Ob.Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
         Start-Sleep -Milliseconds 300
     }
     if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) {
-        throw "OpenBoard is not the foreground window."
+        throw "OpenBoard is not the foreground window ($(Get-ForegroundInfo))."
     }
 }
 
@@ -566,7 +577,7 @@ function Send-ControlKey([byte] $vk) {
         [Ob.Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
         Start-Sleep -Milliseconds 300
     }
-    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys." }
+    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys ($(Get-ForegroundInfo))." }
     [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, 0, [IntPtr]::Zero)
     [Ob.Win]::keybd_event($vk, 0, 0, [IntPtr]::Zero)
     [Ob.Win]::keybd_event($vk, 0, [Ob.Win]::KeyeventfKeyup, [IntPtr]::Zero)
@@ -580,7 +591,7 @@ function Send([string] $keys) {
         [Ob.Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
         Start-Sleep -Milliseconds 300
     }
-    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys." }
+    if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys ($(Get-ForegroundInfo))." }
     [Windows.Forms.SendKeys]::SendWait($keys)
     Start-Sleep -Milliseconds 500
 }
