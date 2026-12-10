@@ -411,15 +411,49 @@ public sealed partial class MainWindow
     {
         if (!TryGetBoardPage(out var boardPage) || boardPage is null)
             throw new InvalidOperationException("Board page was not available for the layout check.");
-        Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+        Session.SetBoardListView(true);
         await Task.Delay(400);
         if (!boardPage.UsesListLayout)
             throw new InvalidOperationException("List layout did not activate.");
-        Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+        Session.SetBoardListView(false);
         await Task.Delay(400);
         if (boardPage.UsesListLayout)
             throw new InvalidOperationException("Kanban layout did not restore.");
-        return "Board layout: list and Kanban toggle passed.";
+        return "Board layout: list and Kanban toggle passed.\n" + await CheckBoardFiltersAsync(boardPage);
+    }
+
+    /// <summary>Two filter categories at once narrow the board and the list; clearing one keeps the other.</summary>
+    private async Task<string> CheckBoardFiltersAsync(BoardPage boardPage)
+    {
+        var tasks = Session.Board?.Tasks ?? [];
+        var doneLanes = (Session.Board?.Lanes ?? []).Where(l => l.Status == "done").Select(l => l.Id).ToHashSet();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        int Expected() => tasks.Count(t => Session.Filters.Matches(t, doneLanes, today));
+        try
+        {
+            foreach (var list in new[] { false, true })
+            {
+                Session.SetBoardListView(list);
+                Session.ChangeFilters(f => { f.Kinds.Add("task"); f.Priorities.Add("none"); });
+                await Task.Delay(300);
+                var both = boardPage.VisibleTaskCount;
+                if (both != Expected())
+                    throw new InvalidOperationException($"Type and priority together showed {both}, expected {Expected()} (list={list}).");
+                Session.ChangeFilters(f => f.Kinds.Clear());
+                await Task.Delay(300);
+                if (!Session.Filters.Priorities.Contains("none") || boardPage.VisibleTaskCount != Expected())
+                    throw new InvalidOperationException($"Clearing type did not leave priority filtering (list={list}).");
+                Session.ClearFilters();
+                await Task.Delay(300);
+            }
+        }
+        finally
+        {
+            Session.ClearFilters();
+            Session.SetBoardListView(false);
+        }
+
+        return "Board filters: type and priority combine, clear keeps the other.";
     }
 
     private async Task<string> CheckExportNoticeAsync()
@@ -1212,7 +1246,7 @@ public sealed partial class MainWindow
         board = await Task.Run(() => StoreClient.CreateTask(_storePath, board.Lanes[0].Id, title));
         var createdId = board.Tasks.Single(task => task.Title == title).Id;
         Session.SetBoard(board);
-        Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+        Session.SetBoardListView(false);
         await Task.Delay(500);
         var theme = RootGrid.ActualTheme;
         var shell = ObTheme.ShellBase(theme);
@@ -1371,7 +1405,7 @@ public sealed partial class MainWindow
             cases.Add(("palette row", paletteRow, true, [shell]));
             cases.Add(("dialog button", runButton, false, [shell]));
 
-            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            Session.SetBoardListView(true);
             await Task.Delay(500);
             if (Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost") is { } listHost
                 && Descendants(listHost).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard) is { } row)
@@ -1481,7 +1515,7 @@ public sealed partial class MainWindow
         {
             RootGrid.Children.Remove(host);
             if (paletteShowing is not null) { palette.Hide(); await paletteShowing; }
-            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            Session.SetBoardListView(false);
             try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, createdId)); } catch { }
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
             await Task.Delay(300);
@@ -1806,7 +1840,7 @@ public sealed partial class MainWindow
             for (var i = 0; i < laneIds.Count; i++)
                 for (var k = 0; k <= i; k++) seeded.Add((laneIds[i], await CreateAsync(laneIds[i], $"{i}{k}")));
             Session.SetBoard(board);
-            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            Session.SetBoardListView(true);
             await Task.Delay(700);
             if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
 
@@ -1981,7 +2015,7 @@ public sealed partial class MainWindow
             AppPreferences.ConfirmDeletes = previousConfirm;
             ResetInspectorDirty();
             Session.SelectTask(null);
-            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            Session.SetBoardListView(false);
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
@@ -2524,7 +2558,7 @@ public sealed partial class MainWindow
             var (L1, L2, L3) = (made[0], made[1], made[2]);
 
             Session.SetBoard(board);
-            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            Session.SetBoardListView(true);
             await Task.Delay(500);
             if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
             var listHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost");
@@ -2716,16 +2750,16 @@ public sealed partial class MainWindow
             Session.SelectTask(null); ResetInspectorDirty(); await Task.Delay(300);
             ids = await SeedAsync(L1, 2);
             await FocusAsync(ids[1]);
-            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            Session.SetBoardListView(false);
             await ExpectRowAsync(ids[1], "List to Kanban");
-            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            Session.SetBoardListView(true);
             await ExpectRowAsync(ids[1], "Kanban to list");
-            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            Session.SetBoardListView(false);
             await ExpectRowAsync(ids[1], "List to Kanban again");
             page.HandleBoardKey(VirtualKey.Down, false, false, false);
             await Task.Delay(80);
             if (Name(Focused()) != "Add work item") throw new InvalidOperationException($"Down from the last card did not reach the Add row: {Describe(Focused())}.");
-            Session.SetBoardDisplay(listView: true, Session.BoardFilter);
+            Session.SetBoardListView(true);
             await ExpectHeaderAsync(L1, "Kanban Add row to list");
 
             // 8. From the palette with focus in the task panel: focus stays put, the roving stop follows the task.
@@ -2752,7 +2786,7 @@ public sealed partial class MainWindow
             AppPreferences.ConfirmDeletes = previousConfirm;
             ResetInspectorDirty();
             Session.SelectTask(null);
-            Session.SetBoardDisplay(listView: false, Session.BoardFilter);
+            Session.SetBoardListView(false);
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
@@ -2810,7 +2844,7 @@ public sealed partial class MainWindow
                 foreach (var compact in new[] { false, true })
                 {
                     AppPreferences.CompactCardDensity = compact;
-                    Session.SetBoardDisplay(list, Session.BoardFilter);
+                    Session.SetBoardListView(list);
                     await Task.Delay(500);
                     var layout = $"{(list ? "list" : "Kanban")}{(compact ? " compact" : string.Empty)}";
                     var host = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == (list ? "ListHost" : "LanesHost"));
@@ -2829,7 +2863,7 @@ public sealed partial class MainWindow
             }
 
             AppPreferences.CompactCardDensity = previousCompact;
-            Session.SetBoardDisplay(previousList, Session.BoardFilter);
+            Session.SetBoardListView(previousList);
             await Task.Delay(300);
 
             // 2. Panel rows for the blocked task.
@@ -2924,7 +2958,7 @@ public sealed partial class MainWindow
             ResetInspectorDirty();
             Session.SelectTask(null);
             page.ClearTaskSelection();
-            Session.SetBoardDisplay(previousList, Session.BoardFilter);
+            Session.SetBoardListView(previousList);
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }

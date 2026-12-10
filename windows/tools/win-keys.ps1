@@ -623,6 +623,50 @@ function Add-BoardTask([string] $title) {
     return $task
 }
 
+# Filter menus by keyboard: focus the toolbar button, open it, arrow to the item, Space. Focus must come back to the (renamed) button.
+# A toolbar menu button by name, whatever its state suffix: "Type", "Type: Bug", "Type (2)".
+# Only buttons with ExpandCollapse (the toolbar's DropDownButtons): the sidebar has a plain "Labels" button too.
+function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
+    $cond = New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty, $true)))
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
+            $n = $b.Current.Name
+            if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+# Leaves no filter on, so a failed filter step cannot hide the board from the steps after it.
+function Clear-AllFilters() {
+    try { Open-ToolbarMenu "Filter tasks"; Pick-MenuItem "Clear all filters" }
+    catch { Send "{ESC}" }
+    Start-Sleep -Milliseconds 300
+}
+
+function Open-ToolbarMenu([string] $button) {
+    $b = Find-ToolbarButton $button 4000
+    if (-not $b) { throw "Toolbar button '$button' not found." }
+    $b.SetFocus(); Start-Sleep -Milliseconds 300
+    Send "{ENTER}"
+}
+
+function Pick-MenuItem([string] $item, [string] $key = " ") {
+    for ($i = 0; $i -lt 10 -and (Get-FocusedInfo).Name -ne $item; $i++) { Send "{DOWN}" }
+    if ((Get-FocusedInfo).Name -ne $item) { throw "Menu item '$item' not reached by arrow keys (focus is on '$((Get-FocusedInfo).Name)')." }
+    Send $key
+}
+
+function Pick-FilterItem([string] $button, [string] $item, [string] $buttonAfter) {
+    Open-ToolbarMenu $button
+    Pick-MenuItem $item
+    Wait-ForFocusClass $null $buttonAfter | Out-Null
+}
+
 function Get-FocusedInfo() {
     $c = [Windows.Automation.AutomationElement]::FocusedElement.Current
     return [pscustomobject]@{ ClassName = $c.ClassName; Name = $c.Name }
@@ -853,6 +897,25 @@ try {
             if ((Task-Count) -ne $beforeDelete) { throw "Escape deleted the task." }
         }
 
+        Step "At 800x600 the four filter buttons move into the Filter menu" {
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            try {
+                foreach ($gone in "Type", "Priority", "Labels", "Module") {
+                    if (Find-ToolbarButton $gone 500) { throw "Button '$gone' is still in the toolbar at 800px." }
+                }
+                Open-ToolbarMenu "Filter tasks"
+                Pick-MenuItem "Type" "{RIGHT}"
+                Pick-MenuItem "Bug"
+                Wait-ForFocusClass $null "Filter tasks (1 active)" | Out-Null
+                Open-ToolbarMenu "Filter tasks (1 active)"
+                Pick-MenuItem "Type: Bug" "{RIGHT}"
+                Pick-MenuItem "Clear filter"
+                Wait-ForFocusClass $null "Filter tasks" | Out-Null
+            } finally { Clear-AllFilters }
+        }
+
         Step "The Sync dialog fits at 800x600 and every control is on screen" {
             Dismiss-Overlays
             Open-SyncDialog
@@ -1054,6 +1117,36 @@ try {
         $week = (Get-Date).AddDays(7).ToString("yyyy-MM-dd")
         Invoke-DuePreset "Checklist task" "Tomorrow" $tomorrow $notesTask.id
         Invoke-DuePreset "List notes" "In a week" $week $listTask.id
+    }
+
+    Step "Type and Priority filter buttons combine, show their state in text and return focus" {
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        try {
+            Pick-FilterItem "Type" "Bug" "Type: Bug"
+            Pick-FilterItem "Priority" "High" "Priority: High"
+            Pick-FilterItem "Priority" "Urgent" "Priority (2)"
+            Pick-FilterItem "Type" "Clear filter" "Type"
+            if (-not (Find-ByNameAndType "Priority (2)" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clearing Type also cleared Priority." }
+            Pick-FilterItem "Priority" "Clear filter" "Priority"
+            $typeButton = Find-ToolbarButton "Type" 2000
+            $expand = $typeButton.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw "Type reports '$($expand.Current.ExpandCollapseState)' before its menu is open." }
+            Open-ToolbarMenu "Type"
+            Start-Sleep -Milliseconds 300
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw "Type reports '$($expand.Current.ExpandCollapseState)' while its menu is open." }
+            Send "{ESC}"
+            Wait-ForFocusClass $null "Type" | Out-Null
+        } finally { Clear-AllFilters }
+    }
+
+    Step "The Filter button holds Hide done and Due soon and Clear all filters" {
+        try {
+            Pick-FilterItem "Filter tasks" "Hide done" "Filter tasks (1 active)"
+            Pick-FilterItem "Type" "Task" "Type: Task"
+            Pick-FilterItem "Filter tasks (1 active)" "Clear all filters" "Filter tasks"
+            if (-not (Find-ByNameAndType "Type" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clear all filters left Type filtered." }
+        } finally { Clear-AllFilters }
     }
 
     Step "The command palette toggles list and Kanban layouts" {

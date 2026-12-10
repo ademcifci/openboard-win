@@ -1,0 +1,70 @@
+using OpenBoard.Core;
+
+namespace OpenBoard.Shell;
+
+/// <summary>Board filters: OR inside a category, AND across categories (as on the Mac).</summary>
+public sealed class BoardFilters
+{
+    public HashSet<string> Kinds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Priorities { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> LabelIds { get; } = [];
+    public string? ModuleId { get; set; }
+    public bool HideDone { get; set; }
+    public bool DueSoon { get; set; }
+
+    public bool IsActive =>
+        Kinds.Count > 0 || Priorities.Count > 0 || LabelIds.Count > 0
+        || ModuleId is not null || HideDone || DueSoon;
+
+    public bool ScopeIsActive => ModuleId is not null || LabelIds.Count > 0;
+
+    public void Clear()
+    {
+        Kinds.Clear();
+        Priorities.Clear();
+        HideDone = false;
+        DueSoon = false;
+        ClearScope();
+    }
+
+    public void ClearScope()
+    {
+        ModuleId = null;
+        LabelIds.Clear();
+    }
+
+    /// <summary>Drop label and module filters whose ids no longer exist; true if anything was removed.</summary>
+    public bool Prune(ISet<string> labelIds, ISet<string> moduleIds)
+    {
+        var removed = LabelIds.RemoveWhere(id => !labelIds.Contains(id)) > 0;
+        if (ModuleId is not null && !moduleIds.Contains(ModuleId))
+        {
+            ModuleId = null;
+            removed = true;
+        }
+
+        return removed;
+    }
+
+    public static void Toggle(HashSet<string> set, string value)
+    {
+        if (!set.Add(value))
+        {
+            set.Remove(value);
+        }
+    }
+
+    public bool Matches(TaskSummary task, ISet<string> doneLaneIds, DateOnly today)
+    {
+        if (Kinds.Count > 0 && !Kinds.Contains(task.Kind)) return false;
+        if (Priorities.Count > 0 && !Priorities.Contains(task.Priority)) return false;
+        if (HideDone && doneLaneIds.Contains(task.LaneId)) return false;
+        if (DueSoon && !IsDueWithinWeek(task, today)) return false;
+        if (ModuleId is not null && task.ModuleId != ModuleId) return false;
+        if (LabelIds.Count > 0 && !task.LabelIds.Any(LabelIds.Contains)) return false;
+        return true;
+    }
+
+    private static bool IsDueWithinWeek(TaskSummary task, DateOnly today) =>
+        DateOnly.TryParse(task.DueDate, out var due) && due >= today && due <= today.AddDays(7);
+}
