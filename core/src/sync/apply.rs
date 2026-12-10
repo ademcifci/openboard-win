@@ -307,7 +307,8 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
         tx.execute("UPDATE project SET next_number = max(next_number, ?2) WHERE id = ?1", params![project, number])?;
     }
     tx.execute(
-        "UPDATE project SET next_number = max(next_number, (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = project.id))",
+        "UPDATE project SET next_number = (SELECT coalesce(max(number), 0) + 1 FROM task WHERE project_id = project.id)
+         WHERE next_number <= (SELECT coalesce(max(number), 0) FROM task WHERE project_id = project.id)",
         [],
     )?;
     fix_status(tx)?;
@@ -641,8 +642,10 @@ fn fix_status(tx: &Connection) -> Result<(), CoreError> {
 fn renumber(tx: &Connection, own: &str, s: &mut Summary) -> Result<(), CoreError> {
     let dups: Vec<(String, String, i64)> = tx
         .prepare(
-            "SELECT t.id, t.project_id, t.number FROM task t WHERE EXISTS
-               (SELECT 1 FROM task o WHERE o.project_id = t.project_id AND o.number = t.number AND o.id <> t.id)",
+            // One pass over (project_id, number) instead of a lookup per task.
+            "SELECT t.id, t.project_id, t.number FROM task t JOIN
+               (SELECT project_id, number FROM task GROUP BY project_id, number HAVING count(*) > 1) d
+               ON d.project_id = t.project_id AND d.number = t.number",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;

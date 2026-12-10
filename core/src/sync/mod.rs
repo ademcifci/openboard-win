@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS sync_peer (device TEXT PRIMARY KEY, name TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS sync_name (name TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS sync_cell_counter ON sync_cell (dev, counter);
 CREATE INDEX IF NOT EXISTS sync_tombstone_counter ON sync_tombstone (dev, counter);
+CREATE INDEX IF NOT EXISTS sync_task_number ON task (project_id, number);
 ";
 
 /// Turns sync on for this store: tables, triggers, and a cell for every existing row. Idempotent.
@@ -217,7 +218,7 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
         tx.execute_batch(
             "DROP TABLE IF EXISTS sync_cell; DROP TABLE IF EXISTS sync_tombstone; DROP TABLE IF EXISTS sync_dirty;
              DROP TABLE IF EXISTS sync_self; DROP TABLE IF EXISTS sync_device; DROP TABLE IF EXISTS sync_peer;
-             DROP TABLE IF EXISTS sync_name;",
+             DROP TABLE IF EXISTS sync_name; DROP INDEX IF EXISTS sync_task_number;",
         )?;
         Ok(())
     })
