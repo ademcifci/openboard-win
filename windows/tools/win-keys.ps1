@@ -631,7 +631,7 @@ function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
     do {
         foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
             $n = $b.Current.Name
-            if ($n -eq $name -or $n.StartsWith("$name:") -or $n.StartsWith("$name (")) { return $b }
+            if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
         }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
