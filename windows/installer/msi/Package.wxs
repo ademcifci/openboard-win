@@ -13,7 +13,7 @@
     Scope="perUser"
     Compressed="yes">
 
-    <SummaryInformation Description="OpenBoard for Windows" Comments="The Windows version of OpenBoard, created by igorsyrbu." />
+    <SummaryInformation Description="OpenBoard for Windows" Comments="An unofficial Windows port of OpenBoard, which was created by igorsyrbu." />
     <MajorUpgrade DowngradeErrorMessage="A newer version of OpenBoard is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
@@ -21,7 +21,7 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/ademcifci/openboard-win" />
     <Property Id="ARPHELPLINK" Value="https://github.com/ademcifci/openboard-win/issues" />
-    <Property Id="ARPCOMMENTS" Value="The Windows version of OpenBoard, created by igorsyrbu (https://github.com/igorsyrbu/openboard)" />
+    <Property Id="ARPCOMMENTS" Value="An unofficial Windows port of OpenBoard, which was created by igorsyrbu (https://github.com/igorsyrbu/openboard)" />
 
     <!-- Spelled out: a per-user package does not reliably redirect the Program Files folders (a first version
          tried to install to C:\Program Files and failed without administrator rights). -->

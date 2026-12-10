@@ -9,7 +9,7 @@ PackageName: OpenBoard
 License: MIT
 LicenseUrl: https://github.com/ademcifci/openboard-win/blob/main/LICENSE
 PublisherUrl: https://github.com/ademcifci/openboard-win
-ShortDescription: Local project manager for one person (Kanban, SQLite, agent-friendly). The Windows version of OpenBoard by igorsyrbu.
+ShortDescription: Local project manager for one person (Kanban, SQLite, agent-friendly). An unofficial Windows port of OpenBoard, which was created by igorsyrbu.
 Installers:
   - Architecture: x64
     InstallerType: inno

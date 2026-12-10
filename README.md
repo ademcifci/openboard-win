@@ -14,12 +14,20 @@ A small, native project manager for one person, on your Windows PC, with room fo
   <a href="https://github.com/igorsyrbu/openboard">The original Mac app</a>
 </p>
 
+> **This is an unofficial Windows port, not the official Windows version of OpenBoard.**
+>
 > **OpenBoard was created by [Igor Syrbu](https://github.com/igorsyrbu)**
 > ([igorsyrbu/openboard](https://github.com/igorsyrbu/openboard)): the design, the Mac app, and the
-> Rust core that everything here is built on. This repository is a fork that makes it a **Windows**
-> app: a native WinUI 3 app on the same core and the same data file. The Mac app and its downloads
-> live in Igor's repository; a copy of its code is kept in [mac-reference/](mac-reference/README.md)
-> to read, and is not built or maintained here.
+> Rust core that everything here is built on. Igor's repository has its own Windows version. This fork
+> is separate from it and is not made or endorsed by Igor.
+>
+> It is a native WinUI 3 app on the same core and the same data file, but its features, design and
+> release schedule can differ from the Mac app and from the official Windows version. Some features
+> exist only here and some only there. For example, sync in this port is its own and does not work with
+> sync in the Mac app. Please report problems with this port here, not in Igor's repository.
+>
+> The Mac app and its downloads live in Igor's repository. A copy of its code is kept in
+> [mac-reference/](mac-reference/README.md) to read, and is not built or maintained here.
 
 <p align="center">
   <img src="windows/shots/light-board-task.png" alt="The OpenBoard Kanban board with a work item open in the task panel (light theme)">
