@@ -1102,7 +1102,12 @@ try {
         Pick-FilterItem "Type" "Clear filter" "Type"
         if (-not (Find-ByNameAndType "Priority (2)" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Clearing Type also cleared Priority." }
         Pick-FilterItem "Priority (2)" "Clear filter" "Priority"
+        $typeButton = Find-ByNameAndType "Type" ([Windows.Automation.ControlType]::Button) 2000
+        $expand = $typeButton.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw "Type reports '$($expand.Current.ExpandCollapseState)' before its menu is open." }
         Open-ToolbarMenu "Type"
+        Start-Sleep -Milliseconds 300
+        if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw "Type reports '$($expand.Current.ExpandCollapseState)' while its menu is open." }
         Send "{ESC}"
         Wait-ForFocusClass $null "Type" | Out-Null
     }

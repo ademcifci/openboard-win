@@ -422,9 +422,10 @@ public sealed partial class ProjectPage : Page, IContentPage
     private static Button ToolbarMenuButton(string glyph, string title) =>
         CreateToolbarButton(glyph, title);
 
+    // DropDownButton (not Button) so UI Automation reports ExpandCollapse state for the flyout; our template draws its own chevron.
     private static Button CreateToolbarButton(string glyph, string title)
-        {
-        var button = new Button
+    {
+        var button = new DropDownButton
         {
             Height = 36,
             Padding = new Thickness(13, 0, 13, 0),
@@ -453,7 +454,7 @@ public sealed partial class ProjectPage : Page, IContentPage
 
     private static Button CircleToolbarButton(string glyph, string tooltip)
     {
-        var button = new Button
+        var button = new DropDownButton
         {
             Width = 36,
             Height = 36,
