@@ -201,8 +201,7 @@ Not parity, but still open:
 - **Never tried by hand:** the card menu's Labels, Pin, Rename and Delete items; dragging a pinned item to reorder;
   running the palette's commands (only that they are listed is tested); the due-date presets on screen; clicking the
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
-- **Releases:** no GitHub release is published, so the README's Windows download link does not work yet; the
-  installers are unsigned; the winget manifest still has placeholders.
+- **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-- **Code:** no C# tests over the real Rust core (only the check tools); `MainWindow.xaml.cs` is very large (a
-  refactor, not a fix).
+  Installed size (0.6.2): 182 MB in 362 files, mostly the bundled Windows App SDK; the Rust core and the
+  `openboard` command are 21.8 MB of it, about 15 MB of that sync (iroh, QUIC, TLS).
