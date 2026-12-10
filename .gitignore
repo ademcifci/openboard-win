@@ -26,6 +26,7 @@
 /CLAUDE.local.md
 /.claude/*
 !/.claude/settings.json
+!/.claude/hooks/
 /mac-reference/site/clips/
 /mac-reference/tools/rename.sh
 /other-windows-port.md
