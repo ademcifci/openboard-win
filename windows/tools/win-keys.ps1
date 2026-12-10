@@ -2,9 +2,12 @@
 # (no extra tools). Uses an isolated seeded store, never your real data. Run from Windows PowerShell:
 #   powershell -File tools\win-keys.ps1 [-Debug]
 # The app window must be allowed to take focus; keys are only sent while it is the foreground window.
-param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only)
+# -SyncPeer <dir>: run only the "Sync peer" steps. A host script (test-sync-vms.ps1) answers req-N.json files in <dir>
+# by running that openboard CLI command on the second PC's store, and writes resp-N.txt.
+param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only, [string]$SyncPeer)
 
 $ErrorActionPreference = "Stop"
+if ($SyncPeer -and -not $Only) { $Only = "Sync peer" }
 . (Join-Path $PSScriptRoot "test-app.ps1")
 Stop-StaleTestApp
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
@@ -1786,6 +1789,85 @@ try {
         if (-not (Find-Text "Modules" 5000)) { throw "New module palette command did not open the Modules tab." }
         Send "^2"
         Ensure-BoardOpen
+    }
+
+    if ($SyncPeer) {
+        $script:peerN = 0
+        function Invoke-Peer([string[]] $cli, [int] $timeoutSec = 90) {
+            $n = ++$script:peerN
+            @($cli) | Set-Content -Encoding utf8 (Join-Path $SyncPeer "req-$n.tmp")  # one argument per line
+            Rename-Item (Join-Path $SyncPeer "req-$n.tmp") "req-$n.txt"
+            $resp = Join-Path $SyncPeer "resp-$n.txt"
+            $end = [DateTime]::Now.AddSeconds($timeoutSec)
+            while (-not (Test-Path $resp) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300 }
+            if (-not (Test-Path $resp)) { throw "The peer did not answer: $($cli -join ' ')" }
+            return (Get-Content $resp -Raw)
+        }
+        # Waits (no navigation) for a card; returns seconds, or throws.
+        function Wait-SyncedCard([string] $title, [string] $label) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $ms = Wait-ForCard $title 15000
+            if ($ms -lt 0) { throw "$label did not appear on the open board within 15 s." }
+            Write-Host ("  {0}: card appeared after {1:N1} s" -f $label, $sw.Elapsed.TotalSeconds)
+        }
+
+        Step "Sync peer: pair with the second PC and wait for the project to arrive there" {
+            Ensure-BoardOpen
+            Open-SyncDialog
+            Invoke-ConfirmButton "Turn on sync"
+            if (-not (Find-TextContains "This PC:" 8000)) { throw "Sync did not turn on." }
+            Invoke-ConfirmButton "Show a code"
+            $box = Find-ByNameAndType "Pairing code" ([Windows.Automation.ControlType]::Edit) 8000
+            if (-not $box) { throw "No pairing code box." }
+            $code = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            Write-Host "  pair: $((Invoke-Peer @('sync', 'pair', $code)).Trim())"
+            $end = [DateTime]::Now.AddSeconds(30)
+            while ((Find-Text "No paired devices yet." 500) -and [DateTime]::Now -lt $end) { }
+            if (Find-Text "No paired devices yet." 500) { throw "The app never showed the paired device." }
+            Send "{ESC}"; Start-Sleep -Milliseconds 600; Send "{ESC}"; Start-Sleep -Milliseconds 400
+            Invoke-Peer @("serve") | Out-Null
+            $end = [DateTime]::Now.AddSeconds(90)
+            while ((Invoke-Peer @("tasks", $script:key)) -notmatch "Keys test task" -and [DateTime]::Now -lt $end) { Start-Sleep -Seconds 2 }
+            if ((Invoke-Peer @("tasks", $script:key)) -notmatch "Keys test task") { throw "The project never reached the second PC." }
+            Ensure-BoardOpen
+        }
+
+        Step "Sync peer: a task added on the other PC shows on the open board (nothing selected)" {
+            Focus-BoardSurface
+            $title = "Synced A $(Get-Date -Format HHmmss)"
+            $script:syncedA = (Invoke-Peer @("add", $script:key, $title)) | ConvertFrom-Json
+            Wait-SyncedCard $title "A"
+        }
+
+        Step "Sync peer: a task added on the other PC shows while a task is open in the panel" {
+            Click-Card "Keys test task"
+            if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open." }
+            $title = "Synced B $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("add", $script:key, $title) | Out-Null
+            Wait-SyncedCard $title "B"
+            Dismiss-TaskPanel
+        }
+
+        Step "Sync peer: a title edited on the other PC changes on the open board" {
+            Focus-BoardSurface
+            $title = "Synced C $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("edit", $script:syncedA.id, "--title", $title) | Out-Null
+            Wait-SyncedCard $title "C"
+            $script:syncedC = $title
+        }
+
+        Step "Sync peer: a title edited on the other PC changes in the open task panel" {
+            Click-Card $script:syncedC
+            $box = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "Task panel did not open." }
+            $title = "Synced D $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("edit", $script:syncedA.id, "--title", $title) | Out-Null
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $title -and $sw.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 250 }
+            if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $title) { throw "The open task panel still shows the old title after 15 s." }
+            Write-Host ("  D: panel title changed after {0:N1} s" -f $sw.Elapsed.TotalSeconds)
+            Dismiss-TaskPanel
+        }
     }
 
     if ($app.HasExited) { $failures += "app exited during the run" }
