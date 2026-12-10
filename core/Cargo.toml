@@ -2,6 +2,7 @@
 name = "openboard-core"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
 publish = false
 license = "MIT"
 
@@ -46,3 +47,8 @@ keyring = { version = "4.2", optional = true }
 codegen-units = 1
 opt-level = "s"
 lto = true
+
+# Proc-macro dylibs are built during a release build and loaded by rustc. Stripped, they have a
+# mis-aligned LINKEDIT that macOS 27 refuses to load, so only the final binary is stripped.
+[profile.release.build-override]
+strip = false
