@@ -47,4 +47,17 @@ public sealed class SyncTextTests
     [InlineData("  Studio  ", "HOME-PC", "Studio")]
     public void DeviceName_trims_and_falls_back(string? typed, string fallback, string expected) =>
         Assert.Equal(expected, SyncText.DeviceName(typed, fallback));
+
+    [Fact]
+    public void ReplaceAlsoOnPeers_is_empty_without_peers() =>
+        Assert.Equal(string.Empty, SyncText.ReplaceAlsoOnPeers(["", "  "]));
+
+    [Theory]
+    [InlineData(new[] { "Office PC" }, "Office PC")]
+    [InlineData(new[] { "Office PC", "Laptop" }, "Office PC and Laptop")]
+    [InlineData(new[] { "Office PC", "Laptop", " Studio ", "Laptop" }, "Office PC, Laptop and Studio")]
+    public void ReplaceAlsoOnPeers_names_every_paired_pc_once(string[] names, string who) =>
+        Assert.Equal(
+            $"Sync also replaces it on {who}: anything this PC has that the file does not is deleted there as well.",
+            SyncText.ReplaceAlsoOnPeers(names));
 }

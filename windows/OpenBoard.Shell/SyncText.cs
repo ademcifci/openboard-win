@@ -21,6 +21,23 @@ public static class SyncText
 
     public static string PairedWith(string name) => $"Paired with {name}";
 
+    /// <summary>
+    /// What Import &gt; Replace also does on the paired PCs; empty when there are none. Sync passes the replace on as
+    /// deletes, so whatever this PC had that the file lacks goes on the others too.
+    /// </summary>
+    public static string ReplaceAlsoOnPeers(IReadOnlyList<string> peerNames)
+    {
+        var names = peerNames.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
+        if (names.Count == 0) return string.Empty;
+        var who = names.Count switch
+        {
+            1 => names[0],
+            2 => $"{names[0]} and {names[1]}",
+            _ => $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}",
+        };
+        return $"Sync also replaces it on {who}: anything this PC has that the file does not is deleted there as well.";
+    }
+
     /// <summary>The name to send to the core: trimmed, and the computer's name when the box is empty.</summary>
     public static string DeviceName(string? typed, string fallback) =>
         string.IsNullOrWhiteSpace(typed) ? fallback : typed.Trim();

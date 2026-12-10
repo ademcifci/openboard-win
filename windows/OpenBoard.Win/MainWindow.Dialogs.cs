@@ -469,9 +469,11 @@ public sealed partial class MainWindow
         var mode = modeDialog.Mode;
         if (mode == "replace")
         {
+            var alsoOnPeers = await ReplaceAlsoOnPeersAsync();
             var confirm = DialogChrome.Confirm(
                 "Replace all data?",
-                "Every project and task in this store will be deleted before import. This cannot be undone.",
+                "Every project and task in this store will be deleted before import. This cannot be undone."
+                    + (alsoOnPeers.Length > 0 ? "\n\n" + alsoOnPeers : string.Empty),
                 "Replace everything",
                 destructive: true);
             confirm.XamlRoot = Content.XamlRoot;
@@ -486,6 +488,20 @@ public sealed partial class MainWindow
         await ReloadProjectsAsync();
         ShowHome();
         ShowShellNotice("Import complete", $"Imported {summary.Projects} project(s), {summary.Tasks} work item(s).");
+    }
+
+    /// <summary>The paired PCs a Replace reaches through sync, as a sentence; empty when sync is off or unpaired.</summary>
+    private async Task<string> ReplaceAlsoOnPeersAsync()
+    {
+        try
+        {
+            var status = await Task.Run(() => StoreClient.SyncStatus(_storePath));
+            return status.Enabled ? SyncText.ReplaceAlsoOnPeers(status.Peers.Select(p => p.Name).ToList()) : string.Empty;
+        }
+        catch
+        {
+            return string.Empty; // a core built without sync, or no status: nothing to add
+        }
     }
 
     public async Task ExportActiveProjectAsync()
