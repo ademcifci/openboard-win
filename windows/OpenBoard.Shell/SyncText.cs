@@ -42,6 +42,19 @@ public static class SyncText
     public static string DeviceName(string? typed, string fallback) =>
         string.IsNullOrWhiteSpace(typed) ? fallback : typed.Trim();
 
+    public const string FirewallHint =
+        "Windows Firewall must allow OpenBoard on this network. Public networks block it until you allow it.";
+
+    /// <summary>
+    /// With Local network only on, an unreachable PC is usually Windows Firewall; says where to allow OpenBoard.
+    /// The core words it "Could not reach the other PC" (pairing) or "...other device" (sync).
+    /// </summary>
+    public static string ReachError(string message, bool localOnly) =>
+        localOnly && message.Contains("Could not reach the other", StringComparison.Ordinal)
+            ? $"{message} Windows Firewall may be blocking OpenBoard. Open Windows Security, Firewall & network protection, " +
+              "Allow an app through firewall, and allow OpenBoard for the network type this PC uses (Private or Public)."
+            : message;
+
     private static string Ago(int n, string unit) => $"{Count(n, unit)} ago";
 
     private static string Count(int n, string unit) => n == 1 ? $"1 {unit}" : $"{n} {unit}s";

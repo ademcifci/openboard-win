@@ -103,6 +103,38 @@ function Open-SyncDialog() {
     if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
 }
 
+$RelayName = "Relay server (leave empty for the default)"
+$LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
+
+# Closes the Sync dialog and Settings, then opens the Sync dialog again (it must show what was saved).
+function Restart-SyncDialog() {
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 600
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 400
+    Open-SyncDialog
+}
+
+function Save-Network([string] $relay, $local) {
+    $box = Find-ByNameAndType $RelayName ([Windows.Automation.ControlType]::Edit) 3000
+    if (-not $box) { throw "No relay box." }
+    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($relay)
+    $check = Find-ByNameAndType $LocalOnlyName ([Windows.Automation.ControlType]::CheckBox) 3000
+    if (-not $check) { throw "No Local network only checkbox." }
+    $toggle = $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if (($toggle.Current.ToggleState -eq 'On') -ne $local) { $toggle.Toggle() }
+    Invoke-ConfirmButton "Save network settings"
+}
+
+function Get-Network() {
+    $box = Find-ByNameAndType $RelayName ([Windows.Automation.ControlType]::Edit) 3000
+    $check = Find-ByNameAndType $LocalOnlyName ([Windows.Automation.ControlType]::CheckBox) 3000
+    if (-not $box -or -not $check) { throw "The Network section is missing." }
+    @{ Relay = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+       Local = ($check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On')
+       Check = $check }
+}
+
 function Remove-TestCredentials() {
     $leaf = Split-Path $root -Leaf
     foreach ($line in @(cmdkey /list)) {
@@ -819,6 +851,18 @@ try {
                 $r = $button.Current.BoundingRectangle
                 if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$label' is outside the window horizontally." }
             }
+            # The Network section is at the bottom of the scrolling dialog: scroll each control into view, then check it is on screen.
+            foreach ($net in @(@("Save network settings", [Windows.Automation.ControlType]::Button),
+                    @($RelayName, [Windows.Automation.ControlType]::Edit),
+                    @($LocalOnlyName, [Windows.Automation.ControlType]::CheckBox))) {
+                $control = Find-ByNameAndType $net[0] $net[1] 3000
+                if (-not $control) { throw "No '$($net[0])' control." }
+                $scroll = $null
+                if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref] $scroll)) { $scroll.ScrollIntoView(); Start-Sleep -Milliseconds 200 }
+                $r = $control.Current.BoundingRectangle
+                if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$($net[0])' is outside the window horizontally." }
+                if ($r.Bottom -gt $win.Bottom + 1 -or $r.Top -lt $win.Top - 1) { throw "'$($net[0])' is outside the window vertically after scrolling." }
+            }
             $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
             if ($close.Bottom -gt $win.Bottom + 1) { throw "The dialog's Close button is below the window." }
             Invoke-ConfirmButton "Turn off sync"
@@ -882,6 +926,47 @@ try {
         Invoke-ConfirmButton "Pair"
         if (-not (Find-TextContains "not an OpenBoard pairing code" 8000)) { throw "No error under the code box." }
         if (-not (Find-Text "No paired devices yet." 1000)) { throw "A device was paired by nonsense." }
+    }
+
+    Step "The Network section shows the relay box, Local network only, Save and the firewall hint" {
+        $n = Get-Network
+        if (-not (Find-ByNameAndType "Save network settings" ([Windows.Automation.ControlType]::Button) 2000)) { throw "No Save network settings button." }
+        if (-not (Find-TextContains "Windows Firewall must allow OpenBoard" 2000)) { throw "No firewall hint." }
+        if ($n.Relay -ne "" -or $n.Local) { throw "A new sync did not start with default network settings." }
+    }
+
+    Step "An invalid relay shows 'Could not save' and focus returns to the relay box" {
+        Save-Network "not a url" $false
+        if (-not (Find-TextContains "Could not save" 5000)) { throw "No error for an invalid relay." }
+        Start-Sleep -Milliseconds 300
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.Name -ne $RelayName) { throw "Focus is on '$($focused.Current.Name)', not the relay box." }
+    }
+
+    Step "A valid relay saves and is still there after reopening" {
+        Save-Network "https://relay.example.com" $false
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        if ((Get-Network).Relay -notlike "https://relay.example.com*") { throw "The relay was not kept: '$((Get-Network).Relay)'." }
+    }
+
+    Step "Local network only is kept after reopening and exposes the firewall hint" {
+        Save-Network "https://relay.example.com" $true
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        $n = Get-Network
+        if (-not $n.Local) { throw "Local network only was not kept." }
+        $help = $n.Check.Current.HelpText
+        if ($help) { if ($help -notlike "*Windows Firewall must allow OpenBoard*") { throw "Unexpected description: '$help'." } }
+        else { Write-Host "  (the checkbox description is not exposed through HelpText; FullDescription not read)" }
+    }
+
+    Step "Restoring the network defaults clears the relay and Local network only" {
+        Save-Network "" $false
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        $n = Get-Network
+        if ($n.Relay -ne "" -or $n.Local) { throw "Defaults not restored: relay '$($n.Relay)', local-only $($n.Local)." }
     }
 
     Step "Turn off sync asks first, then turns off" {

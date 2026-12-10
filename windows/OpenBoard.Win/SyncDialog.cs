@@ -133,7 +133,9 @@ public sealed class SyncDialog : ContentDialog
         _saveNetwork.Click += async (_, _) => await SaveNetworkAsync();
         _onPanel.Children.Add(DialogChrome.Section("Network"));
         _onPanel.Children.Add(DialogChrome.EnsureLabeled(_relayBox));
+        AutomationProperties.SetFullDescription(_localOnly, SyncText.FirewallHint);
         _onPanel.Children.Add(_localOnly);
+        _onPanel.Children.Add(DialogChrome.Hint(SyncText.FirewallHint));
         _onPanel.Children.Add(_saveNetwork);
         _onPanel.Children.Add(_networkMessage);
 
@@ -366,7 +368,7 @@ public sealed class SyncDialog : ContentDialog
         {
             // Turning sync off ends a pair in progress; its panel is hidden by then, so leave message and focus alone.
             if (!_status.Enabled) { _enterError.Text = string.Empty; return; }
-            _enterError.Text = error.Message;
+            _enterError.Text = SyncText.ReachError(error.Message, _status.LocalOnly);
             _enterBox.Focus(FocusState.Programmatic);
         }
         finally { _pair.IsEnabled = true; }
@@ -402,7 +404,7 @@ public sealed class SyncDialog : ContentDialog
             var failed = results.FirstOrDefault(r => !r.Synced);
             _message.Text = results.Count == 0 ? "There are no paired devices to sync with."
                 : failed is null ? "Sync finished."
-                : $"Could not sync with {_status.Peers.FirstOrDefault(p => p.Device == failed.Device)?.Name ?? "a device"}: {failed.Error}";
+                : $"Could not sync with {_status.Peers.FirstOrDefault(p => p.Device == failed.Device)?.Name ?? "a device"}: {SyncText.ReachError(failed.Error ?? string.Empty, _status.LocalOnly)}";
             await RefreshAsync();
         }
         catch (Exception error) { _message.Text = $"Sync failed: {error.Message}"; }

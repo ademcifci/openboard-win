@@ -48,6 +48,22 @@ public sealed class SyncTextTests
     public void DeviceName_trims_and_falls_back(string? typed, string fallback, string expected) =>
         Assert.Equal(expected, SyncText.DeviceName(typed, fallback));
 
+    [Theory]
+    [InlineData("Could not reach the other PC (timed out). Is OpenBoard running there?")]
+    [InlineData("Could not reach the other device: refused")]
+    public void ReachError_adds_firewall_guidance_when_local_only(string message)
+    {
+        var text = SyncText.ReachError(message, true);
+        Assert.StartsWith(message, text);
+        Assert.Contains("Allow an app through firewall", text);
+    }
+
+    [Theory]
+    [InlineData("Could not reach the other PC (timed out).", false)]
+    [InlineData("That is not an OpenBoard pairing code.", true)]
+    public void ReachError_is_unchanged_otherwise(string message, bool localOnly) =>
+        Assert.Equal(message, SyncText.ReachError(message, localOnly));
+
     [Fact]
     public void ReplaceAlsoOnPeers_is_empty_without_peers() =>
         Assert.Equal(string.Empty, SyncText.ReplaceAlsoOnPeers(["", "  "]));
