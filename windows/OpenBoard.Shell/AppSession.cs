@@ -38,14 +38,22 @@ public sealed class AppSession
     public bool DragActive
     {
         get => _dragActive;
-        set => _dragActive = value;
+        set
+        {
+            _dragActive = value;
+            FlushPendingExternalBoard();
+        }
     }
 
     private bool _dragActive;
 
     public void PushDeferRefresh() => _deferRefreshDepth++;
 
-    public void PopDeferRefresh() => _deferRefreshDepth = Math.Max(0, _deferRefreshDepth - 1);
+    public void PopDeferRefresh()
+    {
+        _deferRefreshDepth = Math.Max(0, _deferRefreshDepth - 1);
+        FlushPendingExternalBoard();
+    }
 
     public void SetInspectorDirty(bool dirty)
     {
@@ -103,6 +111,7 @@ public sealed class AppSession
     {
         Board = board;
         DataVersion = board.DataVersion;
+        _pendingExternalRefresh = false;
         if (SelectedTask is not null
             && board.Tasks.All(task => task.Id != SelectedTask.Id))
         {

@@ -46,12 +46,25 @@ try
     Wait("both stores to hold all four tasks", () => Titles(a).SequenceEqual(expected) && Titles(b).SequenceEqual(expected) ? "ok" : null);
     Check(StoreClient.SyncStatus(a).Peers.Single().Online, "the peer shows online");
 
+    // What the open board does: poll LoadBoard once a second while sync runs; the data version must move on a remote edit.
+    var seenVersion = StoreClient.LoadBoard(b, pa.Id).DataVersion;
+    AddTask(a, pa.Id, "live on a");
+    var moved = false;
+    for (var i = 0; i < 20 && !moved; i++)
+    {
+        Thread.Sleep(1000);
+        var board = StoreClient.LoadBoard(b, pa.Id);
+        moved = board.Tasks.Any(t => t.Title == "live on a") && board.DataVersion != seenVersion;
+    }
+    Check(moved, "a remote edit shows up on B's polled board with a new data version");
+
     StoreClient.SyncUnpair(a, deviceOfB);
     Check(StoreClient.SyncStatus(a).Peers.Count == 0, "unpair removes the peer");
     Wait("B to hear about it", () => StoreClient.SyncStatus(b).Peers.Count == 0 ? "ok" : null);
 
     Check(!StoreClient.SyncDisable(a).Enabled && !StoreClient.SyncDisable(b).Enabled, "disable");
-    Check(Titles(a).SequenceEqual(expected) && Titles(b).SequenceEqual(expected), "the projects stay after turning sync off");
+    string[] final = ["live on a", .. expected];
+    Check(Titles(a).SequenceEqual(final) && Titles(b).SequenceEqual(final), "the projects stay after turning sync off");
     Check(!StoreClient.SyncStop(a).Running, "stop with nothing running is fine");
 }
 finally

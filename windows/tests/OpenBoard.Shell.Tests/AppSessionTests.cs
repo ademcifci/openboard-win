@@ -55,6 +55,25 @@ public sealed class AppSessionTests
     }
 
     [Fact]
+    public void External_board_seen_during_a_mutation_or_drag_is_replayed_when_it_ends()
+    {
+        var session = new AppSession();
+        session.SetBoard(Board(1, "t1"));
+        var boardUpdated = 0;
+        session.BoardUpdated += _ => boardUpdated++;
+
+        session.PushDeferRefresh();
+        session.TryApplyExternalBoard(Board(2, "t1", "t2"));
+        session.PopDeferRefresh();
+        Assert.Equal(1, boardUpdated);
+
+        session.DragActive = true;
+        session.TryApplyExternalBoard(Board(3, "t1", "t2", "t3"));
+        session.DragActive = false;
+        Assert.Equal(2, boardUpdated);
+    }
+
+    [Fact]
     public void SetBoard_clears_selection_when_task_missing()
     {
         var session = new AppSession();
