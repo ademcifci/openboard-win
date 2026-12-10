@@ -13,6 +13,7 @@ namespace OpenBoard_Win;
 
 public sealed partial class MainWindow
 {
+    /// <summary>Close button: Closed never fires while the app lives in the tray, so save the placement now.</summary>
     internal void HideToTray()
     {
         if (!NavigationSelfTestEnabled && _normalWindowPlacement is { } placement)

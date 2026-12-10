@@ -24,11 +24,15 @@ internal static class DataTransferHelper
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
+    /// <summary>
+    /// Set only by the in-app self-test, in-process: export writes here instead of showing the Save dialog.
+    /// Not an environment variable, so nothing that launches the app can turn the dialog off.
+    /// </summary>
+    internal static string? SelfTestExportPath;
+
     public static async Task<string?> ExportJsonAsync(Microsoft.UI.Xaml.Window window, string json)
     {
-        var selfTestPath = Environment.GetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH");
-        if (string.Equals(Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST"), "1", StringComparison.Ordinal)
-            && !string.IsNullOrWhiteSpace(selfTestPath))
+        if (SelfTestExportPath is { Length: > 0 } selfTestPath)
         {
             var directory = Path.GetDirectoryName(selfTestPath);
             if (!string.IsNullOrEmpty(directory))

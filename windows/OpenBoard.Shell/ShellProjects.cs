@@ -26,7 +26,10 @@ public sealed class ShellProjects
 
     public void SetStorePath(string storePath) => StorePath = storePath;
 
-    /// <summary>False when the store could not be read; reason in <see cref="LastLoadError"/>.</summary>
+    /// <summary>
+    /// False when the store could not be read; reason in <see cref="LastLoadError"/>. A failure keeps the last list
+    /// read, so the window and project navigation go on agreeing about which projects there are.
+    /// </summary>
     public bool Reload()
     {
         if (string.IsNullOrEmpty(StorePath))
@@ -52,9 +55,7 @@ public sealed class ShellProjects
         catch (Exception error)
         {
             LastLoadError = error.Message;
-            Projects = [];
             LoadFailed?.Invoke(LastLoadError);
-            ProjectsChanged?.Invoke();
             return false;
         }
     }
