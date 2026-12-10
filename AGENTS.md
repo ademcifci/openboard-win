@@ -101,7 +101,7 @@ is kept in `mac-reference/` (see its README) to read, not to edit or build; do n
 
 ## Toolchain
 
-- Rust (stable, via `rustup`), the .NET 8 SDK and Windows 10 1809 or later. Inno Setup 6 or later is needed only for `package.ps1 -Installer`; WiX for the MSI comes from NuGet.
+- Rust (stable, via `rustup`), the .NET 10 SDK and Windows 10 1809 or later. Inno Setup 6 or later is needed only for `package.ps1 -Installer`; WiX for the MSI comes from NuGet.
 - Run cargo from inside `core/`. `core/.cargo/config.toml` and `core/uniffi.toml` are for the Mac build and do nothing on Windows.
 
 ## Build and check

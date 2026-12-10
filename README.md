@@ -36,7 +36,7 @@ A small, native project manager for one person, on your Windows PC, with room fo
 No accounts, no cloud, no seats. Your data stays in one file on your computer, and you can export it
 as JSON whenever you like.
 
-The installer is about 69 MB (79 MB for the MSI) and installs about 180 MB, because it bundles its runtime, so
+The installer is about 53 MB (61 MB for the MSI) and installs about 200 MB, because it bundles its runtime, so
 there is nothing else to install. The
 app's idle CPU and memory haven't been measured yet.
 
@@ -108,7 +108,7 @@ Newer versions install over older ones; download the new installer and run it.
 ## Build from source
 
 Requirements: Windows 10 1809 or later, [Rust](https://rustup.rs/) (stable), and the
-[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0). The installer also needs
+[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The installer also needs
 [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or later.
 
 ```powershell
