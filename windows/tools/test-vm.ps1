@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
 $buildRel = "OpenBoard.Win\bin\x64\$configuration"
-if (-not (Test-Path (Join-Path $windows "$buildRel\net8.0-windows10.0.26100.0\win-x64\OpenBoard.Win.exe"))) { throw "Build first (.\build.ps1)." }
+if (-not (Test-Path (Join-Path $windows "$buildRel\net10.0-windows10.0.26100.0\win-x64\OpenBoard.Win.exe"))) { throw "Build first (.\build.ps1)." }
 $credFile = Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-cred.xml"
 if (-not (Test-Path $credFile)) { throw "Save the VM account first: Get-Credential | Export-Clixml `"$credFile`"" }
 $cred = Import-Clixml $credFile
@@ -47,13 +47,13 @@ Wait-Guest
 
 # A checkpoint taken before the SDK went in still works: the missing SDK is downloaded (about a minute).
 Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
-    if (Test-Path "C:\Program Files\dotnet\sdk\8.0.427") { return }
+    if (Test-Path "C:\Program Files\dotnet\sdk\10.0.405") { return }
     Write-Host "Installing the .NET SDK in the VM..."
     Set-ExecutionPolicy -Scope Process Bypass -Force
     $ProgressPreference = "SilentlyContinue"
     $s = Join-Path $env:TEMP "dotnet-install.ps1"
     Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $s -UseBasicParsing
-    & $s -Version 8.0.427 -InstallDir "C:\Program Files\dotnet" -NoPath | Out-Null
+    & $s -Version 10.0.405 -InstallDir "C:\Program Files\dotnet" -NoPath | Out-Null
 }
 
 # Stage the source and the one build the tests use (the host's bin\ and dist\ folders are too big to copy whole).

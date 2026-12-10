@@ -59,7 +59,7 @@ public static void SendCtrlAltVKey(ushort vk) {
 
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
-$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net8.0-windows10.0.26100.0\win-x64"
+$out = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net10.0-windows10.0.26100.0\win-x64"
 $ui = Join-Path $out "OpenBoard.Win.exe"
 if (-not (Test-Path $ui)) { throw "Build first (.\build.ps1): $ui" }
 

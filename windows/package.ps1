@@ -19,7 +19,7 @@ $stage = Join-Path $dist "OpenBoard-$Version-win-x64"
 & (Join-Path $here "build.ps1")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$outRoot = Join-Path $here "OpenBoard.Win\bin\x64\Release\net8.0-windows10.0.26100.0\win-x64"
+$outRoot = Join-Path $here "OpenBoard.Win\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64"
 # The exe is normally right in the output folder; fall back to a subfolder in case the layout changes.
 $appDir = if (Test-Path (Join-Path $outRoot "OpenBoard.Win.exe")) {
     Get-Item -LiteralPath $outRoot
