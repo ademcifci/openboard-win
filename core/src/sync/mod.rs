@@ -218,7 +218,7 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
         tx.execute_batch(
             "DROP TABLE IF EXISTS sync_cell; DROP TABLE IF EXISTS sync_tombstone; DROP TABLE IF EXISTS sync_dirty;
              DROP TABLE IF EXISTS sync_self; DROP TABLE IF EXISTS sync_device; DROP TABLE IF EXISTS sync_peer;
-             DROP TABLE IF EXISTS sync_name; DROP INDEX IF EXISTS sync_task_number;",
+             DROP TABLE IF EXISTS sync_name; DROP TABLE IF EXISTS sync_setting; DROP INDEX IF EXISTS sync_task_number;",
         )?;
         Ok(())
     })

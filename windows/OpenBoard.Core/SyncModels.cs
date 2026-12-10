@@ -38,6 +38,13 @@ public sealed class SyncStatus
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>The store's own relay; null for the default (n0's).</summary>
+    [JsonPropertyName("relay")]
+    public string? Relay { get; set; }
+
+    [JsonPropertyName("local_only")]
+    public bool LocalOnly { get; set; }
+
     [JsonPropertyName("peers")]
     public List<SyncPeer> Peers { get; set; } = [];
 }

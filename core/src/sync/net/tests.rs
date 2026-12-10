@@ -437,3 +437,22 @@ fn pair_and_sync_over_the_n0_relay() {
     assert!(sb.sync_now().iter().all(|r| r.1.is_ok()));
     assert_eq!(titles(&a), titles(&b));
 }
+
+#[test]
+fn relay_and_local_only_settings_round_trip_and_a_local_only_service_starts() {
+    let path = fresh();
+    let _files = Files(vec![path.clone()]);
+    let store = store_with(&path, &[]);
+    assert_eq!(settings(&store.connection()), (None, false));
+    assert!(set_settings(&store.connection(), Some("not a url"), false).is_err());
+    set_settings(&store.connection(), Some(" https://relay.example.com/ "), true).unwrap();
+    assert_eq!(settings(&store.connection()), (Some("https://relay.example.com/".into()), true));
+    set_settings(&store.connection(), Some(""), true).unwrap();
+    assert_eq!(settings(&store.connection()), (None, true));
+    // Real mDNS, no relay: it starts, and the status says so.
+    let o = Options { name: "PC".into(), key: SecretKey::generate(), relay: None, lookup: None, background: false };
+    let service = SyncService::start_with(&path_str(&path), o).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&status_json(&store, Some(&service)).unwrap()).unwrap();
+    assert_eq!((status["local_only"].as_bool(), status["relay"].is_null()), (Some(true), true));
+    service.close();
+}

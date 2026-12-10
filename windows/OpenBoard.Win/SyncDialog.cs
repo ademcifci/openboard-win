@@ -44,6 +44,10 @@ public sealed class SyncDialog : ContentDialog
     private readonly TextBlock _confirmText = Live();
     private readonly Button _confirmYes = new();
     private readonly Button _confirmNo = new() { Content = "Cancel" };
+    private readonly TextBox _relayBox = new() { Header = "Relay server (leave empty for the default)", PlaceholderText = "https://" };
+    private readonly CheckBox _localOnly = new() { Content = "Local network only (no relay; your PCs must be on the same network)" };
+    private readonly Button _saveNetwork = new() { Content = "Save network settings" };
+    private readonly TextBlock _networkMessage = Live();
 
     public SyncDialog(string storePath, SyncStatus status)
     {
@@ -123,6 +127,15 @@ public sealed class SyncDialog : ContentDialog
         _onPanel.Children.Add(_enterError);
         _onPanel.Children.Add(_confirmPanel);
         _onPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _syncNow, _turnOff } });
+
+        _relayBox.Text = status.Relay ?? string.Empty;
+        _localOnly.IsChecked = status.LocalOnly;
+        _saveNetwork.Click += async (_, _) => await SaveNetworkAsync();
+        _onPanel.Children.Add(DialogChrome.Section("Network"));
+        _onPanel.Children.Add(DialogChrome.EnsureLabeled(_relayBox));
+        _onPanel.Children.Add(_localOnly);
+        _onPanel.Children.Add(_saveNetwork);
+        _onPanel.Children.Add(_networkMessage);
 
         Content = DialogChrome.Scroll(new StackPanel
         {
@@ -357,6 +370,26 @@ public sealed class SyncDialog : ContentDialog
             _enterBox.Focus(FocusState.Programmatic);
         }
         finally { _pair.IsEnabled = true; }
+    }
+
+    private async Task SaveNetworkAsync()
+    {
+        _saveNetwork.IsEnabled = false;
+        _networkMessage.Text = "Saving...";
+        try
+        {
+            var relay = _relayBox.Text.Trim();
+            var local = _localOnly.IsChecked == true;
+            Apply(await Task.Run(() => StoreClient.SyncSettings(_store, relay, local)));
+            _relayBox.Text = _status.Relay ?? string.Empty;
+            _networkMessage.Text = "Network settings saved.";
+        }
+        catch (Exception error)
+        {
+            _networkMessage.Text = $"Could not save: {error.Message}";
+            _relayBox.Focus(FocusState.Programmatic);
+        }
+        finally { _saveNetwork.IsEnabled = true; }
     }
 
     private async Task SyncNowAsync()

@@ -1710,6 +1710,23 @@ mod sync {
         json_string(&report)
     }
 
+    /// `{"relay": "https://..." or null, "local_only": bool}`; a running service restarts to use them.
+    pub(super) fn settings(service: &str, store: &ProjectStore, json: &str) -> Result<String, CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            relay: Option<String>,
+            #[serde(default)]
+            local_only: bool,
+        }
+        let s: Settings = serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Bad settings: {e}")))?;
+        net::set_settings(&store.connection(), s.relay.as_deref(), s.local_only)?;
+        if services().contains_key(&key(store)) {
+            stop(store)?;
+            start(service, store)?;
+        }
+        status(store)
+    }
+
     /// The other PCs keep their data; this store forgets its peers and its key.
     pub(super) fn disable(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
         // Closed first so an unfinished pair cannot turn sync back on; left in the map until sync is off so a call
@@ -1793,6 +1810,13 @@ mod sync {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn openboard_sync_now(path: *const c_char) -> *mut c_char {
         unsafe { call(path, |store| now(KEY_SERVICE, store)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks about 2 s when sync is running: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_settings(path: *const c_char, json: *const c_char) -> *mut c_char {
+        unsafe { call2(path, json, |store, json| settings(KEY_SERVICE, store, &json)) }
     }
 
     /// # Safety

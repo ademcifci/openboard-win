@@ -8,8 +8,8 @@
 //! 64 MB): `{protocol, vector}` both ways, then each side's `changes_since(peer vector)`, then each side applies what
 //! it got, then `{vector}` both ways. A peer may instead send `{"unpair": true}` as its first frame.
 //!
-//! shortcut: local-network-only mode (mDNS) is not here; peers are found through n0's DNS and relays (or only the
-//! relay set in `OPENBOARD_SYNC_RELAY`), add `iroh-mdns-address-lookup` when offline LAN sync is wanted.
+//! Peers are found through n0's DNS and relays, or a relay of the store's own (`sync relay`), or, in local-only mode,
+//! only by mDNS on the local network with no relay.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
@@ -194,6 +194,33 @@ pub fn default_name() -> String {
 
 pub fn own_name(conn: &Db) -> String {
     conn.query_row("SELECT name FROM sync_name", [], |r| r.get(0)).unwrap_or_else(|_| default_name())
+}
+
+/// The relay set for this store (None: n0's) and whether it syncs only on the local network.
+pub fn settings(conn: &Db) -> (Option<String>, bool) {
+    let get =
+        |k: &str| conn.query_row("SELECT value FROM sync_setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
+    (get("relay"), get("local_only").as_deref() == Some("1"))
+}
+
+/// Sets the relay (None or "" for n0's) and local-only mode; takes effect the next time sync starts.
+pub fn set_settings(conn: &Db, relay: Option<&str>, local_only: bool) -> Result<(), CoreError> {
+    let relay = relay.map(str::trim).filter(|r| !r.is_empty());
+    if let Some(url) = relay {
+        url.parse::<RelayUrl>().map_err(|e| net(format!("Bad relay address: {e}")))?;
+    }
+    // Its own table, not NET_SQL: settings can be made before sync is turned on.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
+    )?;
+    conn.execute("DELETE FROM sync_setting", [])?;
+    if let Some(url) = relay {
+        conn.execute("INSERT INTO sync_setting VALUES ('relay', ?1)", [url])?;
+    }
+    if local_only {
+        conn.execute("INSERT INTO sync_setting VALUES ('local_only', '1')", [])?;
+    }
+    Ok(())
 }
 
 fn set_name(conn: &Db, name: &str) -> Result<(), CoreError> {
@@ -396,21 +423,26 @@ pub struct Options {
 impl Shared {
     async fn bind(store: Arc<ProjectStore>, path: &str, o: &Options) -> Result<(Arc<Self>, Router), CoreError> {
         let device = o.key.public().to_string();
-        let allowed = {
+        let (allowed, (stored_relay, local_only)) = {
             let conn = store.connection();
             if enabled(&conn)? {
                 adopt(&conn, &device)?; // a copied store becomes this PC's, keeping its cells
             }
-            peers_of(&conn)?.iter().filter_map(|p| p.0.parse().ok()).collect::<HashSet<EndpointId>>()
+            let allowed = peers_of(&conn)?.iter().filter_map(|p| p.0.parse().ok()).collect::<HashSet<EndpointId>>();
+            (allowed, settings(&conn))
         };
         let allowed = Arc::new(RwLock::new(allowed));
         let mut builder = match &o.lookup {
             Some(book) => {
                 Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).address_lookup(book.clone())
             }
+            // No relay and no DNS: peers are found by mDNS on this network and reached directly.
+            None if local_only => Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder()),
             None => Endpoint::builder(presets::N0),
         };
-        if let (Some(url), None) = (&o.relay, &o.lookup) {
+        if let (Some(url), None, false) = (o.relay.as_ref().or(stored_relay.as_ref()), &o.lookup, local_only) {
             let url: RelayUrl = url.parse().map_err(|e| net(format!("Bad relay address: {e}")))?;
             builder = builder.relay_mode(RelayMode::custom([url]));
         }
@@ -903,8 +935,9 @@ pub fn status_json(store: &ProjectStore, service: Option<&SyncService>) -> Resul
             })
             .collect(),
     };
+    let (relay, local_only) = settings(&conn);
     Ok(json!({ "enabled": enabled(&conn)?, "running": service.is_some(), "device": own_device(&conn)?,
-        "name": own_name(&conn), "peers": peers })
+        "name": own_name(&conn), "relay": relay, "local_only": local_only, "peers": peers })
     .to_string())
 }
 
@@ -918,9 +951,11 @@ const USAGE: &str = "usage: openboard sync <command> [--relay URL]
   peers                paired devices (JSON)
   unpair <device>      forget a paired device (and tell it, if it is reachable)
   run --once           sync with every reachable paired device, then exit (1 if none was reached)
-  serve                stay online and sync until Ctrl+C
+  serve                stay online and sync until Ctrl+C (an always-on peer: run it on a PC that stays up)
+  relay <URL|default>  use your own relay for this store, or n0's again
+  local-only <on|off>  find paired PCs only on this network (mDNS), with no relay
 Do not run pair-code, pair, run or serve for a store while the OpenBoard app is running it (one key, two services).
-Relays: n0's by default; --relay URL or OPENBOARD_SYNC_RELAY for your own.";
+Relays: n0's by default; `relay`, --relay URL or OPENBOARD_SYNC_RELAY for your own. Settings apply at the next start.";
 
 fn flag(args: &mut Vec<String>, name: &str) -> Option<String> {
     let at = args.iter().position(|a| a == name)?;
@@ -968,14 +1003,28 @@ pub fn cli(store_path: &str, mut args: Vec<String>) -> i32 {
         ("status", []) => {
             let conn = store.connection();
             let on = enabled(&conn)?;
+            let (relay, local_only) = settings(&conn);
             let status = json!({ "enabled": on, "device": own_device(&conn)?, "name": own_name(&conn),
-                "peers": peers_json(&conn)? });
+                "relay": relay, "local_only": local_only, "peers": peers_json(&conn)? });
             println!("{}", serde_json::to_string_pretty(&status).map_err(net)?);
             Ok(0)
         }
         ("enable", []) => {
             let (device, name) = enable_store(&store, KEY_SERVICE, store_path, name.as_deref())?;
             println!("{}", json!({ "enabled": true, "device": device, "name": name }));
+            Ok(0)
+        }
+        ("relay", [url]) => {
+            let conn = store.connection();
+            let url = (*url != "default").then_some(*url);
+            set_settings(&conn, url, settings(&conn).1)?;
+            println!("Relay: {}", url.unwrap_or("n0's"));
+            Ok(0)
+        }
+        ("local-only", [on @ ("on" | "off")]) => {
+            let conn = store.connection();
+            set_settings(&conn, settings(&conn).0.as_deref(), *on == "on")?;
+            println!("Local network only: {on}");
             Ok(0)
         }
         ("peers", []) => {

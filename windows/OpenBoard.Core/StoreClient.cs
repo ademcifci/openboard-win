@@ -789,6 +789,11 @@ public static class StoreClient
     public static SyncStatus SyncDisable(string storePath) =>
         DeserializeSync(Invoke(storePath, NativeMethods.openboard_sync_disable), StoreJsonContext.Default.SyncStatus);
 
+    /// <summary>A relay URL of the user's own (null or empty for the default) and local-network-only mode. A running service restarts.</summary>
+    public static SyncStatus SyncSettings(string storePath, string? relay, bool localOnly) =>
+        WithOne(new System.Text.Json.Nodes.JsonObject { ["relay"] = relay, ["local_only"] = localOnly }.ToJsonString(), jsonUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_settings(path, jsonUtf8)), StoreJsonContext.Default.SyncStatus));
+
     private static T DeserializeSync<T>(string json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : new()
     {
         ThrowIfError(json);

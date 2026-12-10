@@ -22,6 +22,12 @@ try
     Check(sa.Enabled && sa.Name == "PC A" && !sa.Running && sb.Name == "PC B", "enable names the PC and does not start it");
     Check(StoreClient.SyncStart(a).Running && StoreClient.SyncStart(b).Running, "start");
     Check(StoreClient.SyncStart(a).Running, "a second start is a no-op");
+    try { StoreClient.SyncSettings(a, "not a url", false); throw new Exception("A bad relay address was accepted."); }
+    catch (InvalidOperationException) { }
+    var set = StoreClient.SyncSettings(a, "https://relay.example.com/", true);
+    Check(set.Relay == "https://relay.example.com/" && set.LocalOnly && set.Running, "network settings are kept and the service restarts");
+    var reset = StoreClient.SyncSettings(a, "", false);
+    Check(reset.Relay is null && !reset.LocalOnly && reset.Running, "network settings go back to the default");
 
     var code = StoreClient.SyncPairCode(a);
     Check(code.Code.StartsWith("ob1-") && code.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds(), "pairing code");
