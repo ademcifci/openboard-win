@@ -38,21 +38,29 @@ public sealed partial class MainWindow
     }
 
     private bool _maximizedBeforeFullScreen;
+    private AppPreferences.WindowPlacement? _placementBeforeFullScreen;
 
     internal void ToggleFullScreen()
     {
         if (AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
         {
+            // Read before SetPresenter: it raises AppWindow.Changed with an in-between position, and
+            // TrackWindowPlacement would record that over the placement this has to go back to.
+            var before = _placementBeforeFullScreen;
             AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
+            if (before is not null) _normalWindowPlacement = before;
             if (_maximizedBeforeFullScreen)
                 (AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.Maximize();
-            else if (_normalWindowPlacement is { } p)
+            else if (before is { } p)
                 AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(p.X, p.Y, p.Width, p.Height));
         }
         else
         {
             _maximizedBeforeFullScreen = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
                 { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized };
+            _placementBeforeFullScreen = _maximizedBeforeFullScreen
+                ? _normalWindowPlacement
+                : new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height, false);
             AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
         }
         MenuFullScreenItem.Text = AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen
