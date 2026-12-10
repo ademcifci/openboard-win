@@ -901,13 +901,46 @@ impl ProjectStore {
     }
 }
 
+#[uniffi::export]
+impl ProjectStore {
+    /// Turns sync on for this store as `device`, an opaque id the caller keeps (see `sync`). Idempotent.
+    pub fn sync_enable(&self, device: String) -> Result<(), CoreError> {
+        crate::sync::enable(&self.connection(), &device)
+    }
+
+    /// For a store copied from another PC: keeps every cell, continues as `device`, forgets the old PC's peers.
+    pub fn sync_rebind(&self, device: String) -> Result<(), CoreError> {
+        crate::sync::rebind(&self.connection(), &device)
+    }
+
+    /// Turns sync off and removes its tables and triggers.
+    pub fn sync_disable(&self) -> Result<(), CoreError> {
+        crate::sync::disable(&self.connection())
+    }
+
+    /// The change set (JSON) a store with `vector_json` (`{device: counter}`) lacks.
+    pub fn sync_changes_since(&self, vector_json: String) -> Result<String, CoreError> {
+        crate::sync::changes_since(&self.connection(), &vector_json)
+    }
+
+    /// Merges a change set (JSON) from another device; returns a summary (JSON).
+    pub fn sync_apply(&self, changes_json: String) -> Result<String, CoreError> {
+        crate::sync::apply(&self.connection(), &changes_json)
+    }
+
+    /// This store's `{device: counter}` as JSON.
+    pub fn sync_vector(&self) -> Result<String, CoreError> {
+        crate::sync::vector(&self.connection())
+    }
+}
+
 impl ProjectStore {
     /// The database file this store was opened on, or `:memory:`.
     pub(crate) fn path(&self) -> &str {
         &self.path
     }
 
-    fn connection(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }

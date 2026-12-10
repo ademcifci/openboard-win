@@ -2,9 +2,12 @@
 # (no extra tools). Uses an isolated seeded store, never your real data. Run from Windows PowerShell:
 #   powershell -File tools\win-keys.ps1 [-Debug]
 # The app window must be allowed to take focus; keys are only sent while it is the foreground window.
-param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only)
+# -SyncPeer <dir>: run only the "Sync peer" steps. A host script (test-sync-vms.ps1) answers req-N.json files in <dir>
+# by running that openboard CLI command on the second PC's store, and writes resp-N.txt.
+param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only, [string]$SyncPeer)
 
 $ErrorActionPreference = "Stop"
+if ($SyncPeer -and -not $Only) { $Only = "Sync peer" }
 . (Join-Path $PSScriptRoot "test-app.ps1")
 Stop-StaleTestApp
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
@@ -79,6 +82,67 @@ function Invoke-ConfirmButton([string] $name) {
     do { $b = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond); if (-not $b) { Start-Sleep -Milliseconds 150 } } while (-not $b -and [DateTime]::Now -lt $end)
     if (-not $b) { throw "Dialog button '$name' not found." }
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+# Sync dialog helpers. The test store's sync key lives in Credential Manager under this temp folder's name.
+function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
+    $cond = New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)))
+    $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
+    do {
+        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($hit) { return $hit }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::Now -lt $end)
+    return $null
+}
+
+function Open-SyncDialog() {
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-TextContains "Sync" 1000)) { throw "Settings has no Sync section." }
+    Invoke-ConfirmButton "Sync settings"
+    if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
+}
+
+$RelayName = "Relay server (leave empty for the default)"
+$LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
+
+# Closes the Sync dialog and Settings, then opens the Sync dialog again (it must show what was saved).
+function Restart-SyncDialog() {
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 600
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 400
+    Open-SyncDialog
+}
+
+function Save-Network([string] $relay, $local) {
+    $box = Find-ByNameAndType $RelayName ([Windows.Automation.ControlType]::Edit) 3000
+    if (-not $box) { throw "No relay box." }
+    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($relay)
+    $check = Find-ByNameAndType $LocalOnlyName ([Windows.Automation.ControlType]::CheckBox) 3000
+    if (-not $check) { throw "No Local network only checkbox." }
+    $toggle = $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if (($toggle.Current.ToggleState -eq 'On') -ne $local) { $toggle.Toggle() }
+    Invoke-ConfirmButton "Save network settings"
+}
+
+function Get-Network() {
+    $box = Find-ByNameAndType $RelayName ([Windows.Automation.ControlType]::Edit) 3000
+    $check = Find-ByNameAndType $LocalOnlyName ([Windows.Automation.ControlType]::CheckBox) 3000
+    if (-not $box -or -not $check) { throw "The Network section is missing." }
+    @{ Relay = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+       Local = ($check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On')
+       Check = $check }
+}
+
+function Remove-TestCredentials() {
+    $leaf = Split-Path $root -Leaf
+    foreach ($line in @(cmdkey /list)) {
+        if ($line -match 'Target:\s*(?:LegacyGeneric:target=)?(.+)$' -and $Matches[1] -like "*$leaf*") { cmdkey "/delete:$($Matches[1].Trim())" | Out-Null }
+    }
 }
 
 # FindAll throws an empty COM exception when the board rebuilds mid-walk; retry before giving up.
@@ -778,6 +842,40 @@ try {
             if ((Task-Count) -ne $beforeDelete) { throw "Escape deleted the task." }
         }
 
+        Step "The Sync dialog fits at 800x600 and every control is on screen" {
+            Dismiss-Overlays
+            Open-SyncDialog
+            Invoke-ConfirmButton "Turn on sync"
+            if (-not (Find-TextContains "This PC:" 8000)) { throw "Sync did not turn on." }
+            $win = $main.Current.BoundingRectangle
+            foreach ($label in "Show a code", "Pair", "Sync now", "Turn off sync", "Close") {
+                $button = Find-ByNameAndType $label ([Windows.Automation.ControlType]::Button) 3000
+                if (-not $button) { throw "No '$label' button." }
+                $r = $button.Current.BoundingRectangle
+                if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$label' is outside the window horizontally." }
+            }
+            # The Network section is at the bottom of the scrolling dialog: scroll each control into view, then check it is on screen.
+            foreach ($net in @(@("Save network settings", [Windows.Automation.ControlType]::Button),
+                    @($RelayName, [Windows.Automation.ControlType]::Edit),
+                    @($LocalOnlyName, [Windows.Automation.ControlType]::CheckBox))) {
+                $control = Find-ByNameAndType $net[0] $net[1] 3000
+                if (-not $control) { throw "No '$($net[0])' control." }
+                $scroll = $null
+                if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref] $scroll)) { $scroll.ScrollIntoView(); Start-Sleep -Milliseconds 200 }
+                $r = $control.Current.BoundingRectangle
+                if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$($net[0])' is outside the window horizontally." }
+                if ($r.Bottom -gt $win.Bottom + 1 -or $r.Top -lt $win.Top - 1) { throw "'$($net[0])' is outside the window vertically after scrolling." }
+            }
+            $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+            if ($close.Bottom -gt $win.Bottom + 1) { throw "The dialog's Close button is below the window." }
+            Invoke-ConfirmButton "Turn off sync"
+            Invoke-ConfirmButton "Yes, turn off sync"
+            if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button) 8000)) { throw "Sync did not turn off again." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            Send "{ESC}"
+        }
+
         if ($app.HasExited) { $failures += "app exited during the run" }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
         Write-Host "Keyboard checks passed (narrow)."
@@ -798,6 +896,96 @@ try {
         Send "^,"
         Send "{ESC}"
         if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+    }
+
+    Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
+        Open-SyncDialog
+        if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }
+        Invoke-ConfirmButton "Turn on sync"
+        if (-not (Find-TextContains "This PC: $env:COMPUTERNAME" 8000)) {
+            $err = Find-TextContains "Could not" 500
+            throw "The PC's name did not show after turning sync on.$(if ($err) { ' ' + $err.Current.Name })"
+        }
+        if (-not (Find-Text "No paired devices yet.")) { throw "A new sync had paired devices." }
+    }
+
+    Step "Show a code shows a code and Copy puts it on the clipboard" {
+        Invoke-ConfirmButton "Show a code"
+        $box = Find-ByNameAndType "Pairing code" ([Windows.Automation.ControlType]::Edit) 8000
+        if (-not $box) { throw "No pairing code box appeared." }
+        $code = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($code -notmatch '^ob1-[0-9a-f]+$') { throw "That is not a pairing code: '$code'." }
+        if (-not $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly) { throw "The code box is editable." }
+        Invoke-ConfirmButton "Copy code"
+        Start-Sleep -Milliseconds 300
+        if ((Get-Clipboard -Raw).Trim() -ne $code) { throw "The clipboard does not hold the code." }
+        if (-not (Find-Text "Code copied." 2000)) { throw "Copy gave no message." }
+    }
+
+    Step "Enter a code with nonsense shows an error and pairs nothing" {
+        $entry = Find-ByNameAndType "Code from the other PC" ([Windows.Automation.ControlType]::Edit)
+        if (-not $entry) { throw "No code entry box." }
+        $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("nonsense")
+        Invoke-ConfirmButton "Pair"
+        if (-not (Find-TextContains "not an OpenBoard pairing code" 8000)) { throw "No error under the code box." }
+        if (-not (Find-Text "No paired devices yet." 1000)) { throw "A device was paired by nonsense." }
+    }
+
+    Step "The Network section shows the relay box, Local network only, Save and the firewall hint" {
+        $n = Get-Network
+        if (-not (Find-ByNameAndType "Save network settings" ([Windows.Automation.ControlType]::Button) 2000)) { throw "No Save network settings button." }
+        if (-not (Find-TextContains "Windows Firewall must allow OpenBoard" 2000)) { throw "No firewall hint." }
+        if ($n.Relay -ne "" -or $n.Local) { throw "A new sync did not start with default network settings." }
+    }
+
+    Step "An invalid relay shows 'Could not save' and focus returns to the relay box" {
+        Save-Network "not a url" $false
+        if (-not (Find-TextContains "Could not save" 5000)) { throw "No error for an invalid relay." }
+        Start-Sleep -Milliseconds 300
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.Name -ne $RelayName) { throw "Focus is on '$($focused.Current.Name)', not the relay box." }
+    }
+
+    Step "A valid relay saves and is still there after reopening" {
+        Save-Network "https://relay.example.com" $false
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        if ((Get-Network).Relay -notlike "https://relay.example.com*") { throw "The relay was not kept: '$((Get-Network).Relay)'." }
+    }
+
+    Step "Local network only is kept after reopening and exposes the firewall hint" {
+        Save-Network "https://relay.example.com" $true
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        $n = Get-Network
+        if (-not $n.Local) { throw "Local network only was not kept." }
+        $help = $n.Check.Current.HelpText
+        if ($help) { if ($help -notlike "*Windows Firewall must allow OpenBoard*") { throw "Unexpected description: '$help'." } }
+        else { Write-Host "  (the checkbox description is not exposed through HelpText; FullDescription not read)" }
+    }
+
+    Step "Restoring the network defaults clears the relay and Local network only" {
+        Save-Network "" $false
+        if (-not (Find-Text "Network settings saved." 5000)) { throw "No saved message." }
+        Restart-SyncDialog
+        $n = Get-Network
+        if ($n.Relay -ne "" -or $n.Local) { throw "Defaults not restored: relay '$($n.Relay)', local-only $($n.Local)." }
+    }
+
+    Step "Turn off sync asks first, then turns off" {
+        Invoke-ConfirmButton "Turn off sync"
+        if (-not (Find-TextContains "forgets its paired devices" 3000)) { throw "Turn off did not ask first." }
+        Invoke-ConfirmButton "Cancel"
+        if (-not (Find-ByNameAndType "Turn off sync" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Cancel turned sync off." }
+        Invoke-ConfirmButton "Turn off sync"
+        Invoke-ConfirmButton "Yes, turn off sync"
+        if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button) 8000)) { throw "Sync did not turn off." }
+        if (-not (Find-TextContains "Your projects stay" 3000)) { throw "No confirmation that projects stay." }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 600
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 400
+        if (Find-Text "Command line" 1500) { throw "Escape did not close the dialogs." }
     }
 
     Step "Ctrl+K opens search and Escape closes it" {
@@ -1463,7 +1651,8 @@ try {
         Send "{F11}"
         Start-Sleep -Milliseconds 900
         $r = $main.Current.BoundingRectangle
-        if ([math]::Abs($r.X - $before.X) -gt 2 -or [math]::Abs($r.Y - $before.Y) -gt 2 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
+        # Windows may pull a window that started under the taskbar (a 1080p screen) up into the work area, so Y may only move up.
+        if ([math]::Abs($r.X - $before.X) -gt 2 -or $r.Y -gt $before.Y + 2 -or $before.Y - $r.Y -gt 100 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
             throw "F11 did not restore the window (was $($before.X),$($before.Y) $($before.Width)x$($before.Height); now $($r.X),$($r.Y) $($r.Width)x$($r.Height))."
         }
     }
@@ -1602,12 +1791,92 @@ try {
         Ensure-BoardOpen
     }
 
+    if ($SyncPeer) {
+        $script:peerN = 0
+        function Invoke-Peer([string[]] $cli, [int] $timeoutSec = 90) {
+            $n = ++$script:peerN
+            @($cli) | Set-Content -Encoding utf8 (Join-Path $SyncPeer "req-$n.tmp")  # one argument per line
+            Rename-Item (Join-Path $SyncPeer "req-$n.tmp") "req-$n.txt"
+            $resp = Join-Path $SyncPeer "resp-$n.txt"
+            $end = [DateTime]::Now.AddSeconds($timeoutSec)
+            while (-not (Test-Path $resp) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300 }
+            if (-not (Test-Path $resp)) { throw "The peer did not answer: $($cli -join ' ')" }
+            return (Get-Content $resp -Raw)
+        }
+        # Waits (no navigation) for a card; returns seconds, or throws.
+        function Wait-SyncedCard([string] $title, [string] $label) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $ms = Wait-ForCard $title 15000
+            if ($ms -lt 0) { throw "$label did not appear on the open board within 15 s." }
+            Write-Host ("  {0}: card appeared after {1:N1} s" -f $label, $sw.Elapsed.TotalSeconds)
+        }
+
+        Step "Sync peer: pair with the second PC and wait for the project to arrive there" {
+            Ensure-BoardOpen
+            Open-SyncDialog
+            Invoke-ConfirmButton "Turn on sync"
+            if (-not (Find-TextContains "This PC:" 8000)) { throw "Sync did not turn on." }
+            Invoke-ConfirmButton "Show a code"
+            $box = Find-ByNameAndType "Pairing code" ([Windows.Automation.ControlType]::Edit) 8000
+            if (-not $box) { throw "No pairing code box." }
+            $code = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            Write-Host "  pair: $((Invoke-Peer @('sync', 'pair', $code)).Trim())"
+            $end = [DateTime]::Now.AddSeconds(30)
+            while ((Find-Text "No paired devices yet." 500) -and [DateTime]::Now -lt $end) { }
+            if (Find-Text "No paired devices yet." 500) { throw "The app never showed the paired device." }
+            Send "{ESC}"; Start-Sleep -Milliseconds 600; Send "{ESC}"; Start-Sleep -Milliseconds 400
+            Invoke-Peer @("serve") | Out-Null
+            $end = [DateTime]::Now.AddSeconds(90)
+            while ((Invoke-Peer @("tasks", $script:key)) -notmatch "Keys test task" -and [DateTime]::Now -lt $end) { Start-Sleep -Seconds 2 }
+            if ((Invoke-Peer @("tasks", $script:key)) -notmatch "Keys test task") { throw "The project never reached the second PC." }
+            Ensure-BoardOpen
+        }
+
+        Step "Sync peer: a task added on the other PC shows on the open board (nothing selected)" {
+            Focus-BoardSurface
+            $title = "Synced A $(Get-Date -Format HHmmss)"
+            $script:syncedA = (Invoke-Peer @("add", $script:key, $title)) | ConvertFrom-Json
+            Wait-SyncedCard $title "A"
+        }
+
+        Step "Sync peer: a task added on the other PC shows while a task is open in the panel" {
+            Click-Card "Keys test task"
+            if (-not (Find-Text "Properties" 4000)) { throw "Task panel did not open." }
+            $title = "Synced B $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("add", $script:key, $title) | Out-Null
+            Wait-SyncedCard $title "B"
+            Dismiss-TaskPanel
+        }
+
+        Step "Sync peer: a title edited on the other PC changes on the open board" {
+            Focus-BoardSurface
+            $title = "Synced C $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("edit", $script:syncedA.id, "--title", $title) | Out-Null
+            Wait-SyncedCard $title "C"
+            $script:syncedC = $title
+        }
+
+        Step "Sync peer: a title edited on the other PC changes in the open task panel" {
+            Click-Card $script:syncedC
+            $box = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "Task panel did not open." }
+            $title = "Synced D $(Get-Date -Format HHmmss)"
+            Invoke-Peer @("edit", $script:syncedA.id, "--title", $title) | Out-Null
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $title -and $sw.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 250 }
+            if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $title) { throw "The open task panel still shows the old title after 15 s." }
+            Write-Host ("  D: panel title changed after {0:N1} s" -f $sw.Elapsed.TotalSeconds)
+            Dismiss-TaskPanel
+        }
+    }
+
     if ($app.HasExited) { $failures += "app exited during the run" }
 }
 finally {
     if ($null -ne $savedWidth) { $env:OPENBOARD_NAV_SELFTEST_WIDTH = $savedWidth } else { Remove-Item Env:OPENBOARD_NAV_SELFTEST_WIDTH -ErrorAction SilentlyContinue }
     if ($null -ne $savedKeysHarness) { $env:OPENBOARD_WIN_KEYS = $savedKeysHarness } else { Remove-Item Env:OPENBOARD_WIN_KEYS -ErrorAction SilentlyContinue }
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    Remove-TestCredentials
     Unregister-TestApp
     $env:LOCALAPPDATA = $saved.L
     $env:OPENBOARD_PREFERENCES_DIR = $saved.P

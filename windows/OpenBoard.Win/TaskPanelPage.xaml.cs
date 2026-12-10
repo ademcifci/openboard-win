@@ -102,6 +102,12 @@ public sealed partial class TaskPanelPage : Page
         }
         if (taskId is not null && taskId == _loadedTaskId)
         {
+            // Changed on another PC or by the CLI while open: show it, unless the user has unsaved edits here.
+            if (!_dirty && ShellTaskCommands.ChangedElsewhere(_baseline, session!.SelectedTask!))
+            {
+                _ = ReloadCoreAsync();
+                return;
+            }
             if (!_dirty && session?.Board is { } board)
             {
                 var prev = _suppressAutosave;

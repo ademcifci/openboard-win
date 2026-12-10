@@ -1,0 +1,122 @@
+# Runs the app tests in the Hyper-V VM "Win 11 Dev VM": a fixed 1920x1080 screen, a clean Windows, and your desktop stays free.
+#
+#   .\tools\test-vm.ps1 [-Tests smoke,keys,narrow,seedtwo,corrupt,mcp,installers] [-Debug] [-NoRestore] [-VmName name]
+#
+# Build first (.\build.ps1, or -Debug); `installers` also needs .\package.ps1 -Version x.y.z -Installer -Msi.
+# Needs: Hyper-V Administrators membership, a signed-in desktop in the VM, and the account saved with
+#   Get-Credential | Export-Clixml "$env:LOCALAPPDATA\OpenBoard-dev\vm-cred.xml"
+# Before each run the VM goes back to its checkpoint "clean" (take it with the VM idle and signed in, .NET SDK installed).
+# Unit tests (cargo, xUnit, PresetCheck, BackupCheck) stay on this PC: test-windows.ps1.
+param(
+    [ValidateSet("smoke", "keys", "narrow", "seedtwo", "corrupt", "mcp", "installers")]
+    [string[]]$Tests = @("smoke", "keys", "narrow", "seedtwo", "corrupt", "mcp"),
+    [switch]$Debug,
+    [switch]$NoRestore,
+    [string]$VmName = "Win 11 Dev VM",
+    [string]$Checkpoint = "clean"
+)
+
+$ErrorActionPreference = "Stop"
+$windows = Split-Path $PSScriptRoot -Parent
+$configuration = if ($Debug) { "Debug" } else { "Release" }
+$buildRel = "OpenBoard.Win\bin\x64\$configuration"
+if (-not (Test-Path (Join-Path $windows "$buildRel\net8.0-windows10.0.26100.0\win-x64\OpenBoard.Win.exe"))) { throw "Build first (.\build.ps1)." }
+$credFile = Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-cred.xml"
+if (-not (Test-Path $credFile)) { throw "Save the VM account first: Get-Credential | Export-Clixml `"$credFile`"" }
+$cred = Import-Clixml $credFile
+
+$results = Join-Path ([IO.Path]::GetTempPath()) ("openboard-vm-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory $results | Out-Null
+
+function Wait-Guest {
+    for ($i = 0; $i -lt 90; $i++) {
+        try { if (Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock { (query user 2>&1 | Out-String) -match "Active" } -ErrorAction Stop) { return } } catch { }
+        Start-Sleep -Seconds 2
+    }
+    throw "The VM's desktop is not signed in (3 minutes). Sign in inside the VM, or set up automatic sign-in."
+}
+
+if (-not $NoRestore) {
+    if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) {
+        Write-Host "Restoring checkpoint '$Checkpoint'..."
+        Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+    } else { Write-Host "No checkpoint '$Checkpoint': running on the VM as it is." }
+}
+if ((Get-VM -Name $VmName).State -ne "Running") { Start-VM -Name $VmName }
+Wait-Guest
+
+# A checkpoint taken before the SDK went in still works: the missing SDK is downloaded (about a minute).
+Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+    if (Test-Path "C:\Program Files\dotnet\sdk\8.0.427") { return }
+    Write-Host "Installing the .NET SDK in the VM..."
+    Set-ExecutionPolicy -Scope Process Bypass -Force
+    $ProgressPreference = "SilentlyContinue"
+    $s = Join-Path $env:TEMP "dotnet-install.ps1"
+    Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $s -UseBasicParsing
+    & $s -Version 8.0.427 -InstallDir "C:\Program Files\dotnet" -NoPath | Out-Null
+}
+
+# Stage the source and the one build the tests use (the host's bin\ and dist\ folders are too big to copy whole).
+Write-Host "Copying the build into the VM..."
+$stage = Join-Path $results "stage"
+robocopy $windows $stage /E /XD bin obj dist .vs /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $windows $buildRel) (Join-Path $stage $buildRel) /E /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($Tests -contains "installers") {
+    $dist = Join-Path $windows "dist"
+    $dir = Get-ChildItem $dist -Directory -Filter "OpenBoard-*-win-x64" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $msi = Get-ChildItem $dist -Filter "OpenBoard-*-win-x64.msi" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($dir) { robocopy $dir.FullName (Join-Path $stage "dist\$($dir.Name)") /E /NFL /NDL /NJH /NJS /NP | Out-Null }
+    New-Item -ItemType Directory -Force (Join-Path $stage "dist") | Out-Null
+    if ($msi) { Copy-Item $msi.FullName (Join-Path $stage "dist") }
+    Copy-Item (Join-Path $dist "OpenBoard-Setup.exe") (Join-Path $stage "dist")
+}
+$zip = Join-Path $results "src.zip"
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Fastest
+Remove-Item $stage -Recurse -Force
+
+$session = New-PSSession -VMName $VmName -Credential $cred
+$failed = @()
+try {
+    Invoke-Command -Session $session -ScriptBlock {
+        Remove-Item C:\ob, C:\ob-results -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory C:\ob, C:\ob-results | Out-Null
+    }
+    Copy-Item $zip -Destination C:\ob\src.zip -ToSession $session
+    Invoke-Command -Session $session -ScriptBlock { Expand-Archive C:\ob\src.zip C:\ob\src; Remove-Item C:\ob\src.zip }
+    Remove-Item $zip
+
+    # A remote session has no desktop to type into. A task set to run in the signed-in user's session has one.
+    function Invoke-OnDesktop([string]$arguments) {
+        $debugArg = if ($Debug) { " -Debug" } else { "" }
+        Invoke-Command -Session $session -ScriptBlock {
+            param($arguments)
+            $user = (whoami)
+            $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\ob\src\tools\sandbox-guest.ps1 $arguments"
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $(if ($arguments -like "*installers*") { "Highest" } else { "Limited" })  # elevated has no Credential Manager (sync keys fail with NO_SUCH_LOGON_SESSION)
+            Register-ScheduledTask -TaskName "OpenBoardTest" -Action $action -Principal $principal -Force | Out-Null
+            Start-ScheduledTask -TaskName "OpenBoardTest"
+            do { Start-Sleep -Seconds 2 } while ((Get-ScheduledTask -TaskName "OpenBoardTest").State -ne "Ready")
+            $code = (Get-ScheduledTaskInfo -TaskName "OpenBoardTest").LastTaskResult
+            Unregister-ScheduledTask -TaskName "OpenBoardTest" -Confirm:$false
+            $code
+        } -ArgumentList ($arguments + $debugArg)
+    }
+
+    if ((Invoke-OnDesktop "-Setup") -ne 0) { throw "Setup failed in the VM; see $results\setup.log" }
+    foreach ($test in $Tests) {
+        Write-Host "Running $test..."
+        $code = Invoke-OnDesktop "-Test $test"
+        Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
+        $log = Join-Path $results "$test.log"
+        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
+        if ($code -eq 0) { Write-Host "PASS $test" } else { Write-Host "FAIL $test (exit $code)"; $failed += $test }
+    }
+} finally {
+    Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-PSSession $session
+}
+
+Write-Host "Logs: $results"
+if ($failed.Count) { Write-Host "Failed: $($failed -join ', ')"; exit 1 }
+Write-Host "All VM tests passed."
+exit 0  # not robocopy's leftover exit code 1 ("files copied")

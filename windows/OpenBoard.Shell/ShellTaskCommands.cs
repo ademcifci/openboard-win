@@ -4,6 +4,14 @@ namespace OpenBoard.Shell;
 
 public static class ShellTaskCommands
 {
+    /// <summary>True when a field the task panel shows differs: the open task was changed elsewhere (sync, CLI, agent).</summary>
+    public static bool ChangedElsewhere(TaskSummary? loaded, TaskSummary current) =>
+        loaded is null || loaded.Id != current.Id
+        || loaded.Title != current.Title || loaded.Notes != current.Notes
+        || loaded.Priority != current.Priority || loaded.Kind != current.Kind
+        || loaded.LaneId != current.LaneId || loaded.ModuleId != current.ModuleId
+        || loaded.DueDate != current.DueDate || !loaded.LabelIds.SequenceEqual(current.LabelIds);
+
     public static BoardSnapshot NudgeLane(
         string storePath,
         string projectId,

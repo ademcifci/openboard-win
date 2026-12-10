@@ -7,6 +7,23 @@ namespace OpenBoard.Shell.Tests;
 public sealed class ShellTaskCommandsTests
 {
     [Fact]
+    public void ChangedElsewhere_sees_panel_fields_only()
+    {
+        TaskSummary Task() => new() { Id = "t", Title = "A", Notes = "n", LabelIds = ["x"], SortOrder = 1 };
+        Assert.False(ShellTaskCommands.ChangedElsewhere(Task(), Task())); // equal lists, different instances
+        var moved = Task();
+        moved.SortOrder = 5; // reordering on the board is not a panel change
+        Assert.False(ShellTaskCommands.ChangedElsewhere(Task(), moved));
+        var renamed = Task();
+        renamed.Title = "B";
+        Assert.True(ShellTaskCommands.ChangedElsewhere(Task(), renamed));
+        var relabeled = Task();
+        relabeled.LabelIds = ["y"];
+        Assert.True(ShellTaskCommands.ChangedElsewhere(Task(), relabeled));
+        Assert.True(ShellTaskCommands.ChangedElsewhere(null, Task()));
+    }
+
+    [Fact]
     public void MarkDone_clears_task_from_open_board()
     {
         var dir = Path.Combine(Path.GetTempPath(), "ob-task-cmd-" + Guid.NewGuid().ToString("N"));

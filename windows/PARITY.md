@@ -143,6 +143,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | App icon | Columns style, light look (default; 10 styles in Settings) | Same artwork as the Mac default, fixed (no style picker); embedded in the exe, window and tiles; regenerate with `tools/make-icon.ps1` | `Assets/`, `OpenBoard.Win.csproj` (`ApplicationIcon`) | Manual only |
 | Accent color choice | per project | Skipped by design (system accent) | n/a | n/a |
 | Appearance: light/dark/system | yes | Windows-native (one window appearance setting) | `WindowAppearance.cs`, `AppSettingsDialog.cs` | win-smoke (light and dark runs) |
+| Sync between PCs (pair with a code, paired devices, unpair, turn off) | no (Windows only) | Windows-native | `SyncDialog.cs`, `AppSettingsDialog.cs` ("Sync"), `OpenBoard.Shell/SyncText.cs`, core `sync/` (feature `sync-net`) | cargo test, Shell tests, SyncCheck, win-keys (VM) |
 | Shortcuts list in Settings | no | Windows-native | `AppSettingsDialog.cs` ("Shortcuts") | Manual only |
 | Data file: show in Explorer | no | Windows-native | `AppSettingsDialog.cs`, `MainWindow.ShowStoreInExplorer` | Manual only |
 | Error and confirmation notices | n/a (not compared) | Windows-native: a compact one-line notice floating in the title bar's empty middle, so nothing moves and no button is covered; errors stay until closed with the X, confirmations go after 6 s; the tooltip has the full text | `ShellNoticeBar.xaml(.cs)`, `MainWindow.xaml.cs` (`UpdateNoticePlacement`) | win-smoke (geometry + invokes notice close; dirty-inspector block); win-keys (Unsaved work item on Ctrl+0); look at export notice by eye once |
@@ -200,8 +201,7 @@ Not parity, but still open:
 - **Never tried by hand:** the card menu's Labels, Pin, Rename and Delete items; dragging a pinned item to reorder;
   running the palette's commands (only that they are listed is tested); the due-date presets on screen; clicking the
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
-- **Releases:** no GitHub release is published, so the README's Windows download link does not work yet; the
-  installers are unsigned; the winget manifest still has placeholders.
+- **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-- **Code:** no C# tests over the real Rust core (only the check tools); `MainWindow.xaml.cs` is very large (a
-  refactor, not a fix).
+  Installed size (0.6.2): 182 MB in 362 files, mostly the bundled Windows App SDK; the Rust core and the
+  `openboard` command are 21.8 MB of it, about 15 MB of that sync (iroh, QUIC, TLS).

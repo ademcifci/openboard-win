@@ -9,18 +9,25 @@ namespace OpenBoard_Win.Design;
 /// <summary>
 /// Focus-ring colour guard. Single source of truth: the ObFocusRingBrush in ControlStyles.xaml's Light/Dark theme dictionaries
 /// (every focus leaf key aliases it). It defaults to the user's accent; this only rewrites that brush's Color when the accent is
-/// under 3:1 (WCAG 2.2 non-text contrast) on an app surface, so the leaf keys cannot drift. Run once at startup, both themes.
-/// shortcut: a live accent change is picked up at the next launch, add a UISettings.ColorValuesChanged hook if that matters.
+/// under 3:1 (WCAG 2.2 non-text contrast) on an app surface, so the leaf keys cannot drift. Run at startup on the UI thread,
+/// both themes, and again whenever Windows reports an accent change.
 /// </summary>
 public static class FocusRing
 {
     private const double MinRatio = 3.0;
+    private static UISettings? _ui; // kept alive: ColorValuesChanged stops firing once it is collected
 
     public static void Apply()
     {
-        var ui = new UISettings();
-        Fix(ElementTheme.Light, [UIColorType.AccentDark1, UIColorType.AccentDark2, UIColorType.AccentDark3], 0xFF0B3D91, ui);
-        Fix(ElementTheme.Dark, [UIColorType.AccentLight2, UIColorType.AccentLight3, UIColorType.AccentLight1], 0xFF8AB4F8, ui);
+        if (_ui is null)
+        {
+            _ui = new UISettings();
+            var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            // Raised on a background thread; brushes belong to the UI thread.
+            _ui.ColorValuesChanged += (_, _) => queue.TryEnqueue(Apply);
+        }
+        Fix(ElementTheme.Light, [UIColorType.AccentDark1, UIColorType.AccentDark2, UIColorType.AccentDark3], 0xFF0B3D91, _ui);
+        Fix(ElementTheme.Dark, [UIColorType.AccentLight2, UIColorType.AccentLight3, UIColorType.AccentLight1], 0xFF8AB4F8, _ui);
     }
 
     /// <summary>App surfaces a ring can sit on (shell, dialog, card, field, lane over shell, hover over shell and card), opaque.</summary>
@@ -58,7 +65,7 @@ public static class FocusRing
         if (RingBrush(theme) is not { } brush) return;
         var candidates = accents.Select(t => Pack(ui.GetColorValue(t))).Append(safe).ToList();
         var pick = Contrast.PickFocusRing(candidates, Surfaces(theme), MinRatio);
-        if (pick == candidates[0]) return; // the accent is fine: the XAML default stands
+        // Always set, even when the accent passes: a live change must also undo an earlier fallback.
         brush.Color = Color.FromArgb(255, (byte)(pick >> 16), (byte)(pick >> 8), (byte)pick);
     }
 

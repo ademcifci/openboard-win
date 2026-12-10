@@ -1,0 +1,580 @@
+//! Change capture and merge for syncing two stores. No networking: callers move the JSON around.
+//!
+//! Off by default. A store that never calls `enable` has no `obsync_*` tables or triggers. Everything lives in
+//! this module; `db::prepare` calls `before_migrations` and `after_migrations`, `ProjectStore` delegates.
+//!
+//! Capture: triggers (built-in SQLite only) write one *cell* per (table, row, column) into `obsync_cell`, with an
+//! HLC (`unix ms * 65536 + logical`), the writing device and a per-device counter. A `present` pseudo cell per
+//! row marks its incarnation. Deletes write a tombstone. `sort_order` of tasks and lanes is not captured per row:
+//! one *order cell* per lane (task ids) and per project (lane ids). The triggers only mark those dirty, and the
+//! next `changes_since` / `vector` / `apply` stamps them (moving a task rewrites a whole lane).
+//!
+//! Wire format (serde JSON, all fields required, devices are opaque strings):
+//! ```json
+//! { "vector": {"<device>": 12},
+//!   "cells": [{"t": "task", "r": "<row id; composite keys joined by |>", "c": "title", "v": "x",
+//!              "h": 123, "d": "<device>", "n": 7}],
+//!   "orders": [{"t": "lane_tasks" | "project_lanes", "r": "<lane or project id>", "ids": ["..."],
+//!               "h": 123, "d": "<device>", "n": 8}],
+//!   "tombstones": [{"t": "task", "r": "<row id>", "h": 123, "d": "<device>", "n": 9}] }
+//! ```
+//! `v` is a JSON null, number or string; `present` cells carry null. `vector` is the sender's `{device: counter}`.
+//! `apply` returns a summary JSON; see `Summary`.
+
+use std::collections::BTreeMap;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreError;
+
+mod apply;
+mod changes;
+#[cfg(feature = "sync-net")]
+pub mod net;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use apply::apply;
+pub(crate) use changes::{changes_since, vector};
+
+/// Parents first.
+const TABLES: [&str; 10] =
+    ["project", "lane", "label", "module", "cycle", "task", "task_label", "item_link", "pin", "task_change"];
+const ORDERS: [&str; 2] = ["lane_tasks", "project_lanes"];
+const HLC: &str = "max(hlc + 1, CAST(unixepoch('subsec') * 1000 AS INTEGER) * 65536)";
+type Stamp = (i64, String);
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ChangeSet {
+    pub vector: BTreeMap<String, i64>,
+    pub cells: Vec<Cell>,
+    pub orders: Vec<Order>,
+    pub tombstones: Vec<Tomb>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Cell {
+    pub t: String,
+    pub r: String,
+    pub c: String,
+    pub v: serde_json::Value,
+    pub h: i64,
+    pub d: String,
+    pub n: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Order {
+    pub t: String,
+    pub r: String,
+    pub ids: Vec<String>,
+    pub h: i64,
+    pub d: String,
+    pub n: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Tomb {
+    pub t: String,
+    pub r: String,
+    pub h: i64,
+    pub d: String,
+    pub n: i64,
+}
+
+fn keys(t: &str) -> &'static [&'static str] {
+    match t {
+        "task_label" => &["task_id", "label_id"],
+        // History rows are edited and deleted by core (typing coalesces), so they need an id of their own.
+        "task_change" => &["sync_id"],
+        _ => &["id"],
+    }
+}
+
+fn where_keys(t: &str) -> String {
+    keys(t).iter().enumerate().map(|(i, k)| format!("{k} = ?{}", i + 1)).collect::<Vec<_>>().join(" AND ")
+}
+
+fn rid(t: &str, prefix: &str) -> String {
+    keys(t).iter().map(|k| format!("{prefix}.{k}")).collect::<Vec<_>>().join(" || '|' || ")
+}
+
+/// `present` plus every non-key column. `seq` is local; task and lane `sort_order` live in order cells.
+fn cell_cols(conn: &Connection, t: &str) -> Result<Vec<String>, CoreError> {
+    let mut cols = vec!["present".to_string()];
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({t})"))?;
+    for name in statement.query_map([], |row| row.get::<_, String>(1))? {
+        let name = name?;
+        let skipped =
+            keys(t).contains(&name.as_str()) || name == "seq" || (name == "sort_order" && (t == "task" || t == "lane"));
+        if !skipped {
+            cols.push(name);
+        }
+    }
+    Ok(cols)
+}
+
+fn in_tx<T>(conn: &Connection, f: impl FnOnce(&Transaction) -> Result<T, CoreError>) -> Result<T, CoreError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let out = f(&tx)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+fn enabled(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'obsync_self')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
+    if !enabled(conn)? {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT d.id FROM obsync_self s JOIN obsync_device d ON d.n = s.dev", [], |r| r.get(0)).ok())
+}
+
+fn require_enabled(conn: &Connection) -> Result<(), CoreError> {
+    if enabled(conn)? { Ok(()) } else { Err(CoreError::invalid("Sync is not turned on for this store.")) }
+}
+
+// shortcut: a cell keys on text (tbl, row_id, col): sync tables come to about 3.1x the data at 2,000 tasks (spec: ~2x);
+// intern (tbl, row_id) into an integer in a `obsync_row` table to roughly halve that, when size matters.
+const TABLES_SQL: &str = "
+CREATE TABLE IF NOT EXISTS obsync_device (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS obsync_self (dev INTEGER NOT NULL, counter INTEGER NOT NULL, hlc INTEGER NOT NULL, applying INTEGER NOT NULL DEFAULT 0, stamp TEXT);
+CREATE TABLE IF NOT EXISTS obsync_cell (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_tombstone (tbl TEXT NOT NULL, row_id TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+";
+
+/// Paired devices and this device's display name (at most one row). Also created on demand for stores that enabled
+/// sync before M2.
+/// The counter indexes ride along: `vector` and `changes_since` look up per device by counter, and this SQL runs on
+/// enable, rebind and every service start, so stores that turned sync on before the indexes existed get them too.
+pub(crate) const NET_SQL: &str = "
+CREATE TABLE IF NOT EXISTS obsync_peer (device TEXT PRIMARY KEY, name TEXT NOT NULL, paired_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_name (name TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS obsync_cell_counter ON obsync_cell (dev, counter);
+CREATE INDEX IF NOT EXISTS obsync_tombstone_counter ON obsync_tombstone (dev, counter);
+CREATE INDEX IF NOT EXISTS obsync_task_number ON task (project_id, number);
+";
+
+/// Turns sync on for this store: tables, triggers, and a cell for every existing row. Idempotent.
+pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
+    if device.trim().is_empty() {
+        return Err(CoreError::invalid("A sync device id can't be empty."));
+    }
+    if own_device(conn)?.is_some_and(|current| current != device) {
+        return Err(CoreError::invalid("Sync is already on for this store with another device id."));
+    }
+    in_tx(conn, |tx| {
+        tx.execute_batch(TABLES_SQL)?;
+        tx.execute_batch(NET_SQL)?;
+        tx.execute("INSERT OR IGNORE INTO obsync_device (id) VALUES (?1)", [device])?;
+        tx.execute(
+            "INSERT INTO obsync_self (dev, counter, hlc, applying) SELECT (SELECT n FROM obsync_device WHERE id = ?1), 0, 0, 0
+             WHERE NOT EXISTS (SELECT 1 FROM obsync_self)",
+            [device],
+        )?;
+        install(tx)
+    })
+}
+
+/// A store that came from another PC (or a backup) keeps its cells but gets this PC's device id. The old id stays a
+/// known device; peers paired by the old device mean nothing to the new one, so they go. Idempotent.
+pub(crate) fn rebind(conn: &Connection, device: &str) -> Result<(), CoreError> {
+    require_enabled(conn)?;
+    if device.trim().is_empty() {
+        return Err(CoreError::invalid("A sync device id can't be empty."));
+    }
+    if own_device(conn)?.as_deref() == Some(device) {
+        return Ok(());
+    }
+    in_tx(conn, |tx| {
+        tx.execute_batch(NET_SQL)?;
+        tx.execute("INSERT OR IGNORE INTO obsync_device (id) VALUES (?1)", [device])?;
+        // The counter restarts: counters are per device, and a device id seen for the first time has none yet.
+        tx.execute(
+            "UPDATE obsync_self SET dev = (SELECT n FROM obsync_device WHERE id = ?1),
+               counter = coalesce((SELECT max(counter) FROM (SELECT counter, dev FROM obsync_cell UNION ALL
+                 SELECT counter, dev FROM obsync_tombstone) c WHERE c.dev = (SELECT n FROM obsync_device WHERE id = ?1)), 0)",
+            [device],
+        )?;
+        tx.execute("DELETE FROM obsync_peer", [])?;
+        Ok(())
+    })
+}
+
+/// Drops the triggers and the sync tables. `task_change.sync_id` stays; it is harmless.
+pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
+    in_tx(conn, |tx| {
+        for name in installed_triggers(tx)?.into_keys() {
+            tx.execute_batch(&format!("DROP TRIGGER {name}"))?;
+        }
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty;
+             DROP TABLE IF EXISTS obsync_self; DROP TABLE IF EXISTS obsync_device; DROP TABLE IF EXISTS obsync_peer;
+             DROP TABLE IF EXISTS obsync_name; DROP TABLE IF EXISTS obsync_setting; DROP INDEX IF EXISTS obsync_task_number;",
+        )?;
+        Ok(())
+    })
+}
+
+/// Dev builds named these `sync_*`; upstream's own sync owns that prefix now. A store with exactly our old layout gets
+/// everything renamed to `obsync_*` (triggers are recreated by `after_migrations`). Any other `sync_*` table is left alone.
+fn upgrade_old_names(conn: &Connection) -> Result<(), CoreError> {
+    let cols = |t: &str| -> Result<String, CoreError> {
+        let mut st = conn.prepare(&format!("SELECT name FROM pragma_table_info('{t}')"))?;
+        let names = st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(names.join(","))
+    };
+    let ours = cols("sync_self")? == "dev,counter,hlc,applying,stamp"
+        && cols("sync_device")? == "n,id"
+        && cols("sync_cell")? == "tbl,row_id,col,hlc,dev,counter"
+        && cols("obsync_self")?.is_empty();
+    let setting = cols("sync_setting")? == "key,value" && cols("obsync_setting")?.is_empty();
+    if !ours && !setting {
+        return Ok(());
+    }
+    in_tx(conn, |tx| {
+        if ours {
+            let mut st = tx.prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sync\\_%' ESCAPE '\\'",
+            )?;
+            let old = st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            drop(st);
+            for name in old {
+                tx.execute_batch(&format!("DROP TRIGGER {name}"))?;
+            }
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS sync_cell_counter; DROP INDEX IF EXISTS sync_tombstone_counter;
+                 DROP INDEX IF EXISTS sync_task_number;",
+            )?;
+            for t in ["cell", "tombstone", "dirty", "self", "device", "peer", "name"] {
+                tx.execute_batch(&format!("ALTER TABLE sync_{t} RENAME TO obsync_{t}"))?;
+            }
+            tx.execute_batch(NET_SQL)?; // the indexes under their new names
+        }
+        if setting {
+            tx.execute_batch("ALTER TABLE sync_setting RENAME TO obsync_setting")?;
+        }
+        Ok(())
+    })
+}
+
+/// Upstream migrations may drop a column or rebuild a table the triggers name, which fails (or silently loses the
+/// triggers). So they go away before migrating, only when a migration will run.
+pub(crate) fn before_migrations(conn: &Connection, migration_count: usize) -> Result<(), CoreError> {
+    upgrade_old_names(conn)?;
+    if !enabled(conn)? {
+        return Ok(());
+    }
+    let applied: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if usize::try_from(applied).unwrap_or(usize::MAX) >= migration_count {
+        return Ok(());
+    }
+    in_tx(conn, |tx| {
+        for name in installed_triggers(tx)?.into_keys() {
+            tx.execute_batch(&format!("DROP TRIGGER {name}"))?;
+        }
+        Ok(())
+    })
+}
+
+/// The table and trigger definitions as one string; any migration, foreign `ALTER TABLE` or lost trigger changes it.
+const SCHEMA_STAMP: &str = "(SELECT group_concat(type || name || sql, char(10)) FROM
+    (SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') ORDER BY name))";
+
+/// Reinstalls the triggers, drops leftovers, and gives rows written while the triggers were missing their cells.
+/// Every open runs this, so the common case is one query: the schema stamp saved by the last install still matches.
+/// Read-only when nothing is stale, so opening a second connection (the command line) takes no write lock.
+pub(crate) fn after_migrations(conn: &Connection) -> Result<(), CoreError> {
+    if !enabled(conn)? {
+        return Ok(());
+    }
+    let current: bool =
+        conn.query_row(&format!("SELECT stamp IS {SCHEMA_STAMP} FROM obsync_self"), [], |r| r.get(0))?;
+    if current {
+        return Ok(());
+    }
+    if stale(conn)? { in_tx(conn, |tx| install(tx)) } else { in_tx(conn, |tx| save_stamp(tx)) }
+}
+
+fn save_stamp(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute(&format!("UPDATE obsync_self SET stamp = {SCHEMA_STAMP}"), [])?;
+    Ok(())
+}
+
+fn installed_triggers(conn: &Connection) -> Result<BTreeMap<String, String>, CoreError> {
+    let mut statement = conn
+        .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'obsync\\_%' ESCAPE '\\'")?;
+    let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Triggers to create (new or changed) and names to drop (changed or leftover).
+type TriggerDiff = (Vec<(String, String)>, Vec<String>);
+fn trigger_diff(conn: &Connection) -> Result<TriggerDiff, CoreError> {
+    let mut have = installed_triggers(conn)?;
+    let (mut create, mut drop) = (vec![], vec![]);
+    for (name, sql) in triggers(conn)? {
+        match have.remove(&name) {
+            Some(old) if old == sql => {}
+            Some(_) => {
+                drop.push(name.clone());
+                create.push((name, sql));
+            }
+            None => create.push((name, sql)),
+        }
+    }
+    drop.extend(have.into_keys());
+    Ok((create, drop))
+}
+
+fn has_sync_id(conn: &Connection) -> bool {
+    conn.prepare("SELECT sync_id FROM task_change LIMIT 0").is_ok()
+}
+
+fn stale(conn: &Connection) -> Result<bool, CoreError> {
+    let (create, drop) = trigger_diff(conn)?;
+    if !create.is_empty() || !drop.is_empty() || !has_sync_id(conn) {
+        return Ok(true);
+    }
+    for t in TABLES {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM {t} x WHERE {} NOT EXISTS
+               (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = 'present'))",
+            if t == "task_change" { "x.sync_id IS NULL OR" } else { "" },
+            rid(t, "x")
+        );
+        if conn.query_row(&sql, [], |r| r.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    missing_orders(conn)
+}
+
+fn missing_orders(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lane l WHERE EXISTS (SELECT 1 FROM task WHERE lane_id = l.id) AND NOT EXISTS
+             (SELECT 1 FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = l.id))
+         OR EXISTS (SELECT 1 FROM project p WHERE EXISTS (SELECT 1 FROM lane WHERE project_id = p.id) AND NOT EXISTS
+             (SELECT 1 FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = p.id))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn install(conn: &Connection) -> Result<(), CoreError> {
+    if !has_sync_id(conn) {
+        conn.execute_batch("ALTER TABLE task_change ADD COLUMN sync_id TEXT")?;
+    }
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS task_change_sync_id ON task_change (sync_id);
+         ",
+    )?;
+    history_ids(conn)?;
+    let (create, drop) = trigger_diff(conn)?;
+    for name in drop {
+        conn.execute_batch(&format!("DROP TRIGGER {name}"))?;
+    }
+    for (_, sql) in create {
+        conn.execute_batch(&sql)?;
+    }
+    backfill(conn)?;
+    save_stamp(conn)
+}
+
+/// Ids for history rows from before sync come from their content (not at random), so two copies of one store
+/// give the same id to the same row and pairing them does not double the history. Identical rows are told apart
+/// by their order of appearance, which copies share.
+fn history_ids(conn: &Connection) -> Result<(), CoreError> {
+    // FNV-1a: stable on every platform and build, unlike std's hasher.
+    fn fnv(parts: &[&str], mut h: u64) -> u64 {
+        for part in parts {
+            for b in part.bytes().chain([0xff]) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+    let mut statement = conn.prepare(
+        "SELECT seq, task_id, at, field, old_value, new_value FROM task_change WHERE sync_id IS NULL ORDER BY seq",
+    )?;
+    let rows: Vec<(i64, [String; 5])> = statement
+        .query_map([], |r| {
+            Ok((r.get(0)?, [r.get(1)?, r.get::<_, i64>(2)?.to_string(), r.get(3)?, r.get(4)?, r.get(5)?]))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut seen: BTreeMap<[String; 5], u32> = BTreeMap::new();
+    let mut set = conn.prepare("UPDATE task_change SET sync_id = ?2 WHERE seq = ?1")?;
+    for (seq, content) in rows {
+        let nth = seen.entry(content.clone()).and_modify(|n| *n += 1).or_insert(0).to_string();
+        let mut parts: Vec<&str> = content.iter().map(String::as_str).collect();
+        parts.push(&nth);
+        set.execute(params![
+            seq,
+            format!("{:016x}{:016x}", fnv(&parts, 0xcbf2_9ce4_8422_2325), fnv(&parts, 0x9e37_79b9_7f4a_7c15))
+        ])?;
+    }
+    Ok(())
+}
+
+/// Cells for rows that have none (data from before sync, or written while the triggers were missing).
+fn backfill(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute(&format!("UPDATE obsync_self SET hlc = {HLC}"), [])?;
+    let (dev, mut counter, hlc): (i64, i64, i64) =
+        conn.query_row("SELECT dev, counter, hlc FROM obsync_self", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    for t in TABLES {
+        for c in cell_cols(conn, t)? {
+            let missing = format!(
+                "FROM {t} AS x WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = '{c}')",
+                rid(t, "x")
+            );
+            let n: i64 = conn.query_row(&format!("SELECT count(*) {missing}"), [], |r| r.get(0))?;
+            if n > 0 {
+                conn.execute(
+                    &format!(
+                        "INSERT INTO obsync_cell SELECT '{t}', {}, '{c}', ?1, ?2, ?3 + row_number() OVER () {missing}",
+                        rid(t, "x")
+                    ),
+                    params![hlc, dev, counter],
+                )?;
+                counter += n;
+            }
+        }
+    }
+    conn.execute("UPDATE obsync_self SET counter = ?1", [counter])?;
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO obsync_dirty SELECT 'lane_tasks', l.id FROM lane l
+           WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = l.id);
+         INSERT OR IGNORE INTO obsync_dirty SELECT 'project_lanes', p.id FROM project p
+           WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = p.id);",
+    )?;
+    flush_in(conn)
+}
+
+fn bump(conn: &Connection, n: usize) -> Result<(), CoreError> {
+    conn.execute(&format!("UPDATE obsync_self SET counter = counter + {n}, hlc = {HLC}"), [])?;
+    Ok(())
+}
+
+/// Gives one cell a fresh stamp from this device.
+fn stamp(conn: &Connection, t: &str, r: &str, c: &str) -> Result<(), CoreError> {
+    bump(conn, 1)?;
+    conn.execute(
+        "INSERT INTO obsync_cell SELECT ?1, ?2, ?3, hlc, dev, counter FROM obsync_self WHERE true
+         ON CONFLICT (tbl, row_id, col) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
+        params![t, r, c],
+    )?;
+    Ok(())
+}
+
+/// Stamps the order cells the triggers marked dirty (one counter each), then clears the marks.
+fn flush_in(conn: &Connection) -> Result<(), CoreError> {
+    let dirty: Vec<(String, String)> = conn
+        .prepare("SELECT kind, id FROM obsync_dirty")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (kind, id) in dirty {
+        let table = if kind == "lane_tasks" { "lane" } else { "project" };
+        let alive: bool =
+            conn.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"), [&id], |r| r.get(0))?;
+        if alive {
+            stamp(conn, &kind, &id, "order")?;
+        }
+    }
+    conn.execute("DELETE FROM obsync_dirty", [])?;
+    Ok(())
+}
+
+fn flush(conn: &Connection) -> Result<(), CoreError> {
+    if conn.query_row("SELECT EXISTS (SELECT 1 FROM obsync_dirty)", [], |r| r.get::<_, bool>(0))? {
+        in_tx(conn, |tx| flush_in(tx))?;
+    }
+    Ok(())
+}
+
+fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
+    let mut out = vec![];
+    let bump = |n: usize, extra: &str| {
+        format!("UPDATE obsync_self SET counter = counter + {n}, hlc = {HLC} WHERE applying = 0{extra};")
+    };
+    let upsert = "ON CONFLICT (tbl, row_id, col) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter";
+    let idle = "WHEN (SELECT applying FROM obsync_self) = 0";
+    for t in TABLES {
+        let cols = cell_cols(conn, t)?;
+        let n = cols.len();
+        let values = cols
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("SELECT '{c}' AS col, {} AS i", i + 1))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let (prefix, row) = if t == "task_change" {
+            (
+                "UPDATE task_change SET sync_id = lower(hex(randomblob(16))) WHERE seq = NEW.seq AND sync_id IS NULL; ",
+                "(SELECT sync_id FROM task_change WHERE seq = NEW.seq)".to_string(),
+            )
+        } else {
+            ("", rid(t, "NEW"))
+        };
+        out.push((
+            format!("obsync_{t}_i"),
+            format!(
+                "CREATE TRIGGER obsync_{t}_i AFTER INSERT ON {t} BEGIN {prefix}{} \
+                 INSERT INTO obsync_cell SELECT '{t}', {row}, v.col, s.hlc, s.dev, s.counter - {n} + v.i \
+                 FROM obsync_self s, ({values}) v WHERE s.applying = 0 {upsert}; END",
+                bump(n, "")
+            ),
+        ));
+        for c in cols.iter().filter(|c| *c != "present") {
+            out.push((
+                format!("obsync_{t}_u_{c}"),
+                format!(
+                    "CREATE TRIGGER obsync_{t}_u_{c} AFTER UPDATE OF {c} ON {t} WHEN OLD.{c} IS NOT NEW.{c} BEGIN {} \
+                     INSERT INTO obsync_cell SELECT '{t}', {}, '{c}', hlc, dev, counter FROM obsync_self WHERE applying = 0 {upsert}; END",
+                    bump(1, ""),
+                    rid(t, "NEW")
+                ),
+            ));
+        }
+        // A history row removed by a cascade is covered by its task's tombstone; only an explicit delete needs one.
+        let only_if = if t == "task_change" { " AND EXISTS (SELECT 1 FROM task WHERE id = OLD.task_id)" } else { "" };
+        let orders = match t {
+            "lane" => "DELETE FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = OLD.id; ",
+            "project" => "DELETE FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = OLD.id; ",
+            _ => "",
+        };
+        out.push((
+            format!("obsync_{t}_d"),
+            format!(
+                "CREATE TRIGGER obsync_{t}_d AFTER DELETE ON {t} BEGIN DELETE FROM obsync_cell WHERE tbl = '{t}' AND row_id = {}; {orders}{} \
+                 INSERT INTO obsync_tombstone SELECT '{t}', {}, hlc, dev, counter FROM obsync_self WHERE applying = 0{only_if} \
+                 ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter; END",
+                rid(t, "OLD"),
+                bump(1, only_if),
+                rid(t, "OLD")
+            ),
+        ));
+    }
+    for (table, kind, parent) in [("task", "lane_tasks", "lane_id"), ("lane", "project_lanes", "project_id")] {
+        let mark = format!("INSERT INTO obsync_dirty VALUES ('{kind}', NEW.{parent}) ON CONFLICT DO NOTHING;");
+        out.push((
+            format!("obsync_{table}_o_i"),
+            format!("CREATE TRIGGER obsync_{table}_o_i AFTER INSERT ON {table} {idle} BEGIN {mark} END"),
+        ));
+        out.push((
+            format!("obsync_{table}_o_u"),
+            format!(
+                "CREATE TRIGGER obsync_{table}_o_u AFTER UPDATE OF sort_order, {parent} ON {table} {idle} \
+                 AND (OLD.sort_order IS NOT NEW.sort_order OR OLD.{parent} IS NOT NEW.{parent}) BEGIN {mark} END"
+            ),
+        ));
+    }
+    Ok(out)
+}

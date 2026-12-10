@@ -754,6 +754,52 @@ public static class StoreClient
         }
     }
 
+    // Sync (the core's sync-net feature, on in the shipped DLL). Stop, pair, unpair, now and disable block for seconds:
+    // call them off the UI thread.
+
+    public static SyncStatus SyncStatus(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_status), StoreJsonContext.Default.SyncStatus);
+
+    public static SyncStatus SyncEnable(string storePath, string name) =>
+        WithOne(name, nameUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_enable(path, nameUtf8)), StoreJsonContext.Default.SyncStatus));
+
+    /// <summary>Starts the sync service when sync is on for the store; does nothing otherwise.</summary>
+    public static SyncStatus SyncStart(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_start), StoreJsonContext.Default.SyncStatus);
+
+    public static SyncStatus SyncStop(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_stop), StoreJsonContext.Default.SyncStatus);
+
+    public static SyncPairCode SyncPairCode(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_pair_code), StoreJsonContext.Default.SyncPairCode);
+
+    public static SyncPaired SyncPair(string storePath, string code) =>
+        WithOne(code, codeUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_pair(path, codeUtf8)), StoreJsonContext.Default.SyncPaired));
+
+    public static SyncStatus SyncUnpair(string storePath, string device) =>
+        WithOne(device, deviceUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_unpair(path, deviceUtf8)), StoreJsonContext.Default.SyncStatus));
+
+    public static IReadOnlyList<SyncResult> SyncNow(string storePath) =>
+        DeserializeSync(Invoke(storePath, NativeMethods.openboard_sync_now), StoreJsonContext.Default.ListSyncResult);
+
+    /// <summary>Stops the service, turns sync off and forgets this PC's key. The other PCs keep their data.</summary>
+    public static SyncStatus SyncDisable(string storePath) =>
+        DeserializeSync(Invoke(storePath, NativeMethods.openboard_sync_disable), StoreJsonContext.Default.SyncStatus);
+
+    /// <summary>A relay URL of the user's own (null or empty for the default) and local-network-only mode. A running service restarts.</summary>
+    public static SyncStatus SyncSettings(string storePath, string? relay, bool localOnly) =>
+        WithOne(new System.Text.Json.Nodes.JsonObject { ["relay"] = relay, ["local_only"] = localOnly }.ToJsonString(), jsonUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_settings(path, jsonUtf8)), StoreJsonContext.Default.SyncStatus));
+
+    private static T DeserializeSync<T>(string json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : new()
+    {
+        ThrowIfError(json);
+        return JsonSerializer.Deserialize(json, info) ?? new T();
+    }
+
     private static T WithOne<T>(string text, Func<nint, T> run)
     {
         NativeUtf8.Pin(text, out var handle);
@@ -854,8 +900,9 @@ public static class StoreClient
         if (json.StartsWith('{') && json.Contains("\"error\"", StringComparison.Ordinal))
         {
             using var doc = JsonDocument.Parse(json);
-            var message = doc.RootElement.GetProperty("error").GetString() ?? "unknown error";
-            throw new InvalidOperationException(message);
+            // A name or title that is the word "error" also matches the cheap test above.
+            if (!doc.RootElement.TryGetProperty("error", out var error)) return;
+            throw new InvalidOperationException(error.GetString() ?? "unknown error");
         }
     }
 

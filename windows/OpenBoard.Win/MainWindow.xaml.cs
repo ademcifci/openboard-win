@@ -238,6 +238,11 @@ public sealed partial class MainWindow : Window
             App.SearchRequested -= OnSearchRequested;
             App.NewTaskRequested -= OnGlobalNewTaskRequested;
             StoreClient.Written -= OnStoreWritten;
+            // The store path never changes while the app runs (it is always the default one), so this is the only stop.
+            // Bounded: the core takes about 2 s; closing must never hang on it.
+            var path = _storePath;
+            if (!string.IsNullOrEmpty(path))
+                try { Task.Run(() => StoreClient.SyncStop(path)).Wait(TimeSpan.FromSeconds(4)); } catch { /* exiting anyway */ }
         };
     }
 

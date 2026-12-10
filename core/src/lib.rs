@@ -10,6 +10,7 @@ pub mod paths;
 pub mod previous;
 mod search;
 mod store;
+mod sync;
 mod transfer;
 
 pub use error::CoreError;
@@ -19,6 +20,8 @@ pub use model::{
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
+#[cfg(feature = "sync-net")]
+pub use sync::net::{Options as SyncOptions, SyncService};
 pub use transfer::{ImportMode, ImportSummary};
 
 /// The `openboard` command, for the app's executable when it starts under that name.

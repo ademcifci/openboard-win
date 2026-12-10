@@ -1627,6 +1627,252 @@ pub unsafe extern "C" fn openboard_delete_lane(
     }))
 }
 
+/// Sync for the app (feature `sync-net`): one running service per canonical store path, JSON in and out like the rest.
+#[cfg(feature = "sync-net")]
+mod sync {
+    use super::*;
+    use crate::sync::net::{self, KEY_SERVICE, SyncService};
+
+    type Services = Mutex<HashMap<String, Arc<SyncService>>>;
+
+    fn services() -> std::sync::MutexGuard<'static, HashMap<String, Arc<SyncService>>> {
+        static SERVICES: OnceLock<Services> = OnceLock::new();
+        SERVICES.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn key(store: &ProjectStore) -> String {
+        std::fs::canonicalize(store.path())
+            .map_or_else(|_| store.path().to_string(), |p| p.to_string_lossy().into_owned())
+    }
+
+    /// The running service, started first when sync is on for the store and it is stopped.
+    fn running(service: &str, store: &ProjectStore) -> Result<Arc<SyncService>, CoreError> {
+        let mut map = services();
+        if let Some(running) = map.get(&key(store)) {
+            return Ok(running.clone());
+        }
+        if !net::is_enabled(store)? {
+            return Err(CoreError::invalid("Sync is off for this store."));
+        }
+        let started = Arc::new(SyncService::start_as(service, store.path(), &net::stored_name(store))?);
+        map.insert(key(store), started.clone());
+        Ok(started)
+    }
+
+    pub(super) fn status(store: &ProjectStore) -> Result<String, CoreError> {
+        let running = services().get(&key(store)).cloned();
+        net::status_json(store, running.as_deref())
+    }
+
+    pub(super) fn enable(service: &str, store: &ProjectStore, name: &str) -> Result<String, CoreError> {
+        net::enable_store(store, service, store.path(), Some(name).filter(|n| !n.trim().is_empty()))?;
+        status(store)
+    }
+
+    pub(super) fn start(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
+        if net::is_enabled(store)? {
+            running(service, store)?;
+        }
+        status(store)
+    }
+
+    /// Blocks up to about 2 s while the service shuts down; the lock is not held meanwhile. A pair or sync still in
+    /// progress on another thread ends with an error, and nothing it was doing is written afterwards.
+    pub(super) fn stop(store: &ProjectStore) -> Result<String, CoreError> {
+        let stopped = services().remove(&key(store));
+        if let Some(service) = &stopped {
+            service.close();
+        }
+        drop(stopped);
+        status(store)
+    }
+
+    pub(super) fn pair_code(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
+        let code = running(service, store)?.pair_code();
+        json_string(&serde_json::json!({ "code": code, "expires": net::code_expires(&code)? }))
+    }
+
+    pub(super) fn pair(service: &str, store: &ProjectStore, code: &str) -> Result<String, CoreError> {
+        json_string(&serde_json::json!({ "name": running(service, store)?.pair(code)? }))
+    }
+
+    pub(super) fn unpair(service: &str, store: &ProjectStore, device: &str) -> Result<String, CoreError> {
+        running(service, store)?.unpair(device)?;
+        status(store)
+    }
+
+    pub(super) fn now(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
+        let report: Vec<_> = running(service, store)?
+            .sync_now()
+            .into_iter()
+            .map(|(device, r)| serde_json::json!({ "device": device, "synced": r.is_ok(), "error": r.err().map(|e| e.to_string()) }))
+            .collect();
+        json_string(&report)
+    }
+
+    /// `{"relay": "https://..." or null, "local_only": bool}`; a running service restarts to use them.
+    pub(super) fn settings(service: &str, store: &ProjectStore, json: &str) -> Result<String, CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            relay: Option<String>,
+            #[serde(default)]
+            local_only: bool,
+        }
+        let s: Settings = serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Bad settings: {e}")))?;
+        net::set_settings(&store.connection(), s.relay.as_deref(), s.local_only)?;
+        if services().contains_key(&key(store)) {
+            stop(store)?;
+            start(service, store)?;
+        }
+        status(store)
+    }
+
+    /// The other PCs keep their data; this store forgets its peers and its key.
+    pub(super) fn disable(service: &str, store: &ProjectStore) -> Result<String, CoreError> {
+        // Closed first so an unfinished pair cannot turn sync back on; left in the map until sync is off so a call
+        // in between finds the closed service instead of starting a new one.
+        let k = key(store);
+        let closed = services().get(&k).cloned();
+        if let Some(running) = &closed {
+            running.close();
+        }
+        let off = store.sync_disable();
+        let removed = services().remove(&k);
+        drop((removed, closed)); // the lock is not held while it shuts down
+        off?;
+        net::forget_key(service, store.path())?;
+        status(store)
+    }
+
+    unsafe fn call(path: *const c_char, run: impl FnOnce(&ProjectStore) -> Result<String, CoreError>) -> *mut c_char {
+        catch_store(AssertUnwindSafe(|| unsafe { with_store(path, run) }))
+    }
+
+    unsafe fn call2(
+        path: *const c_char,
+        arg: *const c_char,
+        run: impl FnOnce(&ProjectStore, String) -> Result<String, CoreError>,
+    ) -> *mut c_char {
+        catch_store(AssertUnwindSafe(|| unsafe { with_store2(path, arg, run) }))
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_status(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, status) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_enable(path: *const c_char, name: *const c_char) -> *mut c_char {
+        unsafe { call2(path, name, |store, name| enable(KEY_SERVICE, store, &name)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_start(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| start(KEY_SERVICE, store)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks up to about 2 s: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_stop(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, stop) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_pair_code(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| pair_code(KEY_SERVICE, store)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks up to about 30 s: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_pair(path: *const c_char, code: *const c_char) -> *mut c_char {
+        unsafe { call2(path, code, |store, code| pair(KEY_SERVICE, store, &code)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. May block for several seconds (it tells the other PC).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_unpair(path: *const c_char, device: *const c_char) -> *mut c_char {
+        unsafe { call2(path, device, |store, device| unpair(KEY_SERVICE, store, &device)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks while it syncs: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_now(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| now(KEY_SERVICE, store)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks about 2 s when sync is running: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_settings(path: *const c_char, json: *const c_char) -> *mut c_char {
+        unsafe { call2(path, json, |store, json| settings(KEY_SERVICE, store, &json)) }
+    }
+
+    /// # Safety
+    /// Pointers must be valid UTF-8. Blocks about 2 s: call it off the UI thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_disable(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| disable(KEY_SERVICE, store)) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // Its own service name: a real "OpenBoard sync" identity is never touched.
+        const TEST_SERVICE: &str = "OpenBoard sync (ffi unit test)";
+
+        #[test]
+        fn the_service_map_starts_stops_and_disable_forgets_the_key() {
+            let dir = std::env::temp_dir().join(format!("openboard-ffi-sync-{}", crate::db::new_id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("OpenBoard.sqlite").to_string_lossy().into_owned();
+            let store = open_store(&path).unwrap();
+            let parse = |json: String| serde_json::from_str::<serde_json::Value>(&json).unwrap();
+
+            let off = parse(status(&store).unwrap());
+            assert_eq!((off["enabled"].as_bool(), off["running"].as_bool()), (Some(false), Some(false)));
+            assert!(pair_code(TEST_SERVICE, &store).is_err(), "sync is off: no code");
+
+            let on = parse(enable(TEST_SERVICE, &store, "Test PC").unwrap());
+            assert_eq!(
+                (on["enabled"].as_bool(), on["running"].as_bool(), on["name"].as_str()),
+                (Some(true), Some(false), Some("Test PC"))
+            );
+            for _ in 0..2 {
+                assert_eq!(parse(start(TEST_SERVICE, &store).unwrap())["running"], true);
+            }
+            assert_eq!(services().values().filter(|s| s.device() == on["device"].as_str().unwrap()).count(), 1);
+            assert!(parse(pair_code(TEST_SERVICE, &store).unwrap())["code"].as_str().unwrap().starts_with("ob1-"));
+            for _ in 0..2 {
+                let stopped = parse(stop(&store).unwrap());
+                assert_eq!(
+                    (stopped["running"].as_bool(), stopped["peers"].as_array().map(Vec::len)),
+                    (Some(false), Some(0))
+                );
+            }
+
+            start(TEST_SERVICE, &store).unwrap();
+            let gone = parse(disable(TEST_SERVICE, &store).unwrap());
+            assert_eq!((gone["enabled"].as_bool(), gone["running"].as_bool()), (Some(false), Some(false)));
+            assert!(net::read_key(TEST_SERVICE, &net::key_user(&path)).unwrap().is_none(), "the key is forgotten");
+            drop(store);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::{CStr, CString};
