@@ -30,7 +30,7 @@ public static class SettingsCatalog
             "keys", "hotkeys", "ctrl+k", "search", "ctrl+shift+p", "projects", "ctrl+0", "home", "ctrl+1", "tabs", "alt+1", "jump",
             "ctrl+n", "new", "task", "ctrl+alt+o", "ctrl+shift+i", "ctrl+shift+e", "export", "f11", "full", "screen", "fullscreen",
             "ctrl+alt+f", "ctrl+\\", "ctrl+j", "ctrl+shift+j", "ctrl+[", "ctrl+]", "lane", "ctrl+shift+l", "link", "ctrl+s", "save",
-            "ctrl+enter", "done", "ctrl+o", "f2", "rename", "delete", "ctrl+,", "settings", "arrows", "enter", "esc",
+            "ctrl+enter", "done", "ctrl+o", "f2", "rename", "delete", "ctrl+,", "arrows", "enter", "esc",
         ]),
         new("board-display", "Board display", "Shortcuts", ["column", "columns", "done", "window", "card", "fields", "tab"]),
     ];
