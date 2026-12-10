@@ -4,7 +4,8 @@ namespace OpenBoard.Shell;
 
 public static class ShellTaskCommands
 {
-    public static BoardSnapshot NudgeLane(
+    /// <summary>Moves the task one lane left or right; null (and nothing changes) at the first or last lane.</summary>
+    public static BoardSnapshot? NudgeLane(
         string storePath,
         string projectId,
         BoardSnapshot board,
@@ -21,7 +22,7 @@ public static class ShellTaskCommands
         var target = index + delta;
         if (target < 0 || target >= lanes.Count)
         {
-            throw new InvalidOperationException("No adjacent lane.");
+            return null;
         }
 
         return StoreClient.MoveTask(storePath, task.Id, lanes[target].Id, 0);

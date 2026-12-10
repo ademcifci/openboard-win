@@ -60,7 +60,6 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Close button: Closed never fires while the app lives in the tray, so save the placement now.</summary>
     private async void OnStorePollTick(object? sender, object e)
     {
         if (!StorePollPolicy.ShouldPoll(
@@ -206,12 +205,7 @@ public sealed partial class MainWindow
             return true;
         }
 
-        await UiThread.InvokeAsync(DispatcherQueue, () =>
-        {
-            SidebarProjects.ItemsSource = null;
-            SpaceDotsHost.Children.Clear();
-            RebuildGoToProjectMenu();
-        });
+        // The sidebar and menus keep the last list read (as ShellProjects does): an empty sidebar looks like lost data.
         ShowShellError("Could not reload projects", "The store could not be read. Your current data was left unchanged.");
         return false;
     }

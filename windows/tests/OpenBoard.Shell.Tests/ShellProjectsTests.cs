@@ -30,13 +30,21 @@ public sealed class ShellProjectsTests
     }
 
     [Fact]
-    public void Reload_failure_clears_projects_and_sets_error()
+    public void Reload_failure_sets_error_and_keeps_the_last_list()
     {
-        var shell = new ShellProjects(_ => throw new InvalidOperationException("nope"));
+        var fail = false;
+        var one = new ProjectSummary { Id = "p1", Name = "One" };
+        var shell = new ShellProjects(_ => fail ? throw new InvalidOperationException("nope") : [one]);
         shell.SetStorePath("C:\\missing\\store.sqlite");
+        Assert.True(shell.Reload());
 
+        fail = true;
         Assert.False(shell.Reload());
         Assert.Equal("nope", shell.LastLoadError);
-        Assert.Empty(shell.Projects);
+        Assert.Equal(["p1"], shell.Projects.Select(p => p.Id));
+
+        fail = false;
+        Assert.True(shell.Reload());
+        Assert.Empty(shell.LastLoadError);
     }
 }

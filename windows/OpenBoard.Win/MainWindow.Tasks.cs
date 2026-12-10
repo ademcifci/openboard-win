@@ -101,6 +101,7 @@ public sealed partial class MainWindow
         {
             var snapshot = await Task.Run(() =>
                 ShellTaskCommands.NudgeLane(project.StorePath, project.Project.Id, board, task, delta));
+            if (snapshot is null) return; // already in the first or last lane
             ExpectFocus(BoardFocus.Keep, task.Id, focus);
             Session.SetBoard(snapshot);
             var updated = snapshot.Tasks.FirstOrDefault(t => t.Id == task.Id);

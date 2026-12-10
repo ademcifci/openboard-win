@@ -50,8 +50,8 @@ try {
     if (-not $quit) { throw "Quit OpenBoard button was not found." }
 
     # Desktop-root buttons on ContentDialog are often named from their label.
-    $root = [Windows.Automation.AutomationElement]::RootElement
-    $quitButton = $root.FindFirst([Windows.Automation.TreeScope]::Descendants,
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    $quitButton = $desktop.FindFirst([Windows.Automation.TreeScope]::Descendants,
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Quit OpenBoard")))
     $quitButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 800
@@ -66,4 +66,5 @@ finally {
     Unregister-TestApp
     $env:LOCALAPPDATA = $saved.L
     $env:OPENBOARD_PREFERENCES_DIR = $saved.P
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
