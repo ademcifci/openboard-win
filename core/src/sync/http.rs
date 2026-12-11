@@ -6,14 +6,20 @@
 //! `obsync_*` tables: the setup secret's hash, the TOTP seed, lockout counters, tokens (hashes only), and what a
 //! client remembers of each server.
 
+use std::collections::BTreeMap;
+
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use super::in_tx;
+use super::changes::changes_page;
+use super::exchange::PROTOCOL;
+use super::{ChangeSet, apply, in_tx, own_device, require_enabled, vector};
 use crate::{CoreError, ProjectStore};
 
 const HTTP_SQL: &str = "
@@ -150,6 +156,250 @@ pub(crate) fn issue(conn: &Connection, device: &str, name: &str, now: u64) -> Re
         params![sha256_hex(&token), device, name, now.cast_signed()],
     )?;
     Ok(token)
+}
+
+/// One request as the transport saw it: `bearer` is the token from `Authorization: Bearer <token>`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub bearer: Option<String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// What to send back: the status and the JSON body.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+/// The largest request body answered (PROTOCOL.md 4.7); a page is far below it.
+const MAX_BODY: usize = 8 << 20;
+/// Items in one sync page, about 1 to 2 MiB of JSON for ordinary cards.
+// shortcut: counts items, not bytes, so a page of very long notes can be big; cut by size when that is seen.
+pub(crate) const PAGE: usize = 1000;
+
+struct Fail {
+    status: u16,
+    code: &'static str,
+    message: String,
+    extra: Option<(&'static str, Value)>,
+}
+
+fn fail(status: u16, code: &'static str, message: impl Into<String>) -> Fail {
+    Fail { status, code, message: message.into(), extra: None }
+}
+
+impl From<CoreError> for Fail {
+    fn from(e: CoreError) -> Self {
+        match e {
+            CoreError::InvalidInput { message } => fail(400, "bad_request", message),
+            e => fail(500, "server", e.to_string()),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Fail {
+    fn from(e: rusqlite::Error) -> Self {
+        CoreError::from(e).into()
+    }
+}
+
+fn parse<T: DeserializeOwned>(body: &str) -> Result<T, Fail> {
+    serde_json::from_str(body).map_err(|e| fail(400, "bad_request", format!("The request was not understood: {e}")))
+}
+
+fn locked(now: u64, until: u64) -> Fail {
+    let mut f = fail(
+        429,
+        "locked",
+        format!("Too many wrong codes. Try again in {} minutes.", (until - now).div_ceil(60)),
+    );
+    f.extra = Some(("until", until.into()));
+    f
+}
+
+/// Answers one request on `store` (a store with sync turned on). `now` is unix seconds.
+pub fn handle(store: &ProjectStore, now: u64, req: &Request) -> Response {
+    handle_with(store, now, req, PAGE)
+}
+
+pub(crate) fn handle_with(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Response {
+    match route(store, now, req, page) {
+        Ok(body) => Response { status: 200, body },
+        Err(f) => {
+            let mut v = json!({ "error": { "code": f.code, "message": f.message } });
+            if let Some((k, x)) = f.extra {
+                v[k] = x;
+            }
+            Response { status: f.status, body: v.to_string() }
+        }
+    }
+}
+
+fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<String, Fail> {
+    if req.body.len() > MAX_BODY {
+        return Err(fail(413, "too_large", "The request is too big."));
+    }
+    let conn = store.connection();
+    require_enabled(&conn).map_err(|e| fail(500, "server", e.to_string()))?;
+    ensure(&conn)?;
+    let (method, path) = (req.method.as_str(), req.path.split('?').next().unwrap_or_default());
+    match (method, path) {
+        ("POST", "/v1/claim") => return claim(&conn, now, &req.body),
+        ("POST", "/v1/login") => return login(&conn, now, &req.body),
+        ("GET", "/v1/devices") | ("POST", "/v1/totp/rotate" | "/v1/sync") => {}
+        ("DELETE", p) if p.starts_with("/v1/devices/") => {}
+        _ => return Err(fail(404, "not_found", "There is nothing at that address.")),
+    }
+    let me = auth(&conn, req.bearer.as_deref(), now)?;
+    match (method, path) {
+        ("GET", _) => {
+            let mut statement = conn.prepare(
+                "SELECT device, name, last_seen FROM obsync_http_token WHERE revoked = 0 ORDER BY name, device",
+            )?;
+            let devices = statement
+                .query_map([], |r| {
+                    Ok(json!({ "device": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)? }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({ "devices": devices }).to_string())
+        }
+        ("DELETE", p) => {
+            let gone = conn.execute(
+                "UPDATE obsync_http_token SET revoked = 1 WHERE device = ?1 AND revoked = 0",
+                [&p["/v1/devices/".len()..]],
+            )?;
+            if gone == 0 { Err(fail(404, "not_found", "No device with that id is signed in.")) } else { Ok("{}".into()) }
+        }
+        ("POST", "/v1/totp/rotate") => {
+            let seed = random(20);
+            put(&conn, "seed", BASE32_NOPAD.encode(&seed))?;
+            put(&conn, "used_step", 0)?;
+            Ok(json!({ "totp": otpauth(&seed) }).to_string())
+        }
+        _ => sync(&conn, &me, &req.body, page),
+    }
+}
+
+fn auth(conn: &Connection, bearer: Option<&str>, now: u64) -> Result<String, Fail> {
+    let hash = sha256_hex(bearer.unwrap_or_default());
+    let row: Option<(String, bool)> = conn
+        .query_row("SELECT device, revoked FROM obsync_http_token WHERE hash = ?1", [&hash], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    match row {
+        None => Err(fail(401, "unauthorized", "Sign in again.")),
+        Some((_, true)) => Err(fail(401, "unpaired", "The other device has unpaired this one.")),
+        Some((device, false)) => {
+            conn.execute("UPDATE obsync_http_token SET last_seen = ?2 WHERE hash = ?1", params![hash, now.cast_signed()])?;
+            Ok(device)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    #[serde(default)]
+    secret: String,
+    #[serde(default)]
+    code: String,
+    name: String,
+    device: String,
+}
+
+fn sign_in(body: &str) -> Result<SignIn, Fail> {
+    let b: SignIn = parse(body)?;
+    if b.device.trim().is_empty() || b.name.trim().is_empty() {
+        return Err(fail(400, "bad_request", "A device id and a name are needed."));
+    }
+    Ok(b)
+}
+
+/// Runs `f` as one transaction whose `Err(Fail)` still commits (a wrong code must count).
+fn decide(conn: &Connection, f: impl FnOnce(&Connection) -> Result<Result<String, Fail>, CoreError>) -> Result<String, Fail> {
+    in_tx(conn, |tx| f(tx))?
+}
+
+fn claim(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+    let b = sign_in(body)?;
+    decide(conn, |tx| {
+        if get(tx, "claimed")?.is_some() {
+            return Ok(Err(fail(403, "refused", "This server is already set up.")));
+        }
+        if let Some(until) = locked_until(tx, now)? {
+            return Ok(Err(locked(now, until)));
+        }
+        let want = get(tx, "setup")?.unwrap_or_default();
+        if want.is_empty() || !bool::from(want.as_bytes().ct_eq(sha256_hex(&b.secret).as_bytes())) {
+            wrong(tx, now)?;
+            return Ok(Err(fail(403, "refused", "That setup secret is not right.")));
+        }
+        right(tx)?;
+        let seed = random(20);
+        put(tx, "seed", BASE32_NOPAD.encode(&seed))?;
+        put(tx, "used_step", 0)?;
+        put(tx, "claimed", 1)?;
+        tx.execute("DELETE FROM obsync_http_state WHERE k = 'setup'", [])?;
+        let token = issue(tx, &b.device, &b.name, now)?;
+        Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)?, "totp": otpauth(&seed) })
+            .to_string()))
+    })
+}
+
+fn login(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+    let b = sign_in(body)?;
+    decide(conn, |tx| {
+        if get(tx, "claimed")?.is_none() {
+            return Ok(Err(fail(403, "refused", "This server has not been set up yet.")));
+        }
+        if let Some(until) = locked_until(tx, now)? {
+            return Ok(Err(locked(now, until)));
+        }
+        let Some(step) = check_code(&seed(tx)?, &b.code, now, get_u64(tx, "used_step")?) else {
+            wrong(tx, now)?;
+            return Ok(Err(fail(403, "refused", "That code is not right.")));
+        };
+        right(tx)?;
+        put(tx, "used_step", step)?;
+        let token = issue(tx, &b.device, &b.name, now)?;
+        Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)? }).to_string()))
+    })
+}
+
+#[derive(Deserialize)]
+struct SyncBody {
+    device: String,
+    vector: BTreeMap<String, i64>,
+    changes: ChangeSet,
+}
+
+/// PROTOCOL.md 4.3: the reply is computed from the client's vector before its changes are applied.
+fn sync(conn: &Connection, me: &str, body: &str, page: usize) -> Result<String, Fail> {
+    let v: Value = parse(body)?;
+    if v["protocol"] != json!(PROTOCOL) {
+        let mut f = fail(
+            409,
+            "protocol",
+            format!(
+                "The server speaks sync protocol {PROTOCOL}, this device speaks {}. Update OpenBoard on both sides.",
+                v["protocol"]
+            ),
+        );
+        f.extra = Some(("protocol", PROTOCOL.into()));
+        return Err(f);
+    }
+    let b: SyncBody = serde_json::from_value(v).map_err(|e| fail(400, "bad_request", e.to_string()))?;
+    if b.device != me {
+        return Err(fail(400, "bad_request", "The device id is not the one this sign-in belongs to."));
+    }
+    let (changes, more) = changes_page(conn, &json!(b.vector).to_string(), page)?;
+    apply(conn, &serde_json::to_string(&b.changes).expect("a change set serializes"))?;
+    Ok(format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?))
 }
 
 #[cfg(test)]

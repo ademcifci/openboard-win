@@ -21,7 +21,7 @@ use crate::error::CoreError;
 
 mod apply;
 mod changes;
-#[cfg_attr(not(any(test, feature = "sync-net", feature = "sync-http")), allow(dead_code))] // only a transport and the tests call it
+#[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
 pub(crate) mod exchange;
 #[cfg(feature = "sync-http")]
 pub mod http;
@@ -29,6 +29,8 @@ pub mod http;
 pub mod net;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "sync-http"))]
+mod http_tests;
 
 pub(crate) use apply::apply;
 pub(crate) use changes::{changes_since, vector};
