@@ -47,11 +47,11 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const POLL: Duration = Duration::from_secs(2);
 const FULL_ROUND: Duration = Duration::from_secs(60);
 
-fn net(e: impl Display) -> CoreError {
+pub(crate) fn net(e: impl Display) -> CoreError {
     CoreError::invalid(e.to_string())
 }
 
-fn unix() -> u64 {
+pub(crate) fn unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -88,14 +88,13 @@ pub(crate) fn read_key(service: &str, user: &str) -> Result<Option<Vec<u8>>, Cor
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn write_key(service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
+pub(crate) fn write_key(service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
     keyring::Entry::new(service, user).map_err(net)?.inner.set_secret(bytes).map_err(net)
 }
 
-/// Removes the key; the store would pair again under a new identity.
 #[cfg(any(windows, target_os = "macos"))]
-pub fn forget_key(service: &str, store_path: &str) -> Result<(), CoreError> {
-    match keyring::Entry::new(service, &key_user(store_path)).map_err(net)?.inner.delete_credential() {
+pub(crate) fn forget_user(service: &str, user: &str) -> Result<(), CoreError> {
+    match keyring::Entry::new(service, user).map_err(net)?.inner.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(net(e)),
     }
@@ -118,7 +117,7 @@ pub(crate) fn read_key(_service: &str, user: &str) -> Result<Option<Vec<u8>>, Co
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn write_key(_service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
+pub(crate) fn write_key(_service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -129,11 +128,18 @@ fn write_key(_service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> 
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn forget_key(_service: &str, store_path: &str) -> Result<(), CoreError> {
-    match std::fs::remove_file(key_file(&key_user(store_path))) {
+pub(crate) fn forget_user(_service: &str, user: &str) -> Result<(), CoreError> {
+    match std::fs::remove_file(key_file(user)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
+}
+
+/// Removes the key (and the server sign-in, if any); the store would pair again under a new identity.
+pub fn forget_key(service: &str, store_path: &str) -> Result<(), CoreError> {
+    #[cfg(feature = "sync-http-client")]
+    super::client::forget_credential(service, store_path)?;
+    forget_user(service, &key_user(store_path))
 }
 
 /// This store's secret key under `service`; made on first use.
@@ -204,6 +210,9 @@ pub fn settings(conn: &Db) -> (Option<String>, bool) {
     (get("relay"), get("local_only").as_deref() == Some("1"))
 }
 
+pub(crate) const SETTING_SQL: &str =
+    "CREATE TABLE IF NOT EXISTS obsync_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;";
+
 /// Sets the relay (None or "" for n0's) and local-only mode; takes effect the next time sync starts.
 pub fn set_settings(conn: &Db, relay: Option<&str>, local_only: bool) -> Result<(), CoreError> {
     let relay = relay.map(str::trim).filter(|r| !r.is_empty());
@@ -211,10 +220,8 @@ pub fn set_settings(conn: &Db, relay: Option<&str>, local_only: bool) -> Result<
         url.parse::<RelayUrl>().map_err(|e| net(format!("Bad relay address: {e}")))?;
     }
     // Its own table, not NET_SQL: settings can be made before sync is turned on.
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS obsync_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
-    )?;
-    conn.execute("DELETE FROM obsync_setting", [])?;
+    conn.execute_batch(SETTING_SQL)?;
+    conn.execute("DELETE FROM obsync_setting WHERE key IN ('relay', 'local_only')", [])?;
     if let Some(url) = relay {
         conn.execute("INSERT INTO obsync_setting VALUES ('relay', ?1)", [url])?;
     }
@@ -351,6 +358,8 @@ struct Shared {
     store: Arc<ProjectStore>,
     path: String,
     name: String,
+    #[cfg_attr(not(feature = "sync-http-client"), allow(dead_code))]
+    service: String,
     device: String,
     allowed: Arc<RwLock<HashSet<EndpointId>>>,
     codes: Mutex<Vec<([u8; 16], u64)>>,
@@ -381,6 +390,8 @@ pub struct Options {
     pub lookup: Option<MemoryLookup>,
     /// Sync on start, on local changes and every minute. Off for one-shot commands.
     pub background: bool,
+    /// The credential store entry the HTTP server sign-in is kept under (`KEY_SERVICE`; tests use their own).
+    pub service: String,
 }
 
 impl Shared {
@@ -430,6 +441,7 @@ impl Shared {
             store,
             path: path.to_string(),
             name: o.name.clone(),
+            service: o.service.clone(),
             device,
             allowed,
             codes: Mutex::default(),
@@ -540,7 +552,27 @@ impl Shared {
             self.record(&device, &result);
             out.push((device, result));
         }
+        out.extend(self.sync_server(force).await);
         out
+    }
+
+    /// Syncs with the HTTP server, if one is set and signed in (in backoff only when `force`). Keyed by its address.
+    #[cfg(feature = "sync-http-client")]
+    async fn sync_server(&self, force: bool) -> Option<(String, Result<(), CoreError>)> {
+        let server = super::client::configured(&self.store, &self.service).unwrap_or_default()?;
+        if !force && !self.due(&server.url) {
+            return None;
+        }
+        // The request and the SQLite work block, like the iroh session's.
+        let result =
+            self.guarded(async { tokio::task::block_in_place(|| super::client::sync(&self.store, &server)) }).await;
+        self.record(&server.url, &result);
+        Some((server.url, result))
+    }
+
+    #[cfg(not(feature = "sync-http-client"))]
+    async fn sync_server(&self, _force: bool) -> Option<(String, Result<(), CoreError>)> {
+        None
     }
 
     fn take_code(&self, secret: &[u8]) -> bool {
@@ -731,6 +763,7 @@ impl SyncService {
                 relay: std::env::var("OPENBOARD_SYNC_RELAY").ok().filter(|v| !v.is_empty()),
                 lookup: local.then(|| LOCAL.get_or_init(MemoryLookup::new).clone()),
                 background: true,
+                service: service.to_string(),
             },
         )
     }
@@ -770,7 +803,8 @@ impl SyncService {
         &self.sh.device
     }
 
-    /// JSON: device id, name, and every paired peer with name, online, last sync time (unix seconds) and last error.
+    /// JSON: device id, name, every paired peer with name, online, last sync time (unix seconds) and last error, and the
+    /// HTTP server (`null`, or url with the same three fields).
     pub fn status(&self) -> String {
         let state = self.sh.state.lock().unwrap_or_else(|e| e.into_inner());
         let peers: Vec<_> = self
@@ -785,7 +819,8 @@ impl SyncService {
                     "last_error": p.and_then(|p| p.last_error.clone()) })
             })
             .collect();
-        json!({ "device": self.sh.device, "name": self.sh.name, "peers": peers }).to_string()
+        let server = server_json(&self.sh.store.connection(), &state);
+        json!({ "device": self.sh.device, "name": self.sh.name, "peers": peers, "server": server }).to_string()
     }
 
     /// A pairing code for another PC to use within 10 minutes, once. Needs the service running (it listens).
@@ -888,8 +923,13 @@ pub fn code_expires(code: &str) -> Result<u64, CoreError> {
 /// online, last sync and last error; without it they are read from the store and those are empty.
 pub fn status_json(store: &ProjectStore, service: Option<&SyncService>) -> Result<String, CoreError> {
     let conn = store.connection();
+    let mut server = server_json(&conn, &BTreeMap::new());
     let peers: serde_json::Value = match service {
-        Some(s) => serde_json::from_str::<serde_json::Value>(&s.status()).map_err(net)?["peers"].clone(),
+        Some(s) => {
+            let status = serde_json::from_str::<serde_json::Value>(&s.status()).map_err(net)?;
+            server = status["server"].clone();
+            status["peers"].clone()
+        }
         None => peers_of(&conn)?
             .into_iter()
             .map(|(device, name, paired_at)| {
@@ -900,7 +940,7 @@ pub fn status_json(store: &ProjectStore, service: Option<&SyncService>) -> Resul
     };
     let (relay, local_only) = settings(&conn);
     Ok(json!({ "enabled": enabled(&conn)?, "running": service.is_some(), "device": own_device(&conn)?,
-        "name": own_name(&conn), "relay": relay, "local_only": local_only, "peers": peers })
+        "name": own_name(&conn), "relay": relay, "local_only": local_only, "peers": peers, "server": server })
     .to_string())
 }
 
@@ -920,6 +960,16 @@ const USAGE: &str = "usage: openboard sync <command> [--relay URL]
 Do not run pair-code, pair, run or serve for a store while the OpenBoard app is running it (one key, two services).
 Relays: n0's by default; `relay`, --relay URL or OPENBOARD_SYNC_RELAY for your own. Settings apply at the next start.";
 
+#[cfg(feature = "sync-http-client")]
+fn usage() -> String {
+    format!("{USAGE}\n{}", super::client::USAGE)
+}
+
+#[cfg(not(feature = "sync-http-client"))]
+fn usage() -> String {
+    USAGE.to_string()
+}
+
 fn flag(args: &mut Vec<String>, name: &str) -> Option<String> {
     let at = args.iter().position(|a| a == name)?;
     args.remove(at);
@@ -938,7 +988,7 @@ pub fn cli(store_path: &str, mut args: Vec<String>) -> i32 {
     let once = args.iter().any(|a| a == "--once");
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--once").collect();
     let (Some(&command), rest) = (words.first(), words.get(1..).unwrap_or_default()) else {
-        println!("{USAGE}");
+        println!("{}", usage());
         return 0;
     };
     let store = match ProjectStore::open(store_path.to_string()) {
@@ -955,12 +1005,13 @@ pub fn cli(store_path: &str, mut args: Vec<String>) -> i32 {
                 relay: relay.clone(),
                 lookup: None,
                 background,
+                service: KEY_SERVICE.to_string(),
             },
         )
     };
     let result: Result<i32, CoreError> = (|| match (command, rest) {
         ("help" | "--help" | "-h", _) => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(0)
         }
         ("status", []) => {
@@ -1039,12 +1090,28 @@ pub fn cli(store_path: &str, mut args: Vec<String>) -> i32 {
             rt.block_on(tokio::signal::ctrl_c())?;
             Ok(0)
         }
+        #[cfg(feature = "sync-http-client")]
+        ("server", rest) => super::client::cli(&store, KEY_SERVICE, rest),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             Ok(1)
         }
     })();
     result.unwrap_or_else(|e| fail(&e))
+}
+
+/// The configured HTTP server (url, online, last sync, last error), or null. Reads the store only, no credentials.
+#[cfg(feature = "sync-http-client")]
+fn server_json(conn: &Db, state: &BTreeMap<String, PeerState>) -> serde_json::Value {
+    let Some(url) = super::client::server_url(conn) else { return serde_json::Value::Null };
+    let p = state.get(&url);
+    json!({ "url": url, "online": p.is_some_and(|p| p.online), "last_sync": p.and_then(|p| p.last_sync),
+        "last_error": p.and_then(|p| p.last_error.clone()) })
+}
+
+#[cfg(not(feature = "sync-http-client"))]
+fn server_json(_: &Db, _: &BTreeMap<String, PeerState>) -> serde_json::Value {
+    serde_json::Value::Null
 }
 
 fn peers_json(conn: &Db) -> Result<serde_json::Value, CoreError> {
