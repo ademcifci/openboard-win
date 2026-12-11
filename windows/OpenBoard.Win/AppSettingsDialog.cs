@@ -26,8 +26,7 @@ public sealed class AppSettingsDialog : ContentDialog
     internal TextBox SearchBox => _searchBox;
     internal TextBlock SearchStatus => _searchStatus;
 
-    /// <param name="focusKey">A <see cref="SettingsCatalog"/> key: that row is scrolled into view and its first control focused when the dialog opens.</param>
-    public AppSettingsDialog(string storePath, string? focusKey = null)
+    public AppSettingsDialog(string storePath)
     {
         Title = "Settings";
         CloseButtonText = "Close";
@@ -249,8 +248,8 @@ public sealed class AppSettingsDialog : ContentDialog
         var search = DialogChrome.EnsureLabeled(_searchBox);
         // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
         _searchBox.TabIndex = 0; // lowest TabIndex makes it the first focusable element, ahead of the chrome's Close button, whatever focus pass runs later
-        // Race: after Opened, ContentDialog runs its own initial-focus pass, before or after our Low-priority work. It either re-focuses the
-        // search box (selecting the user's first typed character) or pulls focus off the palette's target row. For about 1 s, or until the
+        // Race: after Opened, ContentDialog runs its own initial-focus pass, which can re-focus the
+        // search box (selecting the user's first typed character). For about 1 s, or until the
         // user's first key or pointer press, programmatic focus moves away from the intended element are redirected to it.
         UIElement intended = _searchBox;
         var opening = false;
@@ -290,15 +289,6 @@ public sealed class AppSettingsDialog : ContentDialog
             timer.Tick += (_, _) => EndOpening();
             timer.Start();
             _searchBox.Focus(FocusState.Programmatic);
-            if (focusKey is null) return;
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            {
-                if (!_rows.TryGetValue(focusKey, out var row)) return;
-                row.StartBringIntoView();
-                if (FirstControl(row) is not { } target) return;
-                intended = target;
-                target.Focus(FocusState.Programmatic);
-            });
         };
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
@@ -328,18 +318,6 @@ public sealed class AppSettingsDialog : ContentDialog
         _searchStatus.Text = query.Length == 0 ? string.Empty
             : matches.Count == 0 ? "No settings match"
             : matches.Count == 1 ? "1 setting found" : $"{matches.Count} settings found";
-    }
-
-    private static Control? FirstControl(DependencyObject node)
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-        {
-            var child = VisualTreeHelper.GetChild(node, i);
-            if (child is Control { IsTabStop: true, IsEnabled: true } control && child is Button or ToggleSwitch or ComboBox or Slider) return control;
-            if (FirstControl(child) is { } found) return found;
-        }
-
-        return null;
     }
 
     private static void SelectTag(ComboBox box, string tag)

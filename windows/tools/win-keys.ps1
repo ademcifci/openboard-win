@@ -1026,24 +1026,6 @@ try {
         } finally { Close-Settings }
     }
 
-    Step "The palette lists a matching setting and opens Settings focused on it" {
-        Ensure-Foreground
-        try {
-            Send "^k"
-            Start-Sleep -Milliseconds 400
-            Send "theme"
-            # Palette results load asynchronously: arrowing before the row exists stops on another item.
-            if (-not (Find-Text "Settings: Appearance" 4000)) { throw "Palette never listed 'Settings: Appearance' after typing 'theme'." }
-            Pick-MenuItem "Settings: Appearance" "{ENTER}"
-            try { Wait-ForFocusClass $null "Window appearance" | Out-Null }
-            catch {
-                $open = [bool](Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 1500)
-                $combo = Find-ByNameAndType "Window appearance" ([Windows.Automation.ControlType]::ComboBox) 500
-                throw "$($_.Exception.Message) (Settings open: $open; appearance combo found: $([bool]$combo), has focus: $(if ($combo) { $combo.Current.HasKeyboardFocus }))"
-            }
-        } finally { Close-Settings; Dismiss-Overlays }
-    }
-
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
         Open-SyncDialog
         if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }
