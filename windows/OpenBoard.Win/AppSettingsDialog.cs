@@ -249,15 +249,55 @@ public sealed class AppSettingsDialog : ContentDialog
         var search = DialogChrome.EnsureLabeled(_searchBox);
         // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
         _searchBox.TabIndex = 0; // lowest TabIndex makes it the first focusable element, ahead of the chrome's Close button, whatever focus pass runs later
+        // Race: after Opened, ContentDialog runs its own initial-focus pass, before or after our Low-priority work. It either re-focuses the
+        // search box (selecting the user's first typed character) or pulls focus off the palette's target row. For about 1 s, or until the
+        // user's first key or pointer press, programmatic focus moves away from the intended element are redirected to it.
+        UIElement intended = _searchBox;
+        var opening = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
+        void EndOpening()
+        {
+            if (!opening) return;
+            opening = false;
+            GettingFocus -= OnGettingFocus;
+            PreviewKeyDown -= OnKey;
+            RemoveHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer);
+            timer?.Stop();
+        }
+        // Observe only (never set Handled): the key or press still goes where focus is.
+        void OnKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e) => EndOpening();
+        void OnPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndOpening();
+        void OnGettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
+        {
+            if (args.NewFocusedElement == intended)
+            {
+                if (args.OldFocusedElement == intended) args.TryCancel(); // re-focusing the same element selects typed text
+                return;
+            }
+
+            if (args.InputDevice != Microsoft.UI.Xaml.Input.FocusInputDeviceKind.None) return; // user-driven: Tab, pointer
+            if (!args.TrySetNewFocusedElement(intended)) args.TryCancel();
+        }
         Opened += (_, _) =>
         {
+            opening = true;
+            GettingFocus += OnGettingFocus;
+            PreviewKeyDown += OnKey;
+            AddHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer, true);
+            timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(1);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) => EndOpening();
+            timer.Start();
             _searchBox.Focus(FocusState.Programmatic);
             if (focusKey is null) return;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (!_rows.TryGetValue(focusKey, out var row)) return;
                 row.StartBringIntoView();
-                if (FirstControl(row) is { } target) target.Focus(FocusState.Programmatic);
+                if (FirstControl(row) is not { } target) return;
+                intended = target;
+                target.Focus(FocusState.Programmatic);
             });
         };
 
