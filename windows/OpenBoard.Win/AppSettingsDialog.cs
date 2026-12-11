@@ -250,7 +250,8 @@ public sealed class AppSettingsDialog : ContentDialog
         // Enqueue at Low so focus lands after ShellDialogs' Opened handler re-wraps the content (which drops focus).
         Opened += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            _searchBox.Focus(FocusState.Programmatic);
+            // Already focused by default: refocusing would select the text and the next key would replace it.
+            if (_searchBox.FocusState == FocusState.Unfocused) _searchBox.Focus(FocusState.Programmatic);
             if (focusKey is not null && _rows.TryGetValue(focusKey, out var row))
             {
                 row.StartBringIntoView();

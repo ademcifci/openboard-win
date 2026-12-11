@@ -87,7 +87,8 @@ public sealed class CommandPaletteDialog : ContentDialog
             lastIndex = index;
         };
         _results.DoubleTapped += async (_, _) => await ConfirmAsync();
-        _results.KeyDown += OnResultsKeyDown;
+        // handledEventsToo: ListView marks Enter handled before a plain KeyDown handler would run.
+        _results.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnResultsKeyDown), handledEventsToo: true);
         _status = DialogChrome.Hint(string.Empty);
         _status.Visibility = Visibility.Collapsed;
 
@@ -194,12 +195,13 @@ public sealed class CommandPaletteDialog : ContentDialog
     {
         if (e.Key == VirtualKey.Enter)
         {
+            e.Handled = true; // before the await, so the dialog's default button can't also confirm
             await ConfirmAsync();
-            e.Handled = true;
             return;
         }
 
-        if (e.Key == VirtualKey.Up && _results.SelectedIndex <= FirstSelectable())
+        // Not when the ListView already moved the selection (we now also see handled events).
+        if (!e.Handled && e.Key == VirtualKey.Up && _results.SelectedIndex <= FirstSelectable())
         {
             _queryBox.Focus(FocusState.Programmatic);
             e.Handled = true;
