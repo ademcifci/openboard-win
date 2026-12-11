@@ -1,0 +1,38 @@
+# OpenBoard on the web (W0 spike)
+
+A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
+(sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
+
+- `core-wasm/`: bindings crate (wasm-bindgen, JSON in and out: `open(name)`, `call(op, json)`).
+- `app/`: Vite + TypeScript + lit-html page; `src/worker.ts` hosts the wasm.
+
+## Prerequisites
+- Rust 1.91 or later with `rustup target add wasm32-unknown-unknown`
+- `cargo install wasm-bindgen-cli --version 0.2.130 --locked` (must match the `wasm-bindgen` version in `core-wasm/Cargo.lock`)
+- **clang** on PATH (for example LLVM): sqlite-wasm-rs compiles SQLite for wasm with it. Not needed for native builds.
+- Node 22 or later
+
+## Build and run
+```
+cd web/app
+npm install
+npm run wasm        # cargo build + wasm-bindgen into core-wasm/pkg
+npm run build       # vite build into dist/
+npm run preview     # http://localhost:4173, plain static server
+```
+
+## Browser check
+`npm install` then `npx playwright install firefox`, `npm run build`, `npm run spike-check`. It serves `dist/` with
+`vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
+Edge (installed) and Firefox (Playwright's).
+
+## Results (Windows 11, 2026-12-11)
+| Browser | Version | Keeps data across reload | Export JSON |
+|---|---|---|---|
+| Chrome | installed stable | pass | pass |
+| Edge | installed stable | pass | pass |
+| Firefox | 162 (Playwright) | pass | pass |
+| Safari | not testable here | to check on a Mac | |
+
+Wasm: 2,410,344 bytes raw, 889,122 gzip (core + SQLite + sahpool VFS, release, opt-level s, lto).
+Reload to first list: about 125-160 ms on a warm cache; first list rendered 65-145 ms after page load (local server).

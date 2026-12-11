@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBoard web spike</title>
+</head>
+<body>
+<main>
+  <h1>OpenBoard web spike</h1>
+  <p id="status" role="status">Loading...</p>
+  <form id="project-form">
+    <label for="project-name">Project name</label>
+    <input id="project-name" required>
+    <button>Create project</button>
+  </form>
+  <h2>Projects</h2>
+  <ul id="projects"></ul>
+  <form id="task-form">
+    <label for="task-title">Task title</label>
+    <input id="task-title" required>
+    <button>Add task</button>
+  </form>
+  <h2>Tasks</h2>
+  <ul id="tasks"></ul>
+  <button id="export" type="button">Export JSON</button>
+  <label for="export-out">Export</label>
+  <textarea id="export-out" readonly rows="6" cols="60"></textarea>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
