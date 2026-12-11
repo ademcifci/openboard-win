@@ -18,12 +18,12 @@ fn scratch() -> PathBuf {
     dir
 }
 
-fn fresh_path() -> PathBuf {
+pub(super) fn fresh_path() -> PathBuf {
     scratch().join(format!("{}.sqlite", COUNTER.fetch_add(1, Ordering::Relaxed)))
 }
 
 /// Removes the files after the stores that use them are closed (fields drop in order).
-struct Cleanup(Vec<PathBuf>);
+pub(super) struct Cleanup(pub(super) Vec<PathBuf>);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -41,7 +41,7 @@ struct Pair {
     _files: Cleanup,
 }
 
-fn open(path: &Path) -> Arc<ProjectStore> {
+pub(super) fn open(path: &Path) -> Arc<ProjectStore> {
     ProjectStore::open(path.to_string_lossy().into_owned()).unwrap()
 }
 
@@ -63,7 +63,7 @@ fn seed(s: &ProjectStore) {
     s.archive_task(tasks[8].id.clone()).unwrap();
 }
 
-fn template() -> &'static Path {
+pub(super) fn template() -> &'static Path {
     static T: OnceLock<PathBuf> = OnceLock::new();
     T.get_or_init(|| {
         let path = fresh_path();
@@ -88,7 +88,7 @@ fn pair() -> Pair {
     Pair { a, b, _files: Cleanup(vec![pa, pb]) }
 }
 
-fn tick() {
+pub(super) fn tick() {
     std::thread::sleep(std::time::Duration::from_millis(3));
 }
 
@@ -124,7 +124,7 @@ fn diverged(a: &[String], b: &[String], what: &str) -> ! {
 }
 
 /// Every synced table, sorted. Task and lane order are compared as ranks, not as raw `sort_order` numbers.
-fn dump(s: &ProjectStore) -> Vec<String> {
+pub(super) fn dump(s: &ProjectStore) -> Vec<String> {
     let conn = s.connection();
     let mut out = vec![];
     for t in TABLES {
@@ -1036,4 +1036,53 @@ fn an_unpair_notice_is_refused_as_a_hello_and_garbage_is_not_understood() {
     assert!(x::check_done(b"{}").is_err());
     let p = pair();
     assert!(x::apply(&p.a, vec![0xff, 0xfe]).unwrap_err().to_string().contains("not text"));
+}
+
+/// A store that starts as a copy of the template and continues as device `id` ("a" is the template's own).
+pub(super) fn peer(id: &str) -> (Arc<ProjectStore>, Cleanup) {
+    let path = fresh_path();
+    std::fs::copy(template(), &path).unwrap();
+    let s = open(&path);
+    if id != "a" {
+        let c = s.connection();
+        c.execute("INSERT INTO obsync_device (id) VALUES (?1)", [id]).unwrap();
+        c.execute("UPDATE obsync_self SET dev = (SELECT n FROM obsync_device WHERE id = ?1), counter = 0", [id])
+            .unwrap();
+    }
+    (s, Cleanup(vec![path]))
+}
+
+/// Pulls `from` into `to` in pages of about `limit` items; returns the number of pages. Every page must apply clean.
+fn pull(from: &ProjectStore, to: &ProjectStore, limit: usize) -> usize {
+    let mut pages = 0;
+    loop {
+        let (json, more) = super::changes::changes_page(&from.connection(), &to.sync_vector().unwrap(), limit).unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&to.sync_apply(json).unwrap()).unwrap();
+        assert_eq!(summary["orphans_removed"], 0, "{summary}");
+        assert_eq!(summary["failed"].as_array().unwrap().len(), 0, "{summary}");
+        pages += 1;
+        if !more {
+            return pages;
+        }
+    }
+}
+
+#[test]
+fn pages_bring_a_parent_made_on_one_device_before_its_child_made_on_another() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let (c, _fc) = peer("c");
+    let p = a.create_project("Beta".into()).unwrap();
+    tick();
+    exchange(&a, &b);
+    tick();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    b.create_task(lane.clone(), "child made on b".into(), false).unwrap();
+    tick();
+    b.create_task(lane, "another".into(), false).unwrap();
+    exchange(&a, &b);
+    let pages = pull(&a, &c, 4);
+    assert!(pages > 2, "{pages}");
+    assert_eq!(dump(&c), dump(&a));
+    assert_eq!(pull(&a, &c, 4), 1); // nothing left
 }
