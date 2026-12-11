@@ -5,7 +5,7 @@
 //! - `openboard/sync/1`: only for keys in `obsync_peer`; refused in `after_handshake`, before any stream is read.
 //!
 //! Sync session (one bidirectional stream, both sides symmetric, frames are a u32 big-endian length + JSON, at most
-//! 64 MB): `{protocol, vector}` both ways, then each side's `changes_since(peer vector)`, then each side applies what
+//! 512 MB): `{protocol, vector}` both ways, then each side's `changes_since(peer vector)`, then each side applies what
 //! it got, then `{vector}` both ways. A peer may instead send `{"unpair": true}` as its first frame.
 //!
 //! Peers are found through n0's DNS and relays, or a relay of the store's own (`sync relay`), or, in local-only mode,

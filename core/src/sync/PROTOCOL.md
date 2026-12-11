@@ -1,0 +1,256 @@
+# OpenBoard sync protocol
+
+Two parts. Parts 1 to 3 describe what exists in the code today (protocol 1, over iroh). Part 4 is a **proposal** for
+an HTTP binding, for review before it is built. Nothing in part 4 exists yet.
+
+The code: change capture and merge are in `apply.rs`, `changes.rs` and `mod.rs`; the conversation (what each side
+says and checks) is in `exchange.rs`; the iroh transport, pairing and unpair are in `net.rs` (feature `sync-net`).
+
+## 1. The change model
+
+Sync is off until `enable`. Once on, triggers record one **cell** per (table, row, column) in `obsync_cell`. A change
+set is JSON that carries cells between stores; a transport only moves it.
+
+| Term | Meaning |
+| --- | --- |
+| device | An opaque string naming one store's writer. On iroh it is the endpoint's public key as 64 lowercase hex characters. |
+| counter | A number per device that goes up by one for each cell or tombstone it writes. |
+| HLC | A hybrid logical clock, `unix milliseconds * 65536 + logical`. A new write gets `max(last HLC + 1, now * 65536)`, so a write is always later than anything this store has seen. |
+| stamp | `(HLC, device)`. Stamps compare as a pair, HLC first, then device as text, so there is never a tie. |
+| cell | One column of one row, with its value and the stamp of its last write. A `present` pseudo cell per row marks the row's incarnation. |
+| order cell | `sort_order` of tasks and lanes is not a per-row cell. One cell per lane holds its task ids in order (`lane_tasks`), one per project its lane ids (`project_lanes`). |
+| tombstone | The stamp of a delete, per row. |
+| vector | `{device: highest counter this store has}`. It tells a peer what to send. |
+
+Change set (all fields required; a value `v` is JSON null, number or string; `present` cells carry null):
+
+```json
+{ "vector": {"<device>": 12},
+  "cells": [{"t": "task", "r": "<row id; composite keys joined by |>", "c": "title", "v": "x",
+             "h": 123, "d": "<device>", "n": 7}],
+  "orders": [{"t": "lane_tasks" | "project_lanes", "r": "<lane or project id>", "ids": ["..."],
+              "h": 123, "d": "<device>", "n": 8}],
+  "tombstones": [{"t": "task", "r": "<row id>", "h": 123, "d": "<device>", "n": 9}] }
+```
+
+`h` is the HLC, `d` the device, `n` the counter. `vector` is the sender's vector.
+
+`changes_since(vector)` returns every cell, order cell and tombstone whose counter is above the given vector's counter
+for its device (a device missing from the vector counts as 0). Values are read from the live rows when the change set
+is made. `apply(change set)` merges it and returns a summary JSON (`cells_applied`, `cells_lost`, `rows_inserted`,
+`rows_deleted`, `tombstones`, `skipped`, `orphans_removed`, `renumbered`, `rescued`, `conflicts`, `clashes`,
+`failed`). Applying is one SQLite transaction.
+
+Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
+
+1. Per cell, the higher stamp wins.
+2. An order cell wins whole; ids it does not name go last.
+3. A row re-created after a delete beats the tombstone.
+4. A delete beats edits to the row, and cascades are captured.
+5. A task edited after its lane was deleted is rescued to Backlog.
+6. A unique clash (pins, links) keeps the lower id.
+7. A project's next task number is the larger of the two.
+8. Two tasks with one number: the later-created one is renumbered, by the device that created it.
+9. A task's status follows its lane.
+10. A title or notes value that loses is kept in the task's History.
+11. History rows sync, including edits and deletes.
+
+Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenBoard on this PC.", a change set naming
+a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol
+number: a test (`synced_schema_is_pinned_to_the_protocol`) fails when they change, as a reminder to bump `PROTOCOL`.
+
+## 2. Protocol 1 over iroh (exists)
+
+One iroh endpoint per store, keyed by a secret key kept in the OS credential store. Two ALPNs:
+
+| ALPN | Who may connect | Purpose |
+| --- | --- | --- |
+| `openboard/pair/1` | anyone | Pairing. One bounded request and reply. |
+| `openboard/sync/1` | only keys in `obsync_peer` | Sync sessions and unpair notices. Others are refused after the QUIC handshake, before any stream is read (close code 403, reason `not paired`). |
+
+### Frames
+
+Every message on a stream is a frame: a 4-byte big-endian length, then that many bytes of UTF-8 JSON.
+
+| Limit | Value |
+| --- | --- |
+| `MAX_MESSAGE` (sync frames) | 512 MiB. A frame over it is refused on read; the sender refuses to write one. |
+| `MAX_PAIR_MESSAGE` (pair frames) | 4 KiB |
+
+The reader allocates as bytes arrive, not from the length alone. A change set is one frame, so a store whose changes
+exceed `MAX_MESSAGE` cannot sync (a known shortcut; see the paging question in part 4).
+
+### Session
+
+One bidirectional stream. The dialing side opens it; both sides then behave the same, so each can send before the
+other has finished reading.
+
+1. Each side sends `{"protocol": 1, "vector": {...}}` (Hello) with its vector.
+2. Each side reads the other's first frame and checks it (below). On failure the session ends with an error.
+3. Each side sends the change set for the other's vector, and reads the other's change set, at the same time
+   (otherwise two large sets could fill each other's stream windows and both wait).
+4. Each side applies what it got. Bad rows land in the summary's `failed` list; they do not end the session.
+5. Each side sends `{"vector": {...}}` (Done) with its vector after applying, and reads the other's.
+6. The dialer finishes its send side; the acceptor finishes and closes the connection (code 0, reason `done`).
+
+The first frame is checked in this order, with these user-facing texts:
+
+| Check | Text |
+| --- | --- |
+| `{"unpair": true}` | `The other device has unpaired this one.` |
+| `protocol` missing or not 1 | `The other device speaks sync protocol {theirs}, this one speaks 1. Update OpenBoard on both PCs.` |
+| not JSON of the expected shape | `The other device sent something this version does not understand: {reason}` |
+
+Timeouts: 20 s to connect, 30 minutes for a whole session (a vanished peer ends sooner by the connection's idle
+timeout). A failed peer is retried with backoff (`5 s << failures`, up to 300 s).
+
+### Unpair
+
+To unpair, a device connects on `openboard/sync/1`, opens a stream, sends the single frame `{"unpair":true}`, finishes
+the stream and waits up to 3 s for the other side to acknowledge (5 s to connect). It is best effort; the device
+removes the peer locally either way. A device receiving it as the first frame removes the peer from its allowed keys
+and from `obsync_peer`, and closes the connection (code 0, reason `unpaired`). A device that is not told finds out at
+its next session: the first frame it reads or the connection refusal is the unpair/`not paired` outcome above.
+
+### Pairing
+
+Device A shows a code; device B enters it.
+
+Pairing code: `ob1-` followed by 112 lowercase hex characters, which are, in order:
+
+| Bytes | Hex chars | Content |
+| --- | --- | --- |
+| 32 | 64 | A's endpoint id (public key) |
+| 16 | 32 | one-time secret, from the OS random source |
+| 8 | 16 | expiry, unix seconds, big-endian |
+
+A keeps each secret until it is used or expires. The lifetime is 10 minutes, once.
+
+1. B checks the prefix, length and expiry (`That pairing code has expired. Ask for a new one.`), then dials A's id on
+   `openboard/pair/1`. It retries once a second for up to 20 s, because A may not have published its address yet.
+2. B sends one frame, a pair request: `{"secret": "<32 hex>", "name": "<B's device name>"}`.
+3. A compares the secret in constant time with its unused, unexpired ones and uses it up. On no match it closes the
+   connection (code 403, reason `refused`), and B shows `The other PC refused the code. It may be wrong, expired or
+   already used.`
+4. On a match A turns sync on if needed (or rebinds a copied store to its own device id), stores B as a peer, allows
+   B's key, and replies with one frame, a pair reply: `{"name": "<A's device name>"}`.
+5. B does the same on its side with A's reply, and closes the connection (code 0, reason `paired`).
+
+Names from a peer are stripped of control characters and cut to 64 characters; an empty one becomes
+`Unnamed device`. Each side waits up to 10 s for the other's frame.
+
+### Version policy today
+
+`PROTOCOL` is 1. A different number is refused by both sides with the update message above. The wire format has no
+other negotiation.
+
+### Rust version
+
+The workspace declares `rust-version = "1.91"`. `cargo +1.91 check --locked` passes for the default build, with `--features sync-net`, and for the wasm build in
+`web/core-wasm`. A newer compiler is not needed for any of them, so no feature has a higher minimum than the
+workspace's.
+
+## 3. What is not covered
+
+Pairing proves a code, not an identity beyond the key it creates: whoever holds a paired key may read and write the
+whole store. There is no per-board access and no revocation other than unpair. Change sets travel under QUIC's TLS and are
+not encrypted by OpenBoard beyond that.
+
+## 4. Proposed: an HTTP binding (proposed, not built)
+
+**Everything in this part is a proposal for review.** The reason: a browser cannot speak iroh, so a web client needs
+a transport it can use, and an always-on peer (a small server holding a copy of the board) needs one that proxies and
+firewalls pass. The conversation from `exchange.rs` is reused; only the transport changes.
+
+### 4.1 Shape
+
+Base path `/v1`. All bodies are UTF-8 JSON. The server is an ordinary OpenBoard store in sync mode; to the merge it
+is one more device. A client calls it; the server never calls a client.
+
+### 4.2 Pairing and tokens
+
+`POST /v1/pair` with `{"secret": "<hex>", "name": "<device name>", "device": "<device id>"}`.
+The server shows a pairing code of its own with the same meaning as `ob1-` (one-time secret, 10 minutes, once). The
+code format for HTTP, including how it carries the server's address, is **to be decided**.
+Reply `200` with `{"token": "<opaque>", "name": "<server's name>", "device": "<server's device id>"}`. The token is 32
+random bytes, base64url, shown once; the server stores only a hash and the device id it was issued to. A wrong,
+expired or used secret is `403` (`refused`), with the same user-facing text as iroh.
+
+Every other call sends `Authorization: Bearer <token>`. An unknown token is `401`.
+
+### 4.3 Sync
+
+`POST /v1/sync`
+
+```json
+{ "protocol": 1, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
+```
+
+reply:
+
+```json
+{ "protocol": 1, "vector": {"<device>": 15}, "changes": { ...change set... } }
+```
+
+The server (1) checks `protocol` and that `device` is the token's device, (2) applies `changes`, (3) returns
+`changes_since(request vector)` and its own vector. The client then applies the reply. One round trip replaces
+iroh's Hello, changes and Done frames: the request carries the client's Hello and changes, the reply the server's
+changes and Done. The reply's `vector` plays the part of Done.
+
+Differences from the iroh session to review: the server applies the client's changes before it computes its reply
+(in iroh each side computes its changes from the other's Hello before applying anything), and the exchange is two
+steps in sequence, not two streams at once, so no deadlock handling is needed. Whether apply-first changes any merge
+result must be tested in W2.
+
+Retrying a request after a lost reply should be safe, since applying a cell with an equal or older stamp changes
+nothing; W2 must prove it with a test.
+
+### 4.4 Paging (open question)
+
+A change set is one request body, so the iroh limit applies in a smaller form (a proxy may cap bodies at a few
+MiB). Paging would add `"more": true` in a reply and have the client post again with its updated vector.
+
+The hard part is the shortcut already noted in `write_frame`: `apply` **removes an orphan** (a child row whose parent
+the receiver never saw) **but keeps its stamp**, so the next `changes_since` will not resend it. Any cut must keep
+parents with children, and the vector must not claim counters the page did not carry. Two ways, for review:
+
+- (a) Cut by `(device, counter)` ascending, per device, and rely on creation order (assumed: a parent's `present` cell has a
+  lower counter than its children on the same device). This does not cover a child made on one device whose parent
+  came from another.
+- (b) Change `apply` so an orphan's stamp is not kept, so a later page can bring the parent and the child again.
+  This changes core behaviour and needs its own tests.
+
+Not decided. Until then a client and server see the same single-message limit as iroh.
+
+### 4.5 WebSocket as a notice only
+
+`GET /v1/changed` upgrades to a WebSocket. The server sends a text message `{"changed": true}` when its store has
+changes the client may not have; carrying no data, so nothing needs authorising per message. On receipt the client
+calls `POST /v1/sync`. Browsers cannot set headers on a WebSocket, so the token travels as a one-time ticket:
+`POST /v1/ticket` (bearer token) returns `{"ticket": "<opaque>"}`, valid for 60 seconds and one use, passed as
+`?ticket=`. Without the WebSocket a client polls (for example every 60 s, as the desktop service does).
+
+### 4.6 Unpair
+
+`DELETE /v1/peer` with the bearer token removes the caller. For the server to unpair a client, its next request gets
+`401` with `{"error": {"code": "unpaired", ...}}`, which a client shows as `The other device has unpaired this one.`
+
+### 4.7 Errors
+
+Non-2xx replies carry `{"error": {"code": "<short word>", "message": "<user-facing text>"}}`. The messages are the
+existing ones from `exchange.rs` and `apply.rs`.
+
+| Status | code | When |
+| --- | --- | --- |
+| 400 | `bad_request` | The body is not understood, or a change set is not valid. |
+| 401 | `unauthorized` / `unpaired` | Unknown token / the server removed this device. |
+| 403 | `refused` | Wrong, expired or used pairing secret. |
+| 409 | `protocol` | `protocol` differs from the server's; the reply includes the server's number. The text is the update message. |
+| 413 | `too_large` | Body over the server's limit. |
+| 5xx | `server` | The server could not read or write its store. Retry with the same backoff as iroh. |
+
+### 4.8 Versioning
+
+The path carries the HTTP binding's version (`/v1`); the body's `protocol` is the sync protocol number, the same one
+as `exchange::PROTOCOL` and the same rule as today: both sides must match. A change that alters the synced tables or
+columns bumps `protocol`; a change to the HTTP shape alone bumps the path.
