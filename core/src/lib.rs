@@ -20,6 +20,8 @@ pub use model::{
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
+#[cfg(feature = "sync-http-client")]
+pub use sync::client as sync_client;
 #[cfg(feature = "sync-http")]
 pub use sync::http as sync_http;
 #[cfg(feature = "sync-net")]

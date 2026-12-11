@@ -28,6 +28,9 @@ jobs:
       - name: Tests with sync-net
         run: cargo test --locked --features sync-net
         working-directory: core
+      - name: Tests with sync-http-client (implies sync-net and sync-http)
+        run: cargo test --locked --features sync-http-client
+        working-directory: core
 
   msrv:
     runs-on: ubuntu-latest
@@ -46,6 +49,9 @@ jobs:
         working-directory: core
       - name: Check, sync-net
         run: cargo +1.91 check --locked --features sync-net
+        working-directory: core
+      - name: Check, sync-http-client
+        run: cargo +1.91 check --locked --features sync-http-client
         working-directory: core
 
   wasm:

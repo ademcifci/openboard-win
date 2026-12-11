@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+// A service name of its own, so a real OpenBoard identity is never touched.
+const SERVICE: &str = "OpenBoard sync (unit test)";
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 struct Files(Vec<PathBuf>);
@@ -36,7 +38,14 @@ fn path_str(p: &Path) -> String {
 }
 
 fn opts(name: &str, lookup: &MemoryLookup, background: bool) -> Options {
-    Options { name: name.into(), key: SecretKey::generate(), relay: None, lookup: Some(lookup.clone()), background }
+    Options {
+        name: name.into(),
+        key: SecretKey::generate(),
+        relay: None,
+        lookup: Some(lookup.clone()),
+        background,
+        service: SERVICE.into(),
+    }
 }
 
 fn titles(s: &ProjectStore) -> Vec<String> {
@@ -164,8 +173,14 @@ fn a_restarted_pair_catches_up() {
     let (a, b) = (store_with(&pa, &["one"]), store_with(&pb, &[]));
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     let start = |path: &Path, key: &SecretKey, book: &MemoryLookup| {
-        let options =
-            Options { name: "PC".into(), key: key.clone(), relay: None, lookup: Some(book.clone()), background: false };
+        let options = Options {
+            name: "PC".into(),
+            key: key.clone(),
+            relay: None,
+            lookup: Some(book.clone()),
+            background: false,
+            service: SERVICE.into(),
+        };
         SyncService::start_with(&path_str(path), options).unwrap()
     };
     let book = MemoryLookup::new();
@@ -428,7 +443,14 @@ fn pair_and_sync_over_the_n0_relay() {
     let start = |p: &Path, name: &str| {
         SyncService::start_with(
             &path_str(p),
-            Options { name: name.into(), key: key(()), relay: None, lookup: None, background: false },
+            Options {
+                name: name.into(),
+                key: key(()),
+                relay: None,
+                lookup: None,
+                background: false,
+                service: SERVICE.into(),
+            },
         )
         .unwrap()
     };
@@ -450,9 +472,68 @@ fn relay_and_local_only_settings_round_trip_and_a_local_only_service_starts() {
     set_settings(&store.connection(), Some(""), true).unwrap();
     assert_eq!(settings(&store.connection()), (None, true));
     // Real mDNS, no relay: it starts, and the status says so.
-    let o = Options { name: "PC".into(), key: SecretKey::generate(), relay: None, lookup: None, background: false };
+    let o = Options {
+        name: "PC".into(),
+        key: SecretKey::generate(),
+        relay: None,
+        lookup: None,
+        background: false,
+        service: SERVICE.into(),
+    };
     let service = SyncService::start_with(&path_str(&path), o).unwrap();
     let status: serde_json::Value = serde_json::from_str(&status_json(&store, Some(&service)).unwrap()).unwrap();
     assert_eq!((status["local_only"].as_bool(), status["relay"].is_null()), (Some(true), true));
+    service.close();
+}
+
+#[cfg(feature = "sync-http-client")]
+#[test]
+fn an_unreachable_server_backs_off_without_touching_the_peers_in_the_status() {
+    use crate::sync::client_tests::{Credentials, SECRET, SERVICE, serve_on, server};
+    let (server_store, _fs, listener) = server();
+    let (url, addr) = (listener.url(), listener.addr.to_string());
+    let path = fresh();
+    let _files = Files(vec![path.clone()]);
+    let _credentials = Credentials(path_str(&path));
+    let store = store_with(&path, &["x"]);
+    // The service's own identity is the key claim turned sync on with.
+    let key = load_key(SERVICE, &path_str(&path)).unwrap();
+    crate::sync::client::claim(&store, SERVICE, &url, SECRET).unwrap();
+    let other = SecretKey::generate().public().to_string();
+    add_peer(&store.connection(), &other, "Other PC").unwrap();
+    let o = Options {
+        name: "PC".into(),
+        key,
+        relay: None,
+        lookup: Some(MemoryLookup::new()),
+        background: false,
+        service: SERVICE.into(),
+    };
+    let service = SyncService::start_with(&path_str(&path), o).unwrap();
+    let (sh, rt) = (&service.sh, &service.rt);
+    let status = || serde_json::from_str::<serde_json::Value>(&status_json(&store, Some(&service)).unwrap()).unwrap();
+
+    assert!(rt.block_on(sh.sync_server(false)).unwrap().1.is_ok());
+    assert_eq!(status()["server"]["online"], true);
+    drop(listener);
+    let (key_of_result, result) = rt.block_on(sh.sync_server(true)).unwrap();
+    assert_eq!(key_of_result, url);
+    assert!(result.unwrap_err().to_string().contains("Could not reach the server"));
+    assert!(!sh.due(&url) && !sh.retry_due(), "backing off");
+    assert!(rt.block_on(sh.sync_server(false)).is_none(), "a round that is not forced leaves it alone");
+    let s = status();
+    assert_eq!(s["server"]["online"], false);
+    assert!(s["server"]["last_error"].as_str().unwrap().contains("reach"));
+    assert_eq!(
+        (s["peers"][0]["name"].as_str(), s["peers"][0]["device"].as_str()),
+        (Some("Other PC"), Some(other.as_str()))
+    );
+    assert_eq!(s["device"], service.device());
+
+    let _back = serve_on(server_store, &addr);
+    assert!(rt.block_on(sh.sync_server(true)).unwrap().1.is_ok());
+    assert!(sh.due(&url));
+    let s = status();
+    assert_eq!((s["server"]["online"].as_bool(), s["server"]["last_error"].is_null()), (Some(true), true));
     service.close();
 }

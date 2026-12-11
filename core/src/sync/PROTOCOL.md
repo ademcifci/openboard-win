@@ -146,7 +146,7 @@ other negotiation.
 
 ### Rust version
 
-The workspace declares `rust-version = "1.91"`. `cargo +1.91 check --locked` passes for the default build, with `--features sync-net`, and for the wasm build in
+The workspace declares `rust-version = "1.91"`. `cargo +1.91 check --locked` passes for the default build, with `--features sync-net`, `--features sync-http-client`, and for the wasm build in
 `web/core-wasm`. A newer compiler is not needed for any of them, so no feature has a higher minimum than the
 workspace's.
 
@@ -159,7 +159,7 @@ not encrypted by OpenBoard beyond that.
 ## 4. An HTTP binding (server and client logic built in W2a; the WebSocket and the network parts proposed)
 
 **Built (feature `sync-http`, `sync/http.rs`):** 4.2 to 4.4, 4.6 to 4.8, with `handle` for the server and `client_sync`
-for the client, neither with network code. **Still proposed:** 4.5 (WebSocket, W3) and the transports (W2b, W3).
+for the client, neither with network code. **Built (W2b):** the desktop client (4.2 note). **Still proposed:** 4.5 (WebSocket, W3) and the server transports (W3).
 Lines marked *Built:* record what W2a settled that the proposal left open. The reason: a browser cannot speak iroh, so a web client needs
 a transport it can use, and an always-on peer (a small server holding a copy of the board) needs one that proxies and
 firewalls pass. The conversation from `exchange.rs` is reused; only the transport changes.
@@ -218,6 +218,13 @@ address or method is `404 not_found`.
 
 **Seed storage.** The server must keep the seed itself to check codes; it lives in the store, outside the web root.
 Anyone who can read the server's store can already read the board, so this adds no new exposure.
+
+*Built (W2b, feature `sync-http-client`, `sync/client.rs`):* the desktop keeps one server per store. The address is in
+`obsync_setting`; the token, and on the PC that claimed it (or rotated the seed) the `otpauth://` link, are in the OS
+credential store like the iroh key (a key file elsewhere), never in the SQLite store. The client takes `https://`
+addresses, and `http://` only for this PC (`localhost`, `127.0.0.1`, `[::1]`). `sync server forget` calls
+`DELETE /v1/devices/<own device>` (best effort) and drops the token and seed. The background service syncs with the
+server on the same schedule as iroh peers (after a local change, every 60 s, backoff when unreachable).
 
 ### 4.3 Sync
 

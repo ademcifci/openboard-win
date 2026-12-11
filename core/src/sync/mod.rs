@@ -21,6 +21,10 @@ use crate::error::CoreError;
 
 mod apply;
 mod changes;
+#[cfg(feature = "sync-http-client")]
+pub mod client;
+#[cfg(all(test, feature = "sync-http-client"))]
+mod client_tests;
 #[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
 pub(crate) mod exchange;
 #[cfg(feature = "sync-http")]
