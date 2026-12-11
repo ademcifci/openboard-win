@@ -761,6 +761,8 @@ public sealed partial class MainWindow
             if (!dialog.Rows.Keys.Order().SequenceEqual(catalog))
                 throw new InvalidOperationException($"Settings rows [{string.Join(",", dialog.Rows.Keys)}] do not match the search catalog [{string.Join(",", catalog)}].");
             dialog.SearchBox.Text = "dark";
+            // TextChanged is raised asynchronously: wait for the real search path to apply.
+            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length == 0; attempt++) await Task.Delay(50);
             var visible = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).ToList();
             if (!visible.SequenceEqual(["appearance"]))
                 throw new InvalidOperationException($"Settings search 'dark' showed [{string.Join(",", visible)}], expected [appearance].");
@@ -768,7 +770,9 @@ public sealed partial class MainWindow
                 || dialog.Headings["Data"].Visibility != Visibility.Collapsed
                 || dialog.Headings["Appearance"].Visibility != Visibility.Visible)
                 throw new InvalidOperationException($"Settings search left the wrong headings or status ('{dialog.SearchStatus.Text}').");
-            if (!dialog.ClearSearch() || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
+            var cleared = dialog.ClearSearch();
+            for (var attempt = 0; attempt < 40 && dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible); attempt++) await Task.Delay(50);
+            if (!cleared || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
                 || dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible) || dialog.SearchStatus.Text.Length != 0)
                 throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
         }

@@ -247,7 +247,8 @@ public sealed class AppSettingsDialog : ContentDialog
             if (e.Key == Windows.System.VirtualKey.Escape && ClearSearch()) e.Handled = true; // empty box: Esc closes the dialog as before
         };
         var search = DialogChrome.EnsureLabeled(_searchBox);
-        Opened += (_, _) =>
+        // Enqueue at Low so focus lands after ShellDialogs' Opened handler re-wraps the content (which drops focus).
+        Opened += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _searchBox.Focus(FocusState.Programmatic);
             if (focusKey is not null && _rows.TryGetValue(focusKey, out var row))
@@ -255,7 +256,7 @@ public sealed class AppSettingsDialog : ContentDialog
                 row.StartBringIntoView();
                 if (FirstControl(row) is { } target) target.Focus(FocusState.Programmatic);
             }
-        };
+        });
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
         Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
