@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 
@@ -38,6 +38,16 @@ fn json_of(value: Value) -> Result<serde_json::Value, CoreError> {
 /// Everything this store has that a store with `vector_json` lacks, with values read from the live rows.
 /// Per device, only the cells and tombstones past the other store's counter are read (index `(dev, counter)`).
 pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<String, CoreError> {
+    Ok(changes_page(conn, vector_json, usize::MAX)?.0)
+}
+
+/// `changes_since`, cut to about `limit` items (cells, orders and tombstones) when there are more; the flag says it
+/// was cut. The page is a prefix by HLC across all devices, so a parent comes before its children whichever device
+/// made them (HLC is causal) and, per device, counters and HLC rise together: the page is a prefix per device, so
+/// the receiver's vector claims only counters the page carried. A row's creation is never split (a run of one
+/// device's consecutive counters on one row stays together), so a page may run a little over `limit`. See
+/// PROTOCOL.md 4.4.
+pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -> Result<(String, bool), CoreError> {
     require_enabled(conn)?;
     let have: BTreeMap<String, i64> = serde_json::from_str(vector_json)
         .map_err(|e| CoreError::invalid(format!("The vector is not {{device: counter}}: {e}")))?;
@@ -67,6 +77,38 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
         })? {
             found.push(row?);
         }
+    }
+    let mut cut = false;
+    if found.len() + set.tombstones.len() > limit {
+        // (hlc, device, counter) is unique; a row is (table, row id).
+        let mut all: Vec<_> = found
+            .iter()
+            .map(|f| ((f.3, f.4.as_str(), f.5), (f.0.as_str(), f.1.as_str())))
+            .chain(set.tombstones.iter().map(|t| ((t.h, t.d.as_str(), t.n), (t.t.as_str(), t.r.as_str()))))
+            .collect();
+        all.sort();
+        let mut end = limit.max(1);
+        loop {
+            // Do not cut a device's run of consecutive counters inside one row: that is how a row is created, and a
+            // page with some of its cells but not all could not build it (and would be asked for again, the same).
+            let kept: BTreeMap<&str, usize> = all[..end].iter().enumerate().map(|(i, x)| (x.0.1, i)).collect();
+            let mut seen = BTreeSet::new();
+            let mut grow = end;
+            for (j, x) in all.iter().enumerate().skip(end) {
+                if seen.insert(x.0.1) && kept.get(x.0.1).is_some_and(|&i| all[i].1 == x.1 && all[i].0.2 + 1 == x.0.2) {
+                    grow = j + 1;
+                }
+            }
+            if grow == end {
+                break;
+            }
+            end = grow;
+        }
+        let top = (all[end - 1].0.0, all[end - 1].0.1.to_string(), all[end - 1].0.2);
+        cut = end < all.len();
+        let within = |h: i64, d: &str, n: i64| (h, d.to_string(), n) <= top;
+        found.retain(|f| within(f.3, &f.4, f.5));
+        set.tombstones.retain(|t| within(t.h, &t.d, t.n));
     }
     // The same order as the full scan this replaced (the cell table's key), so change sets read the same.
     found.sort_by(|x, y| (&x.0, &x.1, &x.2).cmp(&(&y.0, &y.1, &y.2)));
@@ -120,5 +162,5 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
             set.cells.push(Cell { t: t.clone(), r: r.clone(), c, v, h, d, n });
         }
     }
-    Ok(serde_json::to_string(&set).expect("a change set serializes"))
+    Ok((serde_json::to_string(&set).expect("a change set serializes"), cut))
 }

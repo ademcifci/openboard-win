@@ -91,12 +91,21 @@ fn fail(message: &str) -> i32 {
     1
 }
 
-#[cfg(feature = "sync-net")]
+/// `openboard sync http` (feature sync-http) answers one HTTP-binding request; the rest of `sync` is iroh.
 fn sync(store_path: &str, args: Vec<String>) -> i32 {
+    #[cfg(feature = "sync-http")]
+    if args.first().map(String::as_str) == Some("http") {
+        return crate::sync::http::cli(store_path);
+    }
+    sync_net(store_path, args)
+}
+
+#[cfg(feature = "sync-net")]
+fn sync_net(store_path: &str, args: Vec<String>) -> i32 {
     crate::sync::net::cli(store_path, args)
 }
 
 #[cfg(not(feature = "sync-net"))]
-fn sync(_store_path: &str, _args: Vec<String>) -> i32 {
+fn sync_net(_store_path: &str, _args: Vec<String>) -> i32 {
     fail("this build of OpenBoard has no sync (it was built without the sync-net feature).")
 }

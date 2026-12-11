@@ -20,6 +20,9 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [features]
 # Sync over iroh (sync/net.rs, `openboard sync`). Off by default: a plain build has no network code.
+# The HTTP binding of the sync protocol (sync/http.rs, `openboard sync http`): server and client logic with no network
+# code of its own. Builds for wasm too.
+sync-http = ["dep:hmac", "dep:sha1", "dep:sha2", "dep:data-encoding", "dep:subtle"]
 sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring"]
 
 [dependencies]
@@ -29,6 +32,12 @@ iroh-mdns-address-lookup = { version = "0.6", optional = true }
 tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "time", "sync", "io-util", "signal", "macros"] }
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
 # compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
+# sync-http: TOTP (RFC 6238) and token hashing.
+hmac = { version = "0.13", optional = true }
+sha1 = { version = "0.11", optional = true }
+sha2 = { version = "0.11", optional = true }
+data-encoding = { version = "2", optional = true }
+subtle = { version = "2", optional = true }
 rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -156,9 +156,11 @@ Pairing proves a code, not an identity beyond the key it creates: whoever holds 
 whole store. There is no per-board access and no revocation other than unpair. Change sets travel under QUIC's TLS and are
 not encrypted by OpenBoard beyond that.
 
-## 4. Proposed: an HTTP binding (proposed, not built)
+## 4. An HTTP binding (server and client logic built in W2a; the WebSocket and the network parts proposed)
 
-**Everything in this part is a proposal for review.** The reason: a browser cannot speak iroh, so a web client needs
+**Built (feature `sync-http`, `sync/http.rs`):** 4.2 to 4.4, 4.6 to 4.8, with `handle` for the server and `client_sync`
+for the client, neither with network code. **Still proposed:** 4.5 (WebSocket, W3) and the transports (W2b, W3).
+Lines marked *Built:* record what W2a settled that the proposal left open. The reason: a browser cannot speak iroh, so a web client needs
 a transport it can use, and an always-on peer (a small server holding a copy of the board) needs one that proxies and
 firewalls pass. The conversation from `exchange.rs` is reused; only the transport changes.
 
@@ -197,6 +199,10 @@ The browser web app is served by the server, so it needs no address; a PC enters
 - Throttle (the server has one owner, so it is server-wide): after 5 wrong codes, `429 locked` for 15 minutes; each
   further lockout doubles, up to 24 hours. A right code resets the count.
 - Reply `200` as for claim, without `totp`. A wrong code is `403 refused`.
+- *Built:* "refused for the rest of its window" is kept as the last accepted step: a code is taken only for a step
+  later than the last one that signed in (the RFC 6238 advice), and rotating resets it. A wrong setup secret on
+  `/v1/claim` counts toward the same lockout. A second sign-in by the same device id replaces its token. `now` comes
+  from the caller, so a server in a CGI or a Worker needs no clock of its own.
 
 **Tokens.** 32 random bytes, base64url, returned once. The server stores a hash, the device id and name, and when it
 was last used. Every other call sends `Authorization: Bearer <token>`; an unknown token is `401 unauthorized`.
@@ -204,6 +210,11 @@ was last used. Every other call sends `Authorization: Bearer <token>`; an unknow
 **Devices.** With a token: `GET /v1/devices` lists `{device, name, last_seen}`; `DELETE /v1/devices/<device>` signs one
 out (its next call gets `401 unpaired`). `POST /v1/totp/rotate` issues a new seed (returned as `totp`) and invalidates
 the old one, for when a phone or code was lost; devices already signed in keep their tokens.
+
+*Built:* `GET /v1/devices` replies `{"devices": [{device, name, last_seen}]}` (`last_seen` is unix seconds, the
+caller's clock); `DELETE /v1/devices/<id>` replies `{}`, or `404 not_found` for a device that is not signed in. A
+signed-out token is kept, marked, so its next call is `401 unpaired` rather than `unauthorized`. An unknown
+address or method is `404 not_found`.
 
 **Seed storage.** The server must keep the seed itself to check codes; it lives in the store, outside the web root.
 Anyone who can read the server's store can already read the board, so this adds no new exposure.
@@ -234,7 +245,12 @@ the server never echoes the client's own changes back. The exchange is two steps
 so no deadlock handling is needed.
 
 Retrying a request after a lost reply should be safe, since applying a cell with an equal or older stamp changes
-nothing; W2 must prove it with a test.
+nothing. *Built and tested* (`a_retry_after_a_lost_reply_changes_nothing`). *Built:* the request carries no `more`;
+the reply's `more` says the server cut its changes, and the client keeps its own cut to itself. The client sends
+`changes_since(the server's last vector)` (the vector of the previous reply, kept per server URL), a page at a
+time, and loops until neither its page nor the reply was cut. A `device` that is not the token's is `400`.
+The reply's `vector` is the server's full vector after applying, not the page's; the request's `vector` is the
+client's real one, which is what `apply` needs to tell a conflict from an edit made on top of another.
 
 ### 4.4 Paging
 
@@ -257,6 +273,13 @@ received a parent stamps anything it makes afterwards with a later HLC, so a par
 than its children, wherever they were made. On one device counters and HLC rise together, so every page is a prefix
 per device and the vector stays honest. `apply` is unchanged. W2 tests it with a parent made on one device and its
 child on another, split across pages; if that finds a hole, the fallback is (b).
+
+*Built (`changes_page`, `PAGE` = 1000 items; found by the first test):* a cut by HLC alone can fall between the
+cells of one row made in one go (its `present` cell and its columns are consecutive counters of one device). A
+page with only some of them cannot build the row, so nothing is recorded and the next request asks for the same
+page again: no progress. The cut therefore moves up past any run of one device's consecutive counters inside one
+row, so a page may run a little over the limit. The limit counts items, not bytes; the server refuses a body over
+8 MiB (`413`). The parent and child test passes with this and `apply` unchanged, so fallback (b) is not needed.
 
 ### 4.5 WebSocket as a notice only
 

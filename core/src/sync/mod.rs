@@ -23,6 +23,10 @@ mod apply;
 mod changes;
 #[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
 pub(crate) mod exchange;
+#[cfg(feature = "sync-http")]
+pub mod http;
+#[cfg(all(test, feature = "sync-http"))]
+mod http_tests;
 #[cfg(feature = "sync-net")]
 pub mod net;
 #[cfg(test)]
@@ -210,7 +214,9 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
         tx.execute_batch(
             "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty;
              DROP TABLE IF EXISTS obsync_self; DROP TABLE IF EXISTS obsync_device; DROP TABLE IF EXISTS obsync_peer;
-             DROP TABLE IF EXISTS obsync_name; DROP TABLE IF EXISTS obsync_setting; DROP INDEX IF EXISTS obsync_task_number;",
+             DROP TABLE IF EXISTS obsync_name; DROP TABLE IF EXISTS obsync_setting;
+             DROP TABLE IF EXISTS obsync_http_state; DROP TABLE IF EXISTS obsync_http_token; DROP TABLE IF EXISTS obsync_http_server;
+             DROP INDEX IF EXISTS obsync_task_number;",
         )?;
         Ok(())
     })

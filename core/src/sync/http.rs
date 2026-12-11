@@ -1,0 +1,583 @@
+//! The HTTP binding of sync (PROTOCOL.md section 4), server and client, with no network code: `handle` answers one
+//! request on a store, `client_sync` talks to a server through a function that moves one request. Callers bring the
+//! transport (a CGI-style `openboard sync http`, a listener, `fetch`) and the clock, so tests are deterministic.
+//!
+//! State lives in `obsync_http_*` tables made on first use, outside the numbered migrations like the other
+//! `obsync_*` tables: the setup secret's hash, the TOTP seed, lockout counters, tokens (hashes only), and what a
+//! client remembers of each server.
+
+use std::collections::BTreeMap;
+
+use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
+use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use super::changes::changes_page;
+use super::exchange::PROTOCOL;
+use super::{ChangeSet, apply, in_tx, own_device, require_enabled, vector};
+use crate::{CoreError, ProjectStore};
+
+const HTTP_SQL: &str = "
+CREATE TABLE IF NOT EXISTS obsync_http_state (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_http_server (server TEXT PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID;
+";
+
+pub(crate) const SERVER_NAME: &str = "OpenBoard server";
+const MIN_SECRET: usize = 20;
+const WRONG_BEFORE_LOCK: u64 = 5;
+const FIRST_LOCK: u64 = 15 * 60;
+const MAX_LOCK: u64 = 24 * 60 * 60;
+
+pub(crate) fn ensure(conn: &Connection) -> Result<(), CoreError> {
+    Ok(conn.execute_batch(HTTP_SQL)?)
+}
+
+fn get(conn: &Connection, k: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn.query_row("SELECT v FROM obsync_http_state WHERE k = ?1", [k], |r| r.get(0)).optional()?)
+}
+
+fn get_u64(conn: &Connection, k: &str) -> Result<u64, CoreError> {
+    Ok(get(conn, k)?.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+fn put(conn: &Connection, k: &str, v: impl ToString) -> Result<(), CoreError> {
+    conn.execute("INSERT OR REPLACE INTO obsync_http_state (k, v) VALUES (?1, ?2)", params![k, v.to_string()])?;
+    Ok(())
+}
+
+fn sha256_hex(text: &str) -> String {
+    HEXLOWER.encode(Sha256::digest(text.as_bytes()).as_slice())
+}
+
+/// `uuid` is the randomness the core already has; its version and variant bytes are left out.
+fn random(n: usize) -> Vec<u8> {
+    let mut out = vec![];
+    while out.len() < n {
+        let id = uuid::Uuid::new_v4();
+        out.extend(id.as_bytes().iter().enumerate().filter(|(i, _)| *i != 6 && *i != 8).map(|(_, b)| *b));
+    }
+    out.truncate(n);
+    out
+}
+
+/// Where this server is told its setup secret (PROTOCOL.md 4.2): the caller reads it from its config or environment.
+/// Only a hash is kept. Before the server is claimed this replaces the previous secret; after, it does nothing.
+pub fn set_setup_secret(store: &ProjectStore, secret: &str) -> Result<(), CoreError> {
+    if secret.chars().count() < MIN_SECRET {
+        return Err(CoreError::invalid(format!("The setup secret must be at least {MIN_SECRET} characters.")));
+    }
+    let conn = store.connection();
+    ensure(&conn)?;
+    if get(&conn, "claimed")?.is_none() {
+        put(&conn, "setup", sha256_hex(secret))?;
+    }
+    Ok(())
+}
+
+/// Whether a setup secret is waiting to be used.
+pub fn has_setup_secret(store: &ProjectStore) -> Result<bool, CoreError> {
+    let conn = store.connection();
+    ensure(&conn)?;
+    Ok(get(&conn, "claimed")?.is_some() || get(&conn, "setup")?.is_some())
+}
+
+/// RFC 4226 dynamic truncation of HMAC-SHA1, 6 digits, for the 30-second step number `step`.
+pub(crate) fn totp(seed: &[u8], step: u64) -> String {
+    let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(seed).expect("HMAC takes any key length");
+    mac.update(&step.to_be_bytes());
+    let h = mac.finalize().into_bytes();
+    let o = usize::from(h[19] & 15);
+    let n = u32::from_be_bytes([h[o] & 0x7f, h[o + 1], h[o + 2], h[o + 3]]);
+    format!("{:06}", n % 1_000_000)
+}
+
+/// The step `code` is right for at `now` (unix seconds, one step either side), if it is later than `used`.
+/// Every candidate is compared, in constant time.
+pub(crate) fn check_code(seed: &[u8], code: &str, now: u64, used: u64) -> Option<u64> {
+    let mut hit = None;
+    for step in (now / 30).saturating_sub(1)..=now / 30 + 1 {
+        if bool::from(totp(seed, step).as_bytes().ct_eq(code.as_bytes())) && step > used {
+            hit = Some(step);
+        }
+    }
+    hit
+}
+
+pub(crate) fn otpauth(seed: &[u8]) -> String {
+    let label: String = SERVER_NAME
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    format!(
+        "otpauth://totp/OpenBoard:{label}?secret={}&issuer=OpenBoard&algorithm=SHA1&digits=6&period=30",
+        BASE32_NOPAD.encode(seed)
+    )
+}
+
+fn seed(conn: &Connection) -> Result<Vec<u8>, CoreError> {
+    let text = get(conn, "seed")?.ok_or_else(|| CoreError::invalid("This server has no sign-in code yet."))?;
+    BASE32_NOPAD.decode(text.as_bytes()).map_err(|e| CoreError::invalid(e.to_string()))
+}
+
+/// Until when sign-in is locked, if it is at `now`.
+pub(crate) fn locked_until(conn: &Connection, now: u64) -> Result<Option<u64>, CoreError> {
+    Ok(Some(get_u64(conn, "locked_until")?).filter(|until| *until > now))
+}
+
+/// Counts a wrong code or secret. The 5th wrong in a row locks for 15 minutes, each further lock doubles, up to 24 h.
+pub(crate) fn wrong(conn: &Connection, now: u64) -> Result<(), CoreError> {
+    let fails = get_u64(conn, "fails")? + 1;
+    if fails < WRONG_BEFORE_LOCK {
+        return put(conn, "fails", fails);
+    }
+    let level = get_u64(conn, "level")? + 1;
+    put(conn, "fails", 0)?;
+    put(conn, "level", level)?;
+    put(conn, "locked_until", now + (FIRST_LOCK << (level - 1).min(7)).min(MAX_LOCK))
+}
+
+pub(crate) fn right(conn: &Connection) -> Result<(), CoreError> {
+    put(conn, "fails", 0)?;
+    put(conn, "level", 0)
+}
+
+/// A new token for `device` (replacing its old ones). 32 random bytes, base64url; only the hash is stored.
+pub(crate) fn issue(conn: &Connection, device: &str, name: &str, now: u64) -> Result<String, CoreError> {
+    let token = BASE64URL_NOPAD.encode(&random(32));
+    conn.execute("DELETE FROM obsync_http_token WHERE device = ?1", [device])?;
+    conn.execute(
+        "INSERT INTO obsync_http_token (hash, device, name, last_seen) VALUES (?1, ?2, ?3, ?4)",
+        params![sha256_hex(&token), device, name, now.cast_signed()],
+    )?;
+    Ok(token)
+}
+
+/// One request as the transport saw it: `bearer` is the token from `Authorization: Bearer <token>`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub bearer: Option<String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// What to send back: the status and the JSON body.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+/// The largest request body answered (PROTOCOL.md 4.7); a page is far below it.
+const MAX_BODY: usize = 8 << 20;
+/// Items in one sync page, about 1 to 2 MiB of JSON for ordinary cards.
+// shortcut: counts items, not bytes, so a page of very long notes can be big; cut by size when that is seen.
+pub(crate) const PAGE: usize = 1000;
+
+struct Fail {
+    status: u16,
+    code: &'static str,
+    message: String,
+    extra: Option<(&'static str, Value)>,
+}
+
+fn fail(status: u16, code: &'static str, message: impl Into<String>) -> Fail {
+    Fail { status, code, message: message.into(), extra: None }
+}
+
+impl From<CoreError> for Fail {
+    fn from(e: CoreError) -> Self {
+        match e {
+            CoreError::InvalidInput { message } => fail(400, "bad_request", message),
+            e => fail(500, "server", e.to_string()),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Fail {
+    fn from(e: rusqlite::Error) -> Self {
+        CoreError::from(e).into()
+    }
+}
+
+fn parse<T: DeserializeOwned>(body: &str) -> Result<T, Fail> {
+    serde_json::from_str(body).map_err(|e| fail(400, "bad_request", format!("The request was not understood: {e}")))
+}
+
+fn locked(now: u64, until: u64) -> Fail {
+    let mut f =
+        fail(429, "locked", format!("Too many wrong codes. Try again in {} minutes.", (until - now).div_ceil(60)));
+    f.extra = Some(("until", until.into()));
+    f
+}
+
+/// Answers one request on `store` (a store with sync turned on). `now` is unix seconds.
+pub fn handle(store: &ProjectStore, now: u64, req: &Request) -> Response {
+    handle_with(store, now, req, PAGE)
+}
+
+pub(crate) fn handle_with(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Response {
+    match route(store, now, req, page) {
+        Ok(body) => Response { status: 200, body },
+        Err(f) => {
+            let mut v = json!({ "error": { "code": f.code, "message": f.message } });
+            if let Some((k, x)) = f.extra {
+                v[k] = x;
+            }
+            Response { status: f.status, body: v.to_string() }
+        }
+    }
+}
+
+fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<String, Fail> {
+    if req.body.len() > MAX_BODY {
+        return Err(fail(413, "too_large", "The request is too big."));
+    }
+    let conn = store.connection();
+    require_enabled(&conn).map_err(|e| fail(500, "server", e.to_string()))?;
+    ensure(&conn)?;
+    let (method, path) = (req.method.as_str(), req.path.split('?').next().unwrap_or_default());
+    match (method, path) {
+        ("POST", "/v1/claim") => return claim(&conn, now, &req.body),
+        ("POST", "/v1/login") => return login(&conn, now, &req.body),
+        ("GET", "/v1/devices") | ("POST", "/v1/totp/rotate" | "/v1/sync") => {}
+        ("DELETE", p) if p.starts_with("/v1/devices/") => {}
+        _ => return Err(fail(404, "not_found", "There is nothing at that address.")),
+    }
+    let me = auth(&conn, req.bearer.as_deref(), now)?;
+    match (method, path) {
+        ("GET", _) => {
+            let mut statement = conn.prepare(
+                "SELECT device, name, last_seen FROM obsync_http_token WHERE revoked = 0 ORDER BY name, device",
+            )?;
+            let devices = statement
+                .query_map([], |r| {
+                    Ok(json!({ "device": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)? }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({ "devices": devices }).to_string())
+        }
+        ("DELETE", p) => {
+            let gone = conn.execute(
+                "UPDATE obsync_http_token SET revoked = 1 WHERE device = ?1 AND revoked = 0",
+                [&p["/v1/devices/".len()..]],
+            )?;
+            if gone == 0 {
+                Err(fail(404, "not_found", "No device with that id is signed in."))
+            } else {
+                Ok("{}".into())
+            }
+        }
+        ("POST", "/v1/totp/rotate") => {
+            let seed = random(20);
+            put(&conn, "seed", BASE32_NOPAD.encode(&seed))?;
+            put(&conn, "used_step", 0)?;
+            Ok(json!({ "totp": otpauth(&seed) }).to_string())
+        }
+        _ => sync(&conn, &me, &req.body, page),
+    }
+}
+
+fn auth(conn: &Connection, bearer: Option<&str>, now: u64) -> Result<String, Fail> {
+    let hash = sha256_hex(bearer.unwrap_or_default());
+    let row: Option<(String, bool)> = conn
+        .query_row("SELECT device, revoked FROM obsync_http_token WHERE hash = ?1", [&hash], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    match row {
+        None => Err(fail(401, "unauthorized", "Sign in again.")),
+        Some((_, true)) => Err(fail(401, "unpaired", "The other device has unpaired this one.")),
+        Some((device, false)) => {
+            conn.execute(
+                "UPDATE obsync_http_token SET last_seen = ?2 WHERE hash = ?1",
+                params![hash, now.cast_signed()],
+            )?;
+            Ok(device)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    #[serde(default)]
+    secret: String,
+    #[serde(default)]
+    code: String,
+    name: String,
+    device: String,
+}
+
+fn sign_in(body: &str) -> Result<SignIn, Fail> {
+    let b: SignIn = parse(body)?;
+    if b.device.trim().is_empty() || b.name.trim().is_empty() {
+        return Err(fail(400, "bad_request", "A device id and a name are needed."));
+    }
+    Ok(b)
+}
+
+/// Runs `f` as one transaction whose `Err(Fail)` still commits (a wrong code must count).
+fn decide(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<Result<String, Fail>, CoreError>,
+) -> Result<String, Fail> {
+    in_tx(conn, |tx| f(tx))?
+}
+
+fn claim(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+    let b = sign_in(body)?;
+    decide(conn, |tx| {
+        if get(tx, "claimed")?.is_some() {
+            return Ok(Err(fail(403, "refused", "This server is already set up.")));
+        }
+        if let Some(until) = locked_until(tx, now)? {
+            return Ok(Err(locked(now, until)));
+        }
+        let want = get(tx, "setup")?.unwrap_or_default();
+        if want.is_empty() || !bool::from(want.as_bytes().ct_eq(sha256_hex(&b.secret).as_bytes())) {
+            wrong(tx, now)?;
+            return Ok(Err(fail(403, "refused", "That setup secret is not right.")));
+        }
+        right(tx)?;
+        let seed = random(20);
+        put(tx, "seed", BASE32_NOPAD.encode(&seed))?;
+        put(tx, "used_step", 0)?;
+        put(tx, "claimed", 1)?;
+        tx.execute("DELETE FROM obsync_http_state WHERE k = 'setup'", [])?;
+        let token = issue(tx, &b.device, &b.name, now)?;
+        Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)?, "totp": otpauth(&seed) })
+            .to_string()))
+    })
+}
+
+fn login(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+    let b = sign_in(body)?;
+    decide(conn, |tx| {
+        if get(tx, "claimed")?.is_none() {
+            return Ok(Err(fail(403, "refused", "This server has not been set up yet.")));
+        }
+        if let Some(until) = locked_until(tx, now)? {
+            return Ok(Err(locked(now, until)));
+        }
+        let Some(step) = check_code(&seed(tx)?, &b.code, now, get_u64(tx, "used_step")?) else {
+            wrong(tx, now)?;
+            return Ok(Err(fail(403, "refused", "That code is not right.")));
+        };
+        right(tx)?;
+        put(tx, "used_step", step)?;
+        let token = issue(tx, &b.device, &b.name, now)?;
+        Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)? }).to_string()))
+    })
+}
+
+#[derive(Deserialize)]
+struct SyncBody {
+    device: String,
+    vector: BTreeMap<String, i64>,
+    changes: ChangeSet,
+}
+
+/// PROTOCOL.md 4.3: the reply is computed from the client's vector before its changes are applied.
+fn sync(conn: &Connection, me: &str, body: &str, page: usize) -> Result<String, Fail> {
+    let v: Value = parse(body)?;
+    if v["protocol"] != json!(PROTOCOL) {
+        let mut f = fail(
+            409,
+            "protocol",
+            format!(
+                "The server speaks sync protocol {PROTOCOL}, this device speaks {}. Update OpenBoard on both sides.",
+                v["protocol"]
+            ),
+        );
+        f.extra = Some(("protocol", PROTOCOL.into()));
+        return Err(f);
+    }
+    let b: SyncBody = serde_json::from_value(v).map_err(|e| fail(400, "bad_request", e.to_string()))?;
+    if b.device != me {
+        return Err(fail(400, "bad_request", "The device id is not the one this sign-in belongs to."));
+    }
+    let (changes, more) = changes_page(conn, &json!(b.vector).to_string(), page)?;
+    apply(conn, &serde_json::to_string(&b.changes).expect("a change set serializes"))?;
+    Ok(format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?))
+}
+
+/// `openboard sync http`: one request as JSON on stdin (`{"method", "path", "bearer", "body"}`, body a string), the
+/// response as JSON on stdout (`{"status", "body"}`), for `sync.php` and tests. Turns sync on for a new store. The setup
+/// secret is `OPENBOARD_SETUP_SECRET`; with none set and none stored, one is generated and printed to stderr once.
+pub(crate) fn cli(store_path: &str) -> i32 {
+    let run = || -> Result<Response, CoreError> {
+        let store = ProjectStore::open(store_path.to_string())?;
+        let mut input = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+        let secret = std::env::var("OPENBOARD_SETUP_SECRET").ok().filter(|s| !s.is_empty());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        run_one(&store, secret, &input, now)
+    };
+    match run() {
+        Ok(response) => {
+            println!("{}", serde_json::to_string(&response).expect("a response serializes"));
+            0
+        }
+        Err(e) => {
+            eprintln!("openboard: {e}");
+            1
+        }
+    }
+}
+
+pub(crate) fn run_one(
+    store: &ProjectStore,
+    secret: Option<String>,
+    input: &str,
+    now: u64,
+) -> Result<Response, CoreError> {
+    let req: Request = serde_json::from_str(input).map_err(|e| {
+        CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}"))
+    })?;
+    if own_device(&store.connection())?.is_none() {
+        store.sync_enable(uuid::Uuid::new_v4().to_string())?;
+    }
+    match secret {
+        Some(secret) => set_setup_secret(store, &secret)?,
+        None if !has_setup_secret(store)? => {
+            let secret = BASE32_NOPAD.encode(&random(20));
+            set_setup_secret(store, &secret)?;
+            eprintln!(
+                "openboard: this server has no setup secret yet. Use this one to claim it (shown once): {secret}"
+            );
+        }
+        None => {}
+    }
+    Ok(handle(store, now, &req))
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    protocol: u32,
+    vector: BTreeMap<String, i64>,
+    changes: ChangeSet,
+    #[serde(default)]
+    more: bool,
+}
+
+/// More round trips than this means the server is not taking what is sent (a page it cannot apply, sent again).
+const MAX_ROUNDS: usize = 10_000;
+
+/// Syncs `store` with the server at `server` (only a key for what is remembered), signed in with `token`.
+/// `send` moves one request and returns the reply (`Err` when it never arrived: nothing changes, call again).
+/// The server's last vector is kept per `server`, so only what it lacks is sent, a page at a time; the loop ends
+/// when neither side says `more`. The same function serves the desktop, the CLI and (through `fetch`) the browser.
+pub fn client_sync(
+    store: &ProjectStore,
+    server: &str,
+    token: &str,
+    send: impl FnMut(Request) -> Result<Response, CoreError>,
+) -> Result<(), CoreError> {
+    client_sync_with(store, server, token, send, PAGE)
+}
+
+pub(crate) fn client_sync_with(
+    store: &ProjectStore,
+    server: &str,
+    token: &str,
+    mut send: impl FnMut(Request) -> Result<Response, CoreError>,
+    page: usize,
+) -> Result<(), CoreError> {
+    let (device, mut theirs) = {
+        let conn = store.connection();
+        require_enabled(&conn)?;
+        ensure(&conn)?;
+        let theirs = conn
+            .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
+            .optional()?;
+        (own_device(&conn)?.unwrap_or_default(), theirs.unwrap_or_else(|| "{}".to_string()))
+    };
+    for _ in 0..MAX_ROUNDS {
+        let (changes, more, mine) = {
+            let conn = store.connection();
+            let (changes, more) = changes_page(&conn, &theirs, page)?;
+            (changes, more, vector(&conn)?)
+        };
+        let body =
+            format!(r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#, json!(device));
+        let sent = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(token.into()), body };
+        let r = send(sent)?;
+        if r.status != 200 {
+            let message = serde_json::from_str::<Value>(&r.body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
+            return Err(CoreError::invalid(message.unwrap_or_else(|| format!("The server answered {}.", r.status))));
+        }
+        let reply: Reply = serde_json::from_str(&r.body).map_err(|e| {
+            CoreError::invalid(format!("The server sent something this version does not understand: {e}"))
+        })?;
+        if reply.protocol != PROTOCOL {
+            return Err(CoreError::invalid(format!(
+                "The server speaks sync protocol {}, this one speaks {PROTOCOL}. Update OpenBoard on both sides.",
+                reply.protocol
+            )));
+        }
+        let conn = store.connection();
+        apply(&conn, &serde_json::to_string(&reply.changes).expect("a change set serializes"))?;
+        theirs = json!(reply.vector).to_string();
+        conn.execute(
+            "INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)",
+            params![server, theirs],
+        )?;
+        if !more && !reply.more {
+            return Ok(());
+        }
+    }
+    Err(CoreError::invalid("The server did not finish taking the changes. Try again later."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rfc_6238_sha1_vectors() {
+        let seed = b"12345678901234567890";
+        // The RFC's 8-digit values, last 6 digits.
+        for (t, code) in [
+            (59, "287082"),
+            (1_111_111_109, "081804"),
+            (1_111_111_111, "050471"),
+            (1_234_567_890, "005924"),
+            (2_000_000_000, "279037"),
+            (20_000_000_000, "353130"),
+        ] {
+            assert_eq!(totp(seed, t / 30), code, "T = {t}");
+        }
+    }
+
+    #[test]
+    fn a_code_is_taken_one_step_either_side_and_only_once() {
+        let seed = b"12345678901234567890";
+        let code = totp(seed, 100);
+        assert_eq!(check_code(seed, &code, 3000, 0), Some(100));
+        assert_eq!(check_code(seed, &code, 3000 - 30, 0), Some(100));
+        assert_eq!(check_code(seed, &code, 3000 + 59, 0), Some(100));
+        assert_eq!(check_code(seed, &code, 3000 + 60, 0), None);
+        assert_eq!(check_code(seed, &code, 3000, 100), None);
+        assert_eq!(check_code(seed, "12345", 3000, 0), None);
+    }
+
+    #[test]
+    fn random_tokens_differ_and_the_uri_names_the_seed() {
+        assert_ne!(random(32), random(32));
+        assert_eq!(random(32).len(), 32);
+        let uri = otpauth(b"12345678901234567890");
+        assert!(
+            uri.starts_with("otpauth://totp/OpenBoard:OpenBoard%20server?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&")
+        );
+    }
+}

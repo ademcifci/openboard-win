@@ -20,6 +20,8 @@ pub use model::{
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
+#[cfg(feature = "sync-http")]
+pub use sync::http as sync_http;
 #[cfg(feature = "sync-net")]
 pub use sync::net::{Options as SyncOptions, SyncService};
 pub use transfer::{ImportMode, ImportSummary};

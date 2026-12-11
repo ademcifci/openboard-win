@@ -1,0 +1,369 @@
+use serde_json::{Value, json};
+
+use super::http::{Request, check_code, client_sync_with, handle, handle_with, run_one, set_setup_secret, totp};
+use super::tests::{Cleanup, dump, fresh_path, open, peer, tick};
+use crate::ProjectStore;
+use std::sync::Arc;
+
+const SECRET: &str = "correct horse battery staple";
+const NOW: u64 = 1_800_000_000; // a multiple of 30
+
+fn call(s: &ProjectStore, now: u64, method: &str, path: &str, bearer: Option<&str>, body: Value) -> (u16, Value) {
+    let r = handle(
+        s,
+        now,
+        &Request { method: method.into(), path: path.into(), bearer: bearer.map(Into::into), body: body.to_string() },
+    );
+    (r.status, serde_json::from_str(&r.body).unwrap())
+}
+
+fn server() -> (Arc<ProjectStore>, Cleanup) {
+    let (s, f) = peer("s");
+    set_setup_secret(&s, SECRET).unwrap();
+    (s, f)
+}
+
+fn seed(s: &ProjectStore) -> Vec<u8> {
+    let text: String =
+        s.connection().query_row("SELECT v FROM obsync_http_state WHERE k = 'seed'", [], |r| r.get(0)).unwrap();
+    data_encoding::BASE32_NOPAD.decode(text.as_bytes()).unwrap()
+}
+
+fn code(s: &ProjectStore, now: u64) -> String {
+    totp(&seed(s), now / 30)
+}
+
+fn login(s: &ProjectStore, now: u64, code: &str, device: &str) -> (u16, Value) {
+    call(s, now, "POST", "/v1/login", None, json!({ "code": code, "name": device, "device": device }))
+}
+
+fn claimed(s: &ProjectStore, device: &str) -> String {
+    let (status, v) =
+        call(s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": device, "device": device }));
+    assert_eq!(status, 200, "{v}");
+    v["token"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn the_setup_secret_claims_once_then_it_is_refused() {
+    let (s, _f) = server();
+    let (status, v) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": "x".repeat(30), "name": "pc", "device": "a" }));
+    assert_eq!((status, v["error"]["code"].as_str()), (403, Some("refused")));
+    let (status, v) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "PC", "device": "a" }));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["device"], "s");
+    assert!(v["totp"].as_str().unwrap().starts_with("otpauth://totp/OpenBoard:"));
+    let token = v["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 43); // 32 bytes, base64url
+    let (status, v) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "PC", "device": "b" }));
+    assert_eq!((status, v["error"]["code"].as_str()), (403, Some("refused")));
+    // Only a hash of the token is kept.
+    let kept: String =
+        s.connection().query_row("SELECT group_concat(hash) FROM obsync_http_token", [], |r| r.get(0)).unwrap();
+    assert!(!kept.contains(&token));
+}
+
+#[test]
+fn a_short_setup_secret_and_an_unset_one_get_nowhere() {
+    let (s, _f) = peer("s");
+    assert!(set_setup_secret(&s, "short").is_err());
+    let (status, _) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "pc", "device": "a" }));
+    assert_eq!(status, 403);
+    let (status, v) = call(&s, NOW, "POST", "/v1/sync", None, json!({}));
+    assert_eq!((status, v["error"]["code"].as_str()), (401, Some("unauthorized")));
+}
+
+#[test]
+fn login_takes_a_right_code_refuses_a_wrong_one_and_a_replayed_one() {
+    let (s, _f) = server();
+    claimed(&s, "a");
+    let (status, v) = login(&s, NOW + 30, "000000", "b");
+    assert_eq!((status, v["error"]["code"].as_str()), (403, Some("refused")));
+    let now = NOW + 60;
+    let c = code(&s, now);
+    let (status, v) = login(&s, now, &c, "b");
+    assert_eq!(status, 200, "{v}");
+    assert!(v.get("totp").is_none());
+    let (status, _) = login(&s, now + 1, &c, "c");
+    assert_eq!(status, 403, "a code works once");
+    let (status, _) = login(&s, now + 30, &code(&s, now + 30), "c");
+    assert_eq!(status, 200);
+    // The code of the step before, still inside the window, is no use after a later one signed in.
+    let (status, _) = login(&s, now + 30, &totp(&seed(&s), now / 30), "d");
+    assert_eq!(status, 403);
+}
+
+#[test]
+fn five_wrong_codes_lock_for_15_minutes_then_30_and_a_right_code_resets() {
+    let (s, _f) = server();
+    claimed(&s, "a");
+    let mut now = NOW + 60;
+    let wrong_five = |now: u64| {
+        for _ in 0..5 {
+            assert_eq!(login(&s, now, "000000", "x").0, 403);
+        }
+    };
+    wrong_five(now);
+    let (status, v) = login(&s, now, &code(&s, now), "x");
+    assert_eq!((status, v["error"]["code"].as_str(), v["until"].as_u64()), (429, Some("locked"), Some(now + 900)));
+    now += 899;
+    assert_eq!(login(&s, now, &code(&s, now), "x").0, 429, "a right code does not open a lock");
+    now += 1;
+    wrong_five(now);
+    assert_eq!(login(&s, now, "000000", "x").1["until"].as_u64(), Some(now + 1800));
+    now += 1800;
+    assert_eq!(login(&s, now, &code(&s, now), "x").0, 200);
+    wrong_five(now); // the right code reset the count and the doubling
+    assert_eq!(login(&s, now, "000000", "x").1["until"].as_u64(), Some(now + 900));
+    // Doubling stops at 24 hours.
+    for _ in 0..9 {
+        now += 86_400;
+        wrong_five(now);
+    }
+    let until = login(&s, now, "000000", "x").1["until"].as_u64().unwrap();
+    assert_eq!(until, now + 86_400);
+}
+
+#[test]
+fn signing_out_a_device_gives_unpaired_and_the_others_carry_on() {
+    let (s, _f) = server();
+    let a = claimed(&s, "a");
+    let now = NOW + 60;
+    let b = login(&s, now, &code(&s, now), "b").1["token"].as_str().unwrap().to_string();
+    let (status, v) = call(&s, now, "GET", "/v1/devices", Some(&a), json!({}));
+    assert_eq!(status, 200);
+    assert_eq!(v["devices"].as_array().unwrap().len(), 2);
+    assert_eq!(call(&s, now, "DELETE", "/v1/devices/b", Some(&a), json!({})).0, 200);
+    let (status, v) = call(&s, now, "GET", "/v1/devices", Some(&b), json!({}));
+    assert_eq!((status, v["error"]["code"].as_str()), (401, Some("unpaired")));
+    let (status, v) = call(&s, now, "GET", "/v1/devices", Some(&a), json!({}));
+    assert_eq!((status, v["devices"].as_array().unwrap().len()), (200, 1));
+    assert_eq!(call(&s, now, "DELETE", "/v1/devices/b", Some(&a), json!({})).0, 404);
+    // A device may sign itself out, and sign in again with a code.
+    assert_eq!(call(&s, now, "DELETE", "/v1/devices/a", Some(&a), json!({})).0, 200);
+    assert_eq!(call(&s, now, "GET", "/v1/devices", Some(&a), json!({})).1["error"]["code"], "unpaired");
+    let now = now + 30;
+    assert_eq!(login(&s, now, &code(&s, now), "a").0, 200);
+}
+
+#[test]
+fn rotating_the_code_keeps_tokens_and_drops_the_old_seed() {
+    let (s, _f) = server();
+    let a = claimed(&s, "a");
+    let old = seed(&s);
+    let (status, v) = call(&s, NOW, "POST", "/v1/totp/rotate", Some(&a), json!({}));
+    assert_eq!(status, 200);
+    assert!(v["totp"].as_str().unwrap().contains("secret="));
+    assert_ne!(old, seed(&s));
+    assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some(&a), json!({})).0, 200);
+    let now = NOW + 60;
+    assert_eq!(login(&s, now, &totp(&old, now / 30), "b").0, 403);
+    assert_eq!(login(&s, now, &code(&s, now), "b").0, 200);
+    assert!(check_code(&seed(&s), &code(&s, now), now, 0).is_some());
+}
+
+#[test]
+fn errors_use_the_documented_statuses() {
+    let (s, _f) = server();
+    let a = claimed(&s, "a");
+    let sync = |body: Value| call(&s, NOW, "POST", "/v1/sync", Some(&a), body);
+    let (status, v) = sync(json!({ "protocol": 2, "device": "a", "vector": {}, "changes": {} }));
+    assert_eq!((status, v["error"]["code"].as_str(), v["protocol"].as_u64()), (409, Some("protocol"), Some(1)));
+    assert!(v["error"]["message"].as_str().unwrap().contains("Update OpenBoard"));
+    assert_eq!(sync(json!({ "protocol": 1, "device": "a" })).0, 400);
+    let empty = json!({ "vector": {}, "cells": [], "orders": [], "tombstones": [] });
+    let (status, v) = sync(json!({ "protocol": 1, "device": "b", "vector": {}, "changes": empty }));
+    assert_eq!((status, v["error"]["code"].as_str()), (400, Some("bad_request")));
+    let (status, v) = sync(json!({ "protocol": 1, "device": "a", "vector": {}, "changes": empty }));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(call(&s, NOW, "GET", "/v1/sync", Some(&a), json!({})).0, 404);
+    assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
+    assert_eq!(call(&s, NOW, "POST", "/v1/claim", None, json!("not an object")).0, 400);
+    let big =
+        Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20) };
+    assert_eq!(handle(&s, NOW, &big).status, 413);
+}
+
+/// A client signed in to `s` as the device it is. Device ids must match the store's, so `b` and `c` log in by code.
+fn signed_in(s: &ProjectStore, device: &str, now: u64) -> String {
+    let (status, v) = login(s, now, &code(s, now), device);
+    assert_eq!(status, 200, "{v}");
+    v["token"].as_str().unwrap().to_string()
+}
+
+/// One client sync through `handle_with` only; returns the number of requests it took.
+fn sync_via(client: &ProjectStore, s: &ProjectStore, token: &str, page: usize) -> usize {
+    let mut requests = 0;
+    client_sync_with(
+        client,
+        "http://server.test",
+        token,
+        |req| {
+            requests += 1;
+            Ok(handle_with(s, NOW, &req, page))
+        },
+        page,
+    )
+    .unwrap();
+    requests
+}
+
+fn count_tasks(s: &ProjectStore) -> i64 {
+    s.connection().query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn two_clients_and_a_server_converge_through_handle_only() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("From a".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    a.create_task(lane, "task from a".into(), false).unwrap();
+    tick();
+    let q = b.create_project("From b".into()).unwrap();
+    let lane = b.lanes(q.id.clone()).unwrap()[0].id.clone();
+    b.create_task(lane, "task from b".into(), false).unwrap();
+    for (c, t) in [(&a, &ta), (&b, &tb), (&a, &ta)] {
+        sync_via(c, &s, t, 1000);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+    assert!(dump(&s).iter().any(|l| l.contains("task from a")) && dump(&s).iter().any(|l| l.contains("task from b")));
+    // A second round with edits on both sides, one on the same card.
+
+    tick();
+    retitle(&a, &p.id, "renamed on a");
+    tick();
+    retitle(&b, &p.id, "renamed on b");
+    for (c, t) in [(&a, &ta), (&b, &tb), (&a, &ta), (&b, &tb)] {
+        sync_via(c, &s, t, 1000);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+    // Nothing left to say: one request each way.
+    assert_eq!(sync_via(&a, &s, &ta, 1000), 1);
+}
+
+#[test]
+fn a_retry_after_a_lost_reply_changes_nothing() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("Lossy".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    a.create_task(lane, "once".into(), false).unwrap();
+    let before = count_tasks(&s);
+    let lost = client_sync_with(
+        &a,
+        "http://server.test",
+        &ta,
+        |req| {
+            handle_with(&s, NOW, &req, 1000); // the server took it, the reply never came back
+            Err(crate::CoreError::invalid("The connection dropped."))
+        },
+        1000,
+    );
+    assert!(lost.is_err());
+    let after_first = dump(&s);
+    assert_eq!(count_tasks(&s), before + 1);
+    sync_via(&a, &s, &ta, 1000);
+    assert_eq!(dump(&s), after_first);
+    assert_eq!(count_tasks(&s), before + 1);
+    sync_via(&b, &s, &tb, 1000);
+    assert_eq!(dump(&b), dump(&s));
+    assert_eq!(dump(&a), dump(&s));
+}
+
+#[test]
+fn a_parent_from_one_device_and_its_child_from_another_split_across_pages_converge() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let (c, _fc) = peer("c");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let tc = signed_in(&s, "c", NOW + 90);
+    let p = a.create_project("Parent".into()).unwrap();
+    sync_via(&a, &s, &ta, 4);
+    tick();
+    sync_via(&b, &s, &tb, 4);
+    let lane = b.lanes(p.id.clone()).unwrap()[0].id.clone();
+    for n in 0..3 {
+        tick();
+        b.create_task(lane.clone(), format!("child {n}"), false).unwrap();
+    }
+    sync_via(&b, &s, &tb, 4);
+    let requests = sync_via(&c, &s, &tc, 4);
+    assert!(requests > 3, "{requests}");
+    assert_eq!(dump(&c), dump(&s));
+    for (cl, t) in [(&a, &ta), (&b, &tb), (&c, &tc)] {
+        sync_via(cl, &s, t, 4);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+}
+
+#[test]
+fn a_big_store_syncs_in_many_pages() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("Big".into()).unwrap();
+    let lanes = a.lanes(p.id.clone()).unwrap();
+    for n in 0..150 {
+        let t = a.create_task(lanes[n % 3].id.clone(), format!("card {n}"), false).unwrap();
+        let mut t = t;
+        t.title = format!("card {n} edited");
+        a.update_task(t).unwrap();
+    }
+    let up = sync_via(&a, &s, &ta, 40);
+    assert!(up > 20, "{up}");
+    assert_eq!(dump(&s), dump(&a));
+    let down = sync_via(&b, &s, &tb, 40);
+    assert!(down > 20, "{down}");
+    assert_eq!(dump(&b), dump(&a));
+    assert_eq!(count_tasks(&b), count_tasks(&a));
+}
+
+#[test]
+fn the_cli_turns_sync_on_answers_a_request_and_generates_a_secret_once() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    let claim = |secret: &str| {
+        let body = json!({ "secret": secret, "name": "PC", "device": "a" }).to_string();
+        json!({ "method": "POST", "path": "/v1/claim", "body": body }).to_string()
+    };
+    let stored = || -> String {
+        s.connection().query_row("SELECT v FROM obsync_http_state WHERE k = 'setup'", [], |r| r.get(0)).unwrap()
+    };
+    // No secret anywhere: one is generated and stored, so a guess is refused (and the answer is still JSON).
+    let r = run_one(&s, None, &claim("guess guess guess guess guess"), NOW).unwrap();
+    assert_eq!(r.status, 403);
+    let first = stored();
+    run_one(&s, None, &claim("guess guess guess guess guess"), NOW).unwrap();
+    assert_eq!(first, stored());
+    // The environment's secret replaces it and claims.
+    let r = run_one(&s, Some(SECRET.into()), &claim(SECRET), NOW).unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(serde_json::from_str::<Value>(&r.body).unwrap()["token"].is_string());
+    assert_eq!(run_one(&s, Some(SECRET.into()), &claim(SECRET), NOW).unwrap().status, 403);
+    assert!(run_one(&s, None, "not json", NOW).is_err());
+}
+
+fn retitle(s: &ProjectStore, project: &str, title: &str) {
+    let mut t = s.tasks(project.to_string()).unwrap()[0].clone();
+    t.title = title.into();
+    s.update_task(t).unwrap();
+}
