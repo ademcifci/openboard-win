@@ -25,7 +25,8 @@ internal static class DialogChrome
     internal static void StyleField(TextBox box, ElementTheme theme)
     {
         ApplyControlTheme(box, theme);
-        if (Application.Current.Resources.TryGetValue("OpenBoardFieldStyle", out var style))
+        if (Application.Current.Resources.TryGetValue("OpenBoardFieldStyle", out var style)
+            && !ReferenceEquals(box.Style, style)) // re-assigning a style re-templates the box and drops focus (ShellDialogs re-applies in Opened)
         {
             box.Style = (Style)style;
         }
@@ -67,7 +68,7 @@ internal static class DialogChrome
         ApplyControlTheme(box, theme);
         if (Application.Current.Resources.TryGetValue("OpenBoardFieldComboStyle", out var style))
         {
-            box.Style = (Style)style;
+            if (!ReferenceEquals(box.Style, style)) box.Style = (Style)style; // re-templating drops focus (see StyleField)
             box.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
 
@@ -95,7 +96,7 @@ internal static class DialogChrome
 
     private static void ApplyControlTheme(Control control, ElementTheme theme)
     {
-        control.RequestedTheme = theme;
+        if (control.RequestedTheme != theme) control.RequestedTheme = theme; // same-value re-set can re-template and drop focus
     }
 
     /// <summary>Replaces WinUI Header (poor contrast on mixed themes) with an explicit label.</summary>
@@ -173,7 +174,7 @@ internal static class DialogChrome
             var itemForeground = ObTheme.Brush(ObTheme.PageText(theme));
             foreach (var item in comboBox.Items.OfType<ComboBoxItem>())
             {
-                item.RequestedTheme = theme;
+                ApplyControlTheme(item, theme);
                 item.Foreground = itemForeground;
             }
         }
@@ -192,24 +193,24 @@ internal static class DialogChrome
         }
         else if (root is CheckBox checkBox)
         {
-            checkBox.RequestedTheme = theme;
+            ApplyControlTheme(checkBox, theme);
             checkBox.Foreground = ObTheme.Brush(ObTheme.PageText(theme));
         }
         else if (root is ComboBoxItem comboBoxItem)
         {
-            comboBoxItem.RequestedTheme = theme;
+            ApplyControlTheme(comboBoxItem, theme);
             comboBoxItem.Foreground = ObTheme.Brush(ObTheme.PageText(theme));
         }
         else if (root is ListView listView)
         {
-            listView.RequestedTheme = theme;
+            ApplyControlTheme(listView, theme);
             listView.BorderBrush = ObTheme.Brush(ObTheme.Divider(theme));
             listView.Background = ObTheme.Brush(ObTheme.DialogFieldFill(theme));
             listView.Foreground = ObTheme.Brush(ObTheme.PageText(theme));
         }
         else if (root is Control control)
         {
-            control.RequestedTheme = theme;
+            ApplyControlTheme(control, theme);
         }
 
         var count = VisualTreeHelper.GetChildrenCount(root);
@@ -248,6 +249,21 @@ internal static class DialogChrome
         };
 
     internal static TextBlock Hint(string text) => Hint(text, Theme);
+
+    /// <summary>An empty polite status line. WinUI announces nothing unless the peer raises LiveRegionChanged after the text changes.</summary>
+    internal static TextBlock LiveHint()
+    {
+        var t = Hint(string.Empty);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(t, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        t.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+        {
+            if (t.Text.Length == 0) return;
+            (Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(t)
+                ?? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(t))
+                .RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        });
+        return t;
+    }
 
     internal static TextBlock Hint(string text, ElementTheme theme) =>
         new()

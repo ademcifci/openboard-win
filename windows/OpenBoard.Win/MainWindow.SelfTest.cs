@@ -125,7 +125,7 @@ public sealed partial class MainWindow
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
-                    var settingsResult = await CheckSidebarPreferenceAsync();
+                    var settingsResult = await CheckSidebarPreferenceAsync() + " " + await CheckSettingsSearchAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
                     var focusVisualResult = await CheckFocusVisualsAsync();
                     var dirtyNavResult = await CheckDirtyInspectorNavAsync();
@@ -744,6 +744,40 @@ public sealed partial class MainWindow
         if (!AppPreferences.ShowSidebarModulesAndLabels || !HasSection("Modules") || !HasSection("Labels"))
             throw new InvalidOperationException("Sidebar preference did not restore modules and labels.");
         return "Settings: sidebar modules and labels can be hidden and restored.";
+    }
+
+    private async Task<string> CheckSettingsSearchAsync()
+    {
+        var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+        var opened = new TaskCompletionSource();
+        dialog.Opened += (_, _) => opened.TrySetResult();
+        var showing = ShellDialogs.ShowAsync(dialog);
+        if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
+            throw new InvalidOperationException("Settings dialog did not open.");
+        try
+        {
+            await Task.Delay(300);
+            var catalog = OpenBoard.Shell.SettingsCatalog.Entries.Select(entry => entry.Key).Order().ToList();
+            if (!dialog.Rows.Keys.Order().SequenceEqual(catalog))
+                throw new InvalidOperationException($"Settings rows [{string.Join(",", dialog.Rows.Keys)}] do not match the search catalog [{string.Join(",", catalog)}].");
+            dialog.SearchBox.Text = "dark";
+            // TextChanged is raised asynchronously: wait for the real search path to apply.
+            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length == 0; attempt++) await Task.Delay(50);
+            var visible = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).ToList();
+            if (!visible.SequenceEqual(["appearance"]))
+                throw new InvalidOperationException($"Settings search 'dark' showed [{string.Join(",", visible)}], expected [appearance].");
+            if (dialog.SearchStatus.Text != "1 setting found"
+                || dialog.Headings["Data"].Visibility != Visibility.Collapsed
+                || dialog.Headings["Appearance"].Visibility != Visibility.Visible)
+                throw new InvalidOperationException($"Settings search left the wrong headings or status ('{dialog.SearchStatus.Text}').");
+            var cleared = dialog.ClearSearch();
+            for (var attempt = 0; attempt < 40 && dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible); attempt++) await Task.Delay(50);
+            if (!cleared || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
+                || dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible) || dialog.SearchStatus.Text.Length != 0)
+                throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
+        }
+        finally { dialog.Hide(); await showing; }
+        return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores.";
     }
 
     private async Task<string> CheckNewModuleCommandAsync()

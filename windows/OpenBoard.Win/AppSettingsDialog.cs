@@ -1,5 +1,10 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 
 namespace OpenBoard_Win;
@@ -8,6 +13,18 @@ public sealed class AppSettingsDialog : ContentDialog
 {
     /// <summary>Set when the Sync button closed this dialog: the caller shows the Sync dialog, then this one again.</summary>
     public bool SyncRequested { get; private set; }
+
+    private readonly Dictionary<string, StackPanel> _rows = [];
+    private readonly Dictionary<string, TextBlock> _headings = [];
+    private readonly TextBox _searchBox = new() { Header = "Search settings" };
+    private readonly TextBlock _searchStatus = DialogChrome.LiveHint();
+    private readonly TextBlock _noMatch = DialogChrome.Hint("No settings match");
+
+    /// <summary>The rows by catalog key; the self-test checks they match <see cref="SettingsCatalog"/>.</summary>
+    internal IReadOnlyDictionary<string, StackPanel> Rows => _rows;
+    internal IReadOnlyDictionary<string, TextBlock> Headings => _headings;
+    internal TextBox SearchBox => _searchBox;
+    internal TextBlock SearchStatus => _searchStatus;
 
     public AppSettingsDialog(string storePath)
     {
@@ -158,47 +175,53 @@ public sealed class AppSettingsDialog : ContentDialog
             }
         };
 
+        // One wrapper per searchable row, tagged with its catalog key; a heading hides when none of its rows show.
+        StackPanel Row(string key, params UIElement[] children)
+        {
+            var row = new StackPanel { Spacing = 12, Tag = key };
+            foreach (var child in children) row.Children.Add(child);
+            _rows.Add(key, row);
+            return row;
+        }
+
+        TextBlock Heading(string name) => _headings[name] = DialogChrome.Section(name);
+
         var body = new StackPanel
         {
             Spacing = 12,
             Children =
             {
-                DialogChrome.Section("Data"),
-                DialogChrome.Mono(storePath),
-                showStore,
-                DialogChrome.EnsureLabeled(autoBackup),
-                backupNow,
-                showBackups,
-                lastBackup,
-                backupStatus,
-                DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON."),
-                DialogChrome.Section("Command line"),
-                DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."),
-                addToPath,
-                pathStatus,
-                DialogChrome.Section("Sync"),
-                syncSummary,
-                openSync,
-                DialogChrome.Section("Launch"),
-                DialogChrome.EnsureLabeled(startWithWindows),
-                DialogChrome.EnsureLabeled(launchBox),
-                DialogChrome.EnsureLabeled(defaultLayout),
-                DialogChrome.EnsureLabeled(newTaskPosition),
-                DialogChrome.EnsureLabeled(openTaskIn),
-                DialogChrome.Section("Appearance"),
-                DialogChrome.EnsureLabeled(appearanceBox),
-                WindowAppearance.EnvironmentOverrides
-                    ? DialogChrome.Hint("OPENBOARD_APP_THEME overrides window appearance for this session.")
-                    : DialogChrome.Hint("Sidebar colors stay per project (Theme on the board)."),
-                DialogChrome.EnsureLabeled(frameToggle),
-                DialogChrome.EnsureLabeled(insetSlider),
-                DialogChrome.Section("Sidebar"),
-                DialogChrome.EnsureLabeled(sidebarPlanning),
-                DialogChrome.Hint("Modules and labels remain available from their project pages."),
-                DialogChrome.Section("Safety"),
-                DialogChrome.EnsureLabeled(confirmDeletes),
-                DialogChrome.Section("Shortcuts"),
-                DialogChrome.Mono(
+                _noMatch,
+                Heading("Data"),
+                Row("store", DialogChrome.Mono(storePath), showStore),
+                Row("auto-backup", DialogChrome.EnsureLabeled(autoBackup)),
+                Row("backups", backupNow, showBackups, lastBackup, backupStatus),
+                Row("import-export", DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON.")),
+                Heading("Command line"),
+                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus),
+                Heading("Sync"),
+                Row("sync", syncSummary, openSync),
+                Heading("Launch"),
+                Row("start-with-windows", DialogChrome.EnsureLabeled(startWithWindows)),
+                Row("launch-page", DialogChrome.EnsureLabeled(launchBox)),
+                Row("default-layout", DialogChrome.EnsureLabeled(defaultLayout)),
+                Row("new-task-position", DialogChrome.EnsureLabeled(newTaskPosition)),
+                Row("open-task-in", DialogChrome.EnsureLabeled(openTaskIn)),
+                Heading("Appearance"),
+                Row("appearance",
+                    DialogChrome.EnsureLabeled(appearanceBox),
+                    WindowAppearance.EnvironmentOverrides
+                        ? DialogChrome.Hint("OPENBOARD_APP_THEME overrides window appearance for this session.")
+                        : DialogChrome.Hint("Sidebar colors stay per project (Theme on the board).")),
+                Row("page-frame", DialogChrome.EnsureLabeled(frameToggle), DialogChrome.EnsureLabeled(insetSlider)),
+                Heading("Sidebar"),
+                Row("sidebar",
+                    DialogChrome.EnsureLabeled(sidebarPlanning),
+                    DialogChrome.Hint("Modules and labels remain available from their project pages.")),
+                Heading("Safety"),
+                Row("confirm-deletes", DialogChrome.EnsureLabeled(confirmDeletes)),
+                Heading("Shortcuts"),
+                Row("shortcuts", DialogChrome.Mono(
                     "Ctrl+K  Search · Ctrl+Shift+P  Projects · Ctrl+0  Home\n" +
                     "Ctrl+1–4  Tabs · Alt+1–9  Jump to project\n" +
                     "Ctrl+N  New task · Ctrl+Alt+O  New project\n" +
@@ -210,12 +233,91 @@ public sealed class AppSettingsDialog : ContentDialog
                     "Ctrl+Shift+L  Add link to task\n" +
                     "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
                     "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
-                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back"),
-                DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display."),
+                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back")),
+                Row("board-display", DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display.")),
             },
         };
+        _noMatch.Visibility = Visibility.Collapsed;
 
-        Content = DialogChrome.Scroll(body);
+        // The search box stays above the scrolling list. Its visible label is the automation name (EnsureLabeled).
+        _searchBox.TextChanged += (_, _) => ApplySearch();
+        _searchBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape && ClearSearch()) e.Handled = true; // empty box: Esc closes the dialog as before
+        };
+        var search = DialogChrome.EnsureLabeled(_searchBox);
+        // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
+        _searchBox.TabIndex = 0; // lowest TabIndex makes it the first focusable element, ahead of the chrome's Close button, whatever focus pass runs later
+        // Race: after Opened, ContentDialog runs its own initial-focus pass, which can re-focus the
+        // search box (selecting the user's first typed character). For about 1 s, or until the
+        // user's first key or pointer press, programmatic focus moves away from the intended element are redirected to it.
+        UIElement intended = _searchBox;
+        var opening = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
+        void EndOpening()
+        {
+            if (!opening) return;
+            opening = false;
+            GettingFocus -= OnGettingFocus;
+            PreviewKeyDown -= OnKey;
+            RemoveHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer);
+            timer?.Stop();
+        }
+        // Observe only (never set Handled): the key or press still goes where focus is.
+        void OnKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e) => EndOpening();
+        void OnPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndOpening();
+        void OnGettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
+        {
+            if (args.NewFocusedElement == intended)
+            {
+                if (args.OldFocusedElement == intended) args.TryCancel(); // re-focusing the same element selects typed text
+                return;
+            }
+
+            if (args.InputDevice != Microsoft.UI.Xaml.Input.FocusInputDeviceKind.None) return; // user-driven: Tab, pointer
+            if (!args.TrySetNewFocusedElement(intended)) args.TryCancel();
+        }
+        Opened += (_, _) =>
+        {
+            opening = true;
+            GettingFocus += OnGettingFocus;
+            PreviewKeyDown += OnKey;
+            AddHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer, true);
+            timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(1);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) => EndOpening();
+            timer.Start();
+            _searchBox.Focus(FocusState.Programmatic);
+        };
+
+        // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
+        Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
+    }
+
+    /// <summary>Clears the search box; false when it was already empty.</summary>
+    internal bool ClearSearch()
+    {
+        if (_searchBox.Text.Length == 0) return false;
+        _searchBox.Text = string.Empty;
+        return true;
+    }
+
+    private void ApplySearch()
+    {
+        var query = _searchBox.Text.Trim();
+        var matches = SettingsCatalog.Search(query).ToHashSet();
+        foreach (var (key, row) in _rows) row.Visibility = matches.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (name, heading) in _headings)
+        {
+            heading.Visibility = SettingsCatalog.Entries.Any(entry => entry.Section == name && matches.Contains(entry.Key))
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        _noMatch.Visibility = matches.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _searchStatus.Text = query.Length == 0 ? string.Empty
+            : matches.Count == 0 ? "No settings match"
+            : matches.Count == 1 ? "1 setting found" : $"{matches.Count} settings found";
     }
 
     private static void SelectTag(ComboBox box, string tag)

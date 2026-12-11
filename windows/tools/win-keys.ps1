@@ -108,6 +108,15 @@ function Open-SyncDialog() {
     if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
 }
 
+# Leaves the Settings dialog closed whatever the search box holds: Esc clears a query first, then closes.
+function Close-Settings() {
+    for ($i = 0; $i -lt 2; $i++) {
+        if (-not (Find-Text "Search settings" 400)) { return }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 400
+    }
+}
+
 $RelayName = "Relay server (leave empty for the default)"
 $LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
 
@@ -950,6 +959,28 @@ try {
             Send "{ESC}"
         }
 
+        Step "The Settings dialog fits at 800x600 with its search box and every control is on screen" {
+            Dismiss-Overlays
+            Send "^,"
+            try {
+                $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000
+                if (-not $box) { throw "Settings did not open with a search box." }
+                $win = $main.Current.BoundingRectangle
+                foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
+                    $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $label))
+                    if ($hits.Count -eq 0) { throw "No '$label' control." }
+                    $control = $hits[-1] # a labelled control comes after its visible label
+                    $scroll = $null
+                    if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref] $scroll)) { $scroll.ScrollIntoView(); Start-Sleep -Milliseconds 200 }
+                    $r = $control.Current.BoundingRectangle
+                    if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$label' is outside the window horizontally." }
+                    if ($r.Bottom -gt $win.Bottom + 1 -or $r.Top -lt $win.Top - 1) { throw "'$label' is outside the window vertically after scrolling." }
+                }
+                $r = $box.Current.BoundingRectangle
+                if ($r.Top -lt $win.Top - 1 -or $r.Bottom -gt $win.Bottom + 1) { throw "The search box scrolled out of the window." }
+            } finally { Close-Settings }
+        }
+
         if ($app.HasExited) { $failures += "app exited during the run" }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
         Write-Host "Keyboard checks passed (narrow)."
@@ -970,6 +1001,30 @@ try {
         Send "^,"
         Send "{ESC}"
         if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+    }
+
+    Step "Settings search narrows the list, counts the matches, and Esc clears before it closes" {
+        Send "^,"
+        try {
+            if (-not (Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000)) { throw "Settings did not open with a search box." }
+            Wait-ForFocusClass $null "Search settings" | Out-Null  # focus is set just after the dialog opens
+            Start-Sleep -Milliseconds 500  # let the dialog's own initial-focus pass finish; a human never types this fast
+            Send "backup"
+            if (-not (Find-Text "2 settings found" 3000)) {
+                $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 500
+                $value = if ($box) { $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } else { "<no box>" }
+                $status = Find-TextContains "found" 500
+                throw "The status did not say '2 settings found' (box: '$value'; status: '$(if ($status) { $status.Current.Name })'; focus: '$((Get-FocusedInfo).Name)')."
+            }
+            if (-not (Find-Text "Back up automatically every day" 1000) -or -not (Find-Text "Back up now" 1000)) { throw "The backup rows are not shown." }
+            if (Find-Text "Default board layout" 800) { throw "Default board layout is still shown for 'backup'." }
+            Send "{ESC}"
+            if (Find-Text "2 settings found" 800) { throw "Esc did not clear the search." }
+            if (-not (Find-Text "Default board layout" 2000)) { throw "Clearing the search did not show every row again." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 400
+            if (Find-Text "Command line" 1500) { throw "Esc on an empty search box did not close Settings." }
+        } finally { Close-Settings }
     }
 
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
