@@ -167,19 +167,46 @@ firewalls pass. The conversation from `exchange.rs` is reused; only the transpor
 Base path `/v1`. All bodies are UTF-8 JSON. The server is an ordinary OpenBoard store in sync mode; to the merge it
 is one more device. A client calls it; the server never calls a client.
 
-### 4.2 Pairing and tokens
+### 4.2 Claiming the server, signing in, and tokens
 
-`POST /v1/pair` with `{"secret": "<pairing secret>", "name": "<device name>", "device": "<device id>"}`.
-*Decided (2026-12-11):* the pairing secret is a one-time secret the person running the server sets, for example one a
-password manager generates, rather than an encoded code. The client is given the server's URL and the secret
-separately, so no code format carries the address. The server accepts any secret of at least 20 characters, keeps only
-a hash of it, compares in constant time, rate-limits attempts, and forgets it after the first successful pairing (the
-operator sets a new one to pair another device). With none set, pairing is closed.
-Reply `200` with `{"token": "<opaque>", "name": "<server's name>", "device": "<server's device id>"}`. The token is 32
-random bytes, base64url, shown once; the server stores only a hash and the device id it was issued to. A wrong,
-expired or used secret is `403` (`refused`), with the same user-facing text as iroh.
+*Decided (2026-12-11).* One person owns a server. A setup secret claims it once; after that every new device, browser
+or PC, signs in with a time-based one-time code (TOTP, RFC 6238), the same codes an authenticator app shows.
 
-Every other call sends `Authorization: Bearer <token>`. An unknown token is `401`.
+**Setup secret (once per server).** The person running the server sets it, ideally a password-manager value:
+`OPENBOARD_SETUP_SECRET` for `openboard serve` (with none set, it generates one on first start and prints it once),
+the config file for `sync.php` (outside the web root), `wrangler secret put OPENBOARD_SETUP_SECRET` for Cloudflare. At
+least 20 characters. The server keeps only a hash and compares in constant time. Until the server is claimed, nothing
+but `POST /v1/claim` is answered.
+
+`POST /v1/claim` with `{"secret": "<setup secret>", "name": "<device name>", "device": "<device id>"}`, reply `200`:
+
+```json
+{ "token": "<opaque>", "name": "<server's name>", "device": "<server's device id>",
+  "totp": "otpauth://totp/OpenBoard:<server name>?secret=<base32>&issuer=OpenBoard&algorithm=SHA1&digits=6&period=30" }
+```
+
+The server is then claimed: the setup secret no longer works (`403 refused`). The claiming PC keeps the TOTP seed in
+the OS credential store and can show the current code and the `otpauth://` URI as a QR code, so the person can also add
+it to any authenticator app.
+
+**Signing in a new device.** `POST /v1/login` with `{"code": "123456", "name": "<device name>", "device": "<device id>"}`.
+The browser web app is served by the server, so it needs no address; a PC enters the server's URL and a code.
+
+- Codes: 6 digits, SHA-1, 30-second steps (what authenticator apps support), the current step and one either side.
+- A code that signed in once is refused for the rest of its window, so a seen code cannot be replayed.
+- Throttle (the server has one owner, so it is server-wide): after 5 wrong codes, `429 locked` for 15 minutes; each
+  further lockout doubles, up to 24 hours. A right code resets the count.
+- Reply `200` as for claim, without `totp`. A wrong code is `403 refused`.
+
+**Tokens.** 32 random bytes, base64url, returned once. The server stores a hash, the device id and name, and when it
+was last used. Every other call sends `Authorization: Bearer <token>`; an unknown token is `401 unauthorized`.
+
+**Devices.** With a token: `GET /v1/devices` lists `{device, name, last_seen}`; `DELETE /v1/devices/<device>` signs one
+out (its next call gets `401 unpaired`). `POST /v1/totp/rotate` issues a new seed (returned as `totp`) and invalidates
+the old one, for when a phone or code was lost; devices already signed in keep their tokens.
+
+**Seed storage.** The server must keep the seed itself to check codes; it lives in the store, outside the web root.
+Anyone who can read the server's store can already read the board, so this adds no new exposure.
 
 ### 4.3 Sync
 
@@ -239,10 +266,11 @@ calls `POST /v1/sync`. Browsers cannot set headers on a WebSocket, so the token 
 `POST /v1/ticket` (bearer token) returns `{"ticket": "<opaque>"}`, valid for 60 seconds and one use, passed as
 `?ticket=`. Without the WebSocket a client polls (for example every 60 s, as the desktop service does).
 
-### 4.6 Unpair
+### 4.6 Signing out
 
-`DELETE /v1/peer` with the bearer token removes the caller. For the server to unpair a client, its next request gets
-`401` with `{"error": {"code": "unpaired", ...}}`, which a client shows as `The other device has unpaired this one.`
+`DELETE /v1/devices/<own device>` with the bearer token signs the caller out; any signed-in device can sign out another
+the same way (4.2). A signed-out device's next request gets `401` with `{"error": {"code": "unpaired", ...}}`, which a
+client shows as `The other device has unpaired this one.`
 
 ### 4.7 Errors
 
@@ -253,9 +281,10 @@ existing ones from `exchange.rs` and `apply.rs`.
 | --- | --- | --- |
 | 400 | `bad_request` | The body is not understood, or a change set is not valid. |
 | 401 | `unauthorized` / `unpaired` | Unknown token / the server removed this device. |
-| 403 | `refused` | Wrong, expired or used pairing secret. |
+| 403 | `refused` | Wrong setup secret or sign-in code, or the server is already claimed. |
 | 409 | `protocol` | `protocol` differs from the server's; the reply includes the server's number. The text is the update message. |
 | 413 | `too_large` | Body over the server's limit. |
+| 429 | `locked` | Too many wrong sign-in codes; the reply says until when. |
 | 5xx | `server` | The server could not read or write its store. Retry with the same backoff as iroh. |
 
 ### 4.8 Versioning
