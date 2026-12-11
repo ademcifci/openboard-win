@@ -180,18 +180,6 @@ public sealed partial class TaskPanelPage : Page
         _suppressAutosave = false;
         SaveButton.Visibility = Visibility.Collapsed;
         SetSaveStatus(string.Empty);
-        // WinUI 3 controls (CalendarView, ComboBox) may fire deferred change events
-        // after field population. Yield to let them settle, then re-clear.
-        var revisionSnapshot = _editRevision;
-        await Task.Yield();
-        if (_editRevision != revisionSnapshot)
-        {
-            _dirty = false;
-            Shell?.Session.SetInspectorDirty(false);
-            SaveButton.Visibility = Visibility.Collapsed;
-            SetSaveStatus(string.Empty);
-        }
-
         _linksKey = null;
         _ = RefreshLinksAsync();
         if (TabHistory.IsChecked == true)
@@ -322,12 +310,34 @@ public sealed partial class TaskPanelPage : Page
             return;
         }
 
+        // Deferred change events after a load leave the fields equal to what was loaded: not an edit.
+        if (MatchesBaseline())
+        {
+            if (_dirty) ResetDirty();
+            return;
+        }
+
         _dirty = true;
         _editRevision++;
         Shell?.Session.SetInspectorDirty(true);
         SaveButton.Visibility = Visibility.Visible;
         SetSaveStatus("Unsaved changes");
         ScheduleAutosave();
+    }
+
+    private bool MatchesBaseline()
+    {
+        if (_baseline is not { } b) return false;
+        try
+        {
+            var r = BuildSaveRequest(b);
+            return !ShellTaskCommands.ChangedElsewhere(b, new TaskSummary
+            {
+                Id = b.Id, Title = r.Title, Notes = r.Notes, Priority = r.Priority, Kind = r.Kind,
+                LaneId = r.MoveToLaneId ?? b.LaneId, ModuleId = r.ModuleId, DueDate = r.DueDate, LabelIds = r.LabelIds,
+            });
+        }
+        catch (InvalidOperationException) { return false; } // empty title is an edit
     }
 
     private void ScheduleAutosave()
@@ -374,6 +384,7 @@ public sealed partial class TaskPanelPage : Page
         try
         {
             if (!_dirty) return true;
+            if (MatchesBaseline()) { ResetDirty(); return true; }
             var session = Shell?.Session;
             if (session?.Project is not { } project || session.SelectedTask is not { } task
                 || task.Id != _loadedTaskId)
