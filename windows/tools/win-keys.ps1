@@ -1032,7 +1032,8 @@ try {
             Send "^k"
             Start-Sleep -Milliseconds 400
             Send "theme"
-            Start-Sleep -Milliseconds 1000
+            # Palette results load asynchronously: arrowing before the row exists stops on another item.
+            if (-not (Find-Text "Settings: Appearance" 4000)) { throw "Palette never listed 'Settings: Appearance' after typing 'theme'." }
             Pick-MenuItem "Settings: Appearance" "{ENTER}"
             try { Wait-ForFocusClass $null "Window appearance" | Out-Null }
             catch {
