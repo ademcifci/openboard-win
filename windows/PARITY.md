@@ -205,6 +205,6 @@ Not parity, but still open:
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
 - **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-  Installed size (0.6.4): 200 MB in 482 files, mostly the bundled .NET 10 runtime and the Windows App SDK
+  Installed size (0.7.0): 200 MB in 482 files, mostly the bundled .NET 10 runtime and the Windows App SDK
   components the app uses; the Rust core and the `openboard` command are 23.1 MB of it, about 15 MB of that sync
   (iroh, QUIC, TLS).
