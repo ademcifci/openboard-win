@@ -247,17 +247,18 @@ public sealed class AppSettingsDialog : ContentDialog
             if (e.Key == Windows.System.VirtualKey.Escape && ClearSearch()) e.Handled = true; // empty box: Esc closes the dialog as before
         };
         var search = DialogChrome.EnsureLabeled(_searchBox);
-        // Enqueue at Low so focus lands after ShellDialogs' Opened handler re-wraps the content (which drops focus).
-        Opened += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
+        Opened += (_, _) =>
         {
-            // Already focused by default: refocusing would select the text and the next key would replace it.
-            if (_searchBox.FocusState == FocusState.Unfocused) _searchBox.Focus(FocusState.Programmatic);
-            if (focusKey is not null && _rows.TryGetValue(focusKey, out var row))
+            _searchBox.Focus(FocusState.Programmatic);
+            if (focusKey is null) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
+                if (!_rows.TryGetValue(focusKey, out var row)) return;
                 row.StartBringIntoView();
                 if (FirstControl(row) is { } target) target.Focus(FocusState.Programmatic);
-            }
-        });
+            });
+        };
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
         Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
