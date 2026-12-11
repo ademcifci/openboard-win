@@ -169,9 +169,12 @@ is one more device. A client calls it; the server never calls a client.
 
 ### 4.2 Pairing and tokens
 
-`POST /v1/pair` with `{"secret": "<hex>", "name": "<device name>", "device": "<device id>"}`.
-The server shows a pairing code of its own with the same meaning as `ob1-` (one-time secret, 10 minutes, once). The
-code format for HTTP, including how it carries the server's address, is **to be decided**.
+`POST /v1/pair` with `{"secret": "<pairing secret>", "name": "<device name>", "device": "<device id>"}`.
+*Decided (2026-12-11):* the pairing secret is a one-time secret the person running the server sets, for example one a
+password manager generates, rather than an encoded code. The client is given the server's URL and the secret
+separately, so no code format carries the address. The server accepts any secret of at least 20 characters, keeps only
+a hash of it, compares in constant time, rate-limits attempts, and forgets it after the first successful pairing (the
+operator sets a new one to pair another device). With none set, pairing is closed.
 Reply `200` with `{"token": "<opaque>", "name": "<server's name>", "device": "<server's device id>"}`. The token is 32
 random bytes, base64url, shown once; the server stores only a hash and the device id it was issued to. A wrong,
 expired or used secret is `403` (`refused`), with the same user-facing text as iroh.
@@ -192,20 +195,21 @@ reply:
 { "protocol": 1, "vector": {"<device>": 15}, "changes": { ...change set... } }
 ```
 
-The server (1) checks `protocol` and that `device` is the token's device, (2) applies `changes`, (3) returns
-`changes_since(request vector)` and its own vector. The client then applies the reply. One round trip replaces
-iroh's Hello, changes and Done frames: the request carries the client's Hello and changes, the reply the server's
-changes and Done. The reply's `vector` plays the part of Done.
+The server (1) checks `protocol` and that `device` is the token's device, (2) computes
+`changes_since(request vector)`, (3) applies `changes`, (4) replies with the changes from (2) and its vector after
+(3). The client then applies the reply. One round trip replaces iroh's Hello, changes and Done frames: the request
+carries the client's Hello and changes, the reply the server's changes and Done. The reply's `vector` plays the part of
+Done.
 
-Differences from the iroh session to review: the server applies the client's changes before it computes its reply
-(in iroh each side computes its changes from the other's Hello before applying anything), and the exchange is two
-steps in sequence, not two streams at once, so no deadlock handling is needed. Whether apply-first changes any merge
-result must be tested in W2.
+*Decided (2026-12-11):* the server computes its reply before it applies, the same order as the iroh session (each side
+computes its changes from the other's Hello before applying anything), so the merge behaves as it does over iroh and
+the server never echoes the client's own changes back. The exchange is two steps in sequence, not two streams at once,
+so no deadlock handling is needed.
 
 Retrying a request after a lost reply should be safe, since applying a cell with an equal or older stamp changes
 nothing; W2 must prove it with a test.
 
-### 4.4 Paging (open question)
+### 4.4 Paging
 
 A change set is one request body, so the iroh limit applies in a smaller form (a proxy may cap bodies at a few
 MiB). Paging would add `"more": true` in a reply and have the client post again with its updated vector.
@@ -220,7 +224,12 @@ parents with children, and the vector must not claim counters the page did not c
 - (b) Change `apply` so an orphan's stamp is not kept, so a later page can bring the parent and the child again.
   This changes core behaviour and needs its own tests.
 
-Not decided. Until then a client and server see the same single-message limit as iroh.
+*Decided (2026-12-11): neither; cut by stamp.* A page holds the oldest pending items by HLC across all devices, up
+to a size limit, and the reply's `vector` claims only the counters the page carried. HLC is causal: a device that
+received a parent stamps anything it makes afterwards with a later HLC, so a parent always comes in an earlier page
+than its children, wherever they were made. On one device counters and HLC rise together, so every page is a prefix
+per device and the vector stays honest. `apply` is unchanged. W2 tests it with a parent made on one device and its
+child on another, split across pages; if that finds a hole, the fallback is (b).
 
 ### 4.5 WebSocket as a notice only
 
