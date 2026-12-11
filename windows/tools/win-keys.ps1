@@ -1008,8 +1008,16 @@ try {
         try {
             if (-not (Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000)) { throw "Settings did not open with a search box." }
             Wait-ForFocusClass $null "Search settings" | Out-Null  # focus is set just after the dialog opens
-            Start-Sleep -Milliseconds 500  # let the dialog's own initial-focus pass finish; a human never types this fast
-            Send "backup"
+            # Type one key at a time and wait for the box to show it, so a failure says which: dropped, or typed then overwritten.
+            $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 500
+            $read = { $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+            Send "b"
+            $until = (Get-Date).AddSeconds(3)
+            while ((& $read) -ne "b" -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+            if ((& $read) -ne "b") { throw "First key not in the box after 3 s (box: '$(& $read)')." }
+            Start-Sleep -Milliseconds 300
+            if ((& $read) -ne "b") { throw "First key was typed, then lost (box: '$(& $read)')." }
+            Send "ackup"
             if (-not (Find-Text "2 settings found" 3000)) {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 500
                 $value = if ($box) { $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } else { "<no box>" }
