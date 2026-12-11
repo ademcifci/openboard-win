@@ -40,4 +40,13 @@ public sealed class ShellKeysTests
     [Fact]
     public void Project_arrows_do_not_need_a_task() =>
         Assert.Equal(ShellKeyAction.NextProject, Route(Right, alt: true, taskOnBoard: false));
+
+    [Theory]
+    [InlineData(true, false, false, ShellKeyAction.PreviousProject)]
+    [InlineData(false, true, false, ShellKeyAction.NextProject)]
+    [InlineData(false, false, false, ShellKeyAction.None)]
+    [InlineData(true, false, true, ShellKeyAction.None)]
+    [InlineData(false, true, true, ShellKeyAction.None)]
+    public void XButtons_switch_projects(bool x1, bool x2, bool dialogOpen, ShellKeyAction expected) =>
+        Assert.Equal(expected, ShellKeys.RouteXButton(x1, x2, dialogOpen));
 }

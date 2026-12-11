@@ -14,4 +14,11 @@ public static class ShellKeys
         if (!taskOnBoard) return ShellKeyAction.None;
         return vk switch { 0xDD => ShellKeyAction.NextLane, 0xDB => ShellKeyAction.PreviousLane, _ => ShellKeyAction.None };
     }
+
+    /// <summary>Mouse back (XButton1) and forward (XButton2) switch projects; ignored while a dialog is open.</summary>
+    public static ShellKeyAction RouteXButton(bool xButton1, bool xButton2, bool dialogOpen) =>
+        dialogOpen ? ShellKeyAction.None
+        : xButton1 ? ShellKeyAction.PreviousProject
+        : xButton2 ? ShellKeyAction.NextProject
+        : ShellKeyAction.None;
 }

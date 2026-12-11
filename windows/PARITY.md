@@ -139,6 +139,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 |---|---|---|---|---|
 | Settings window (Ctrl+,) | yes | Same | `AppSettingsDialog.cs` | win-keys |
 | Search in Settings (box at the top) | PR #17 | Windows-native; the Sync button round trip reopens Settings without the query | `AppSettingsDialog.cs`, `OpenBoard.Shell/SettingsCatalog.cs` | Shell tests, self-test, win-keys (VM, with narrow) |
+| Mouse back/forward switch projects (sidebar) | issue #42 | Windows-native; XButton1/XButton2 over the sidebar, wraps like Ctrl+Alt+←/→ | `MainWindow.Accelerators.cs`, `OpenBoard.Shell/ShellKeys.cs` | Shell tests; manual check (win-keys can't press XButtons) |
 | Page frame and inset | yes | Same | `AppSettingsDialog.cs` | Manual only |
 | Confirm before deleting | yes | Same | `AppSettingsDialog.cs` | win-keys |
 | App icon | Columns style, light look (default; 10 styles in Settings) | Same artwork as the Mac default, fixed (no style picker); embedded in the exe, window and tiles; regenerate with `tools/make-icon.ps1` | `Assets/`, `OpenBoard.Win.csproj` (`ApplicationIcon`) | Manual only |

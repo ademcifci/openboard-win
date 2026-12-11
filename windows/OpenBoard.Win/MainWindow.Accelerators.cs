@@ -62,4 +62,13 @@ public sealed partial class MainWindow
                 break;
         }
     }
+
+    private void OnSidebarPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(SidebarHost).Properties;
+        var action = ShellKeys.RouteXButton(props.IsXButton1Pressed, props.IsXButton2Pressed, ShellDialogs.IsDialogOpen);
+        if (action == ShellKeyAction.None) return;
+        e.Handled = true;
+        CycleProject(action == ShellKeyAction.NextProject ? 1 : -1);
+    }
 }
