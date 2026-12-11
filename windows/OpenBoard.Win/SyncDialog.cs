@@ -49,6 +49,22 @@ public sealed class SyncDialog : ContentDialog
     private readonly Button _saveNetwork = new() { Content = "Save network settings" };
     private readonly TextBlock _networkMessage = Live();
 
+    private readonly StackPanel _serverOut = new() { Spacing = 8 };
+    private readonly StackPanel _serverIn = new() { Spacing = 8 };
+    private readonly TextBox _serverUrl = new() { Header = "Server address", PlaceholderText = "https://" };
+    private readonly TextBox _serverSecret = new() { Header = "Setup secret (to claim a new server)" };
+    private readonly Button _claim = new() { Content = "Claim server" };
+    private readonly TextBox _serverLogin = new() { Header = "Sign-in code (to join a server)" };
+    private readonly Button _signIn = new() { Content = "Sign in" };
+    private readonly TextBlock _serverState = DialogChrome.Hint(string.Empty);
+    private readonly Button _serverShowCode = new() { Content = "Show sign-in code" };
+    private readonly TextBox _serverCode = new() { IsReadOnly = true, Visibility = Visibility.Collapsed, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono") };
+    private readonly Button _serverRotate = new() { Content = "Rotate code" };
+    private readonly Button _serverForget = new() { Content = "Forget server" };
+    private readonly StackPanel _serverDevices = new() { Spacing = 8 };
+    private readonly TextBlock _serverMessage = Live();
+    private string? _serverUrlShown = "\0";
+
     public SyncDialog(string storePath, SyncStatus status)
     {
         _store = storePath;
@@ -139,6 +155,31 @@ public sealed class SyncDialog : ContentDialog
         _onPanel.Children.Add(_saveNetwork);
         _onPanel.Children.Add(_networkMessage);
 
+        // shortcut: the sign-in code is shown as text only, no QR code; add one if phones need to scan it.
+        _onPanel.Children.Add(DialogChrome.Section("Server"));
+        AutomationProperties.SetName(_serverCode, "Server sign-in code");
+        DialogChrome.StyleField(_serverCode);
+        _claim.Click += async (_, _) => await ServerSignInAsync(claim: true);
+        _signIn.Click += async (_, _) => await ServerSignInAsync(claim: false);
+        _serverShowCode.Click += async (_, _) => await ServerCodeAsync(rotate: false);
+        _serverRotate.Click += async (_, _) => await ServerCodeAsync(rotate: true);
+        _serverForget.Click += (_, _) => Ask(
+            "This PC signs out of the server. The server keeps its data.", "Yes, forget server", _serverForget, ServerForgetAsync);
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverUrl));
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverSecret));
+        _serverOut.Children.Add(_claim);
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverLogin));
+        _serverOut.Children.Add(_signIn);
+        _serverIn.Children.Add(_serverState);
+        _serverIn.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _serverShowCode, _serverRotate } });
+        _serverIn.Children.Add(_serverCode);
+        _serverIn.Children.Add(DialogChrome.Section("Devices on the server"));
+        _serverIn.Children.Add(_serverDevices);
+        _serverIn.Children.Add(_serverForget);
+        _onPanel.Children.Add(_serverOut);
+        _onPanel.Children.Add(_serverIn);
+        _onPanel.Children.Add(_serverMessage);
+
         Content = DialogChrome.Scroll(new StackPanel
         {
             Spacing = 12,
@@ -191,6 +232,7 @@ public sealed class SyncDialog : ContentDialog
             _pairedLine.Text = SyncText.PairedWith(paired.Name);
         }
 
+        ApplyServer(status.Server);
         var now = DateTimeOffset.UtcNow;
         var signature = string.Join('\n', status.Peers.Select(p =>
             $"{p.Device}|{p.Name}|{p.Online}|{SyncText.LastSynced(p.LastSync, now)}|{p.LastError}"));
@@ -229,6 +271,92 @@ public sealed class SyncDialog : ContentDialog
                 .FirstOrDefault(b => b?.Tag as string == focusedDevice);
             again?.Focus(FocusState.Programmatic);
         }
+    }
+
+    private void ApplyServer(SyncServerState? server)
+    {
+        _serverOut.Visibility = server is null ? Visibility.Visible : Visibility.Collapsed;
+        _serverIn.Visibility = server is null ? Visibility.Collapsed : Visibility.Visible;
+        if (server is null) { _serverUrlShown = null; return; }
+        var seen = server.LastSync is { } t ? DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().ToString("g") : "not yet";
+        _serverState.Text = $"{server.Url}: {SyncText.Presence(server.Online)}. Last sync: {seen}." +
+            (string.IsNullOrEmpty(server.LastError) ? string.Empty : $" Last error: {server.LastError}");
+        if (_serverUrlShown == server.Url) return;
+        _serverUrlShown = server.Url;
+        _ = LoadServerDevicesAsync(() => StoreClient.SyncServerDevices(_store));
+    }
+
+    private async Task LoadServerDevicesAsync(Func<SyncServerDevices> load)
+    {
+        try
+        {
+            var list = await Task.Run(load);
+            _serverDevices.Children.Clear();
+            foreach (var d in list.Devices)
+            {
+                var remove = new Button { Content = "Remove" };
+                AutomationProperties.SetName(remove, $"Remove {d.Name}");
+                remove.Click += (_, _) => Ask($"Remove {d.Name} from the server? It will have to sign in again.", "Yes, remove", remove,
+                    () => LoadServerDevicesAsync(() => StoreClient.SyncServerRemove(_store, d.Device)));
+                var seen = DateTimeOffset.FromUnixTimeSeconds(d.LastSeen).ToLocalTime().ToString("g");
+                _serverDevices.Children.Add(new StackPanel
+                {
+                    Spacing = 4,
+                    Children = { DialogChrome.Hint($"{d.Name}, last seen {seen}"), remove },
+                });
+            }
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not load the server's devices: {error.Message}"; }
+    }
+
+    private async Task ServerSignInAsync(bool claim)
+    {
+        var url = _serverUrl.Text.Trim();
+        var secret = (claim ? _serverSecret : _serverLogin).Text.Trim();
+        if (url.Length == 0 || secret.Length == 0)
+        {
+            _serverMessage.Text = claim ? "Type the server address and the setup secret first." : "Type the server address and the sign-in code first.";
+            (url.Length == 0 ? _serverUrl : claim ? _serverSecret : _serverLogin).Focus(FocusState.Programmatic);
+            return;
+        }
+        _claim.IsEnabled = _signIn.IsEnabled = false;
+        _serverMessage.Text = claim ? "Claiming..." : "Signing in...";
+        try
+        {
+            await Task.Run(() => claim ? (object)StoreClient.SyncServerClaim(_store, url, secret) : StoreClient.SyncServerLogin(_store, url, secret));
+            _serverSecret.Text = _serverLogin.Text = string.Empty;
+            _serverMessage.Text = claim ? "Server claimed. This PC is signed in." : "Signed in.";
+            await RefreshAsync();
+            _serverShowCode.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not sign in: {error.Message}"; }
+        finally { _claim.IsEnabled = _signIn.IsEnabled = true; }
+    }
+
+    private async Task ServerCodeAsync(bool rotate)
+    {
+        try
+        {
+            var code = await Task.Run(() => rotate ? StoreClient.SyncServerRotate(_store) : StoreClient.SyncServerCode(_store));
+            _serverCode.Text = code.Code;
+            _serverCode.Visibility = Visibility.Visible;
+            _serverMessage.Text = rotate ? "Code rotated. The old code no longer works." : "Sign-in code shown.";
+            _serverCode.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not get the sign-in code: {error.Message}"; }
+    }
+
+    private async Task ServerForgetAsync()
+    {
+        try
+        {
+            Apply(await Task.Run(() => StoreClient.SyncServerForget(_store)));
+            _serverCode.Visibility = Visibility.Collapsed;
+            _serverCode.Text = string.Empty;
+            _serverMessage.Text = "Server forgotten.";
+            _serverUrl.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not forget the server: {error.Message}"; }
     }
 
     private void Ask(string question, string verb, Control origin, Func<Task> run)
