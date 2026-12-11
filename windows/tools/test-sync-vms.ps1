@@ -30,11 +30,17 @@ try {
     Invoke-Command $b { param($dir2, $exe) New-Item -ItemType Directory $dir2 -Force | Out-Null; & $exe --store "$dir2\s.sqlite" sync enable --name vm2 2>&1 } -ArgumentList $dir2, $exe | Out-Host
     Invoke-Command $a { param($peer) New-Item -ItemType Directory $peer -Force | Out-Null; Remove-Item "$peer\*" -Force -ErrorAction SilentlyContinue } -ArgumentList $peer
     Invoke-Command $a {
-        $cmd = "`$env:PATH = 'C:\Program Files\dotnet;' + `$env:PATH; & C:\ob\windows\tools\win-keys.ps1 -SyncPeer C:\ob-peer *> C:\ob-peer\run.log; exit `$LASTEXITCODE"
+        # Windows toasts (e.g. "Update virus protection") take the foreground from the app and fail every step. Turn them off for this user.
+        Remove-Item C:\ob-peer\run.err -ErrorAction SilentlyContinue
+        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications" /v ToastEnabled /t REG_DWORD /d 0 /f | Out-Null
+        # A terminating error in win-keys skips the *> redirect, so catch it and put it in run.err (not run.log: the redirect still holds that open).
+        $cmd = "try { `$env:PATH = 'C:\Program Files\dotnet;' + `$env:PATH; & C:\ob\windows\tools\win-keys.ps1 -SyncPeer C:\ob-peer *> C:\ob-peer\run.log; exit `$LASTEXITCODE } catch { `$_ | Out-String | Set-Content C:\ob-peer\run.err; exit 1 }"
         $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"$cmd`""
         $principal = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited  # elevated has no Credential Manager
         Register-ScheduledTask -TaskName "OpenBoardSyncTest" -Action $action -Principal $principal -Force | Out-Null
         Start-ScheduledTask -TaskName "OpenBoardSyncTest"
+        # The state can still read Ready just after the start; the wait loop below would then end at once and the cleanup would kill the run.
+        for ($i = 0; $i -lt 50 -and "$((Get-ScheduledTask -TaskName "OpenBoardSyncTest").State)" -ne "Running"; $i++) { Start-Sleep -Milliseconds 200 }
     }
     # Answer the app test's requests until its task ends.
     do {
@@ -57,6 +63,11 @@ try {
     $code = Invoke-Command $a { (Get-ScheduledTaskInfo -TaskName "OpenBoardSyncTest").LastTaskResult }
     Invoke-Command $a { Get-Content C:\ob-peer\run.log } | Select-String -Pattern "^(PASS|FAIL|SKIP)|^\s{2}\S|Failed" | ForEach-Object { Write-Host $_.Line }
     $passed = ($code -eq 0)
+    if (-not $passed) {
+        Write-Host "  win-keys task exit code: $code"
+        Write-Host "  run.log tail and run.err:"
+        Invoke-Command $a { Get-Content C:\ob-peer\run.log -Tail 15; Get-Content C:\ob-peer\run.err -ErrorAction SilentlyContinue } | ForEach-Object { Write-Host "    $_" }
+    }
 } finally {
     Invoke-Command $a {
         Unregister-ScheduledTask -TaskName "OpenBoardSyncTest" -Confirm:$false -ErrorAction SilentlyContinue
