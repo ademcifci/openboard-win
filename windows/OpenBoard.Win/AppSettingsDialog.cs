@@ -248,19 +248,13 @@ public sealed class AppSettingsDialog : ContentDialog
         };
         var search = DialogChrome.EnsureLabeled(_searchBox);
         // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
+        _searchBox.TabIndex = 0; // lowest TabIndex makes it the first focusable element, ahead of the chrome's Close button, whatever focus pass runs later
         Opened += (_, _) =>
         {
             _searchBox.Focus(FocusState.Programmatic);
+            if (focusKey is null) return;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                if (focusKey is null)
-                {
-                    // ContentDialog's own initial focus runs after Opened and can land on the Close button; caret at end, nothing selected, so typed text isn't replaced.
-                    if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is TextBox focused && ReferenceEquals(focused, _searchBox)) return;
-                    _searchBox.Focus(FocusState.Programmatic);
-                    _searchBox.Select(_searchBox.Text.Length, 0);
-                    return;
-                }
                 if (!_rows.TryGetValue(focusKey, out var row)) return;
                 row.StartBringIntoView();
                 if (FirstControl(row) is { } target) target.Focus(FocusState.Programmatic);
