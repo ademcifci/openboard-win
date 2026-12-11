@@ -30,6 +30,8 @@ use crate::error::CoreError;
 
 mod apply;
 mod changes;
+#[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
+pub(crate) mod exchange;
 #[cfg(feature = "sync-net")]
 pub mod net;
 #[cfg(test)]

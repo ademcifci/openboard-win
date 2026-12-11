@@ -26,13 +26,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::exchange::{self, Head, parse};
 use super::{NET_SQL, enabled, own_device};
 use crate::{CoreError, ProjectStore};
 
 pub const SYNC_ALPN: &[u8] = b"openboard/sync/1";
 pub const PAIR_ALPN: &[u8] = b"openboard/pair/1";
 pub const KEY_SERVICE: &str = "OpenBoard sync";
-pub(crate) const PROTOCOL: u32 = 1;
 /// One change set is one message. A store with 5,000 tasks, long notes and their history came to about 50 MB;
 /// frames are read as they arrive, so the limit only bounds what a paired PC can make this one hold.
 const MAX_MESSAGE: usize = 512 * 1024 * 1024;
@@ -263,28 +263,6 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<Vec<u
     Ok(body)
 }
 
-fn parse<T: for<'a> Deserialize<'a>>(frame: &[u8]) -> Result<T, CoreError> {
-    serde_json::from_slice(frame)
-        .map_err(|e| net(format!("The other device sent something this version does not understand: {e}")))
-}
-
-#[derive(Serialize, Deserialize)]
-struct Hello {
-    protocol: u32,
-    vector: BTreeMap<String, i64>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Done {
-    vector: BTreeMap<String, i64>,
-}
-
-#[derive(Deserialize)]
-struct Head {
-    protocol: Option<u32>,
-    unpair: Option<bool>,
-}
-
 /// One sync exchange. `first` is the peer's first frame when the caller already had to read it (acceptor).
 async fn session<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     store: &ProjectStore,
@@ -294,35 +272,19 @@ async fn session<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 ) -> Result<(), CoreError> {
     // SQLite calls block (and may wait on a busy database for seconds); `block_in_place` lets the network tasks on this
     // worker move elsewhere meanwhile, so one slow apply cannot stall every connection.
-    let vector = |s: &ProjectStore| -> Result<_, CoreError> {
-        parse(tokio::task::block_in_place(|| s.sync_vector())?.as_bytes())
-    };
-    write_frame(w, &serde_json::to_vec(&Hello { protocol: PROTOCOL, vector: vector(store)? }).map_err(net)?).await?;
+    write_frame(w, &tokio::task::block_in_place(|| exchange::hello(store))?).await?;
     let first = match first {
         Some(frame) => frame,
         None => read_frame(r, MAX_MESSAGE).await?,
     };
-    let head: Head = parse(&first)?;
-    if head.unpair == Some(true) {
-        return Err(net("The other device has unpaired this one."));
-    }
-    if head.protocol != Some(PROTOCOL) {
-        return Err(net(format!(
-            "The other device speaks sync protocol {:?}, this one speaks {PROTOCOL}. Update OpenBoard on both PCs.",
-            head.protocol
-        )));
-    }
-    let theirs: Hello = parse(&first)?;
-    let have = serde_json::to_string(&theirs.vector).map_err(net)?;
-    let mine = tokio::task::block_in_place(|| store.sync_changes_since(have))?;
+    let theirs = exchange::check_hello(&first)?;
+    let mine = tokio::task::block_in_place(|| exchange::changes_for(store, &theirs))?;
     // Both directions at once: a big change set each way would otherwise fill the stream windows and wait on each other.
     let (sent, got) = tokio::join!(write_frame(w, mine.as_bytes()), read_frame(r, MAX_MESSAGE));
     sent?;
-    let got = String::from_utf8(got?).map_err(|_| net("The changes were not text."))?;
-    tokio::task::block_in_place(|| store.sync_apply(got))?; // validates every row; bad ones land in its `failed` list
-    write_frame(w, &serde_json::to_vec(&Done { vector: vector(store)? }).map_err(net)?).await?;
-    parse::<Done>(&read_frame(r, MAX_MESSAGE).await?)?;
-    Ok(())
+    tokio::task::block_in_place(|| exchange::apply(store, got?))?; // validates every row; bad ones land in its `failed` list
+    write_frame(w, &tokio::task::block_in_place(|| exchange::done(store))?).await?;
+    exchange::check_done(&read_frame(r, MAX_MESSAGE).await?)
 }
 
 // MARK: Pairing code
