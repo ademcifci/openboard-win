@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::http::{Request, check_code, client_sync_with, handle, handle_with, set_setup_secret, totp};
-use super::tests::{Cleanup, dump, peer, tick};
+use super::http::{Request, check_code, client_sync_with, handle, handle_with, run_one, set_setup_secret, totp};
+use super::tests::{Cleanup, dump, fresh_path, open, peer, tick};
 use crate::ProjectStore;
 use std::sync::Arc;
 
@@ -333,6 +333,32 @@ fn a_big_store_syncs_in_many_pages() {
     assert!(down > 20, "{down}");
     assert_eq!(dump(&b), dump(&a));
     assert_eq!(count_tasks(&b), count_tasks(&a));
+}
+
+#[test]
+fn the_cli_turns_sync_on_answers_a_request_and_generates_a_secret_once() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    let claim = |secret: &str| {
+        let body = json!({ "secret": secret, "name": "PC", "device": "a" }).to_string();
+        json!({ "method": "POST", "path": "/v1/claim", "body": body }).to_string()
+    };
+    let stored = || -> String {
+        s.connection().query_row("SELECT v FROM obsync_http_state WHERE k = 'setup'", [], |r| r.get(0)).unwrap()
+    };
+    // No secret anywhere: one is generated and stored, so a guess is refused (and the answer is still JSON).
+    let r = run_one(&s, None, &claim("guess guess guess guess guess"), NOW).unwrap();
+    assert_eq!(r.status, 403);
+    let first = stored();
+    run_one(&s, None, &claim("guess guess guess guess guess"), NOW).unwrap();
+    assert_eq!(first, stored());
+    // The environment's secret replaces it and claims.
+    let r = run_one(&s, Some(SECRET.into()), &claim(SECRET), NOW).unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(serde_json::from_str::<Value>(&r.body).unwrap()["token"].is_string());
+    assert_eq!(run_one(&s, Some(SECRET.into()), &claim(SECRET), NOW).unwrap().status, 403);
+    assert!(run_one(&s, None, "not json", NOW).is_err());
 }
 
 fn retitle(s: &ProjectStore, project: &str, title: &str) {

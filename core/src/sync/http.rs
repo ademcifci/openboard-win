@@ -402,6 +402,48 @@ fn sync(conn: &Connection, me: &str, body: &str, page: usize) -> Result<String, 
     Ok(format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?))
 }
 
+/// `openboard sync http`: one request as JSON on stdin (`{"method", "path", "bearer", "body"}`, body a string), the
+/// response as JSON on stdout (`{"status", "body"}`), for `sync.php` and tests. Turns sync on for a new store. The setup
+/// secret is `OPENBOARD_SETUP_SECRET`; with none set and none stored, one is generated and printed to stderr once.
+pub(crate) fn cli(store_path: &str) -> i32 {
+    let run = || -> Result<Response, CoreError> {
+        let store = ProjectStore::open(store_path.to_string())?;
+        let mut input = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+        let secret = std::env::var("OPENBOARD_SETUP_SECRET").ok().filter(|s| !s.is_empty());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        run_one(&store, secret, &input, now)
+    };
+    match run() {
+        Ok(response) => {
+            println!("{}", serde_json::to_string(&response).expect("a response serializes"));
+            0
+        }
+        Err(e) => {
+            eprintln!("openboard: {e}");
+            1
+        }
+    }
+}
+
+pub(crate) fn run_one(store: &ProjectStore, secret: Option<String>, input: &str, now: u64) -> Result<Response, CoreError> {
+    let req: Request = serde_json::from_str(input)
+        .map_err(|e| CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}")))?;
+    if own_device(&store.connection())?.is_none() {
+        store.sync_enable(uuid::Uuid::new_v4().to_string())?;
+    }
+    match secret {
+        Some(secret) => set_setup_secret(store, &secret)?,
+        None if !has_setup_secret(store)? => {
+            let secret = BASE32_NOPAD.encode(&random(20));
+            set_setup_secret(store, &secret)?;
+            eprintln!("openboard: this server has no setup secret yet. Use this one to claim it (shown once): {secret}");
+        }
+        None => {}
+    }
+    Ok(handle(store, now, &req))
+}
+
 #[derive(Deserialize)]
 struct Reply {
     protocol: u32,
