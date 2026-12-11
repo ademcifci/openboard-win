@@ -1008,6 +1008,7 @@ try {
         try {
             if (-not (Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000)) { throw "Settings did not open with a search box." }
             Wait-ForFocusClass $null "Search settings" | Out-Null  # focus is set just after the dialog opens
+            Start-Sleep -Milliseconds 500  # let the dialog's own initial-focus pass finish; a human never types this fast
             Send "backup"
             if (-not (Find-Text "2 settings found" 3000)) {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 500
