@@ -265,5 +265,26 @@ internal static class NativeMethods
     public static extern nint openboard_sync_settings(nint pathUtf8, nint jsonUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_claim(nint pathUtf8, nint jsonUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_login(nint pathUtf8, nint jsonUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_code(nint pathUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_devices(nint pathUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_remove(nint pathUtf8, nint deviceUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_rotate(nint pathUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_sync_server_forget(nint pathUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void openboard_string_free(nint value);
 }

@@ -1826,9 +1826,130 @@ mod sync {
         unsafe { call(path, |store| disable(KEY_SERVICE, store)) }
     }
 
+    // An HTTP sync server (feature `sync-http-client`; PROTOCOL.md section 4). The sign-in lives in the credential
+    // store, the address in the store; the background service, when running, syncs with it by itself.
+    // claim, login, devices, remove, rotate and forget call the server: call them off the UI thread.
+
+    /// `{"url", "secret"}` or `{"url", "code"}`.
+    #[cfg(feature = "sync-http-client")]
+    #[derive(serde::Deserialize)]
+    struct ServerSignIn {
+        url: String,
+        #[serde(default)]
+        secret: String,
+        #[serde(default)]
+        code: String,
+    }
+
+    #[cfg(feature = "sync-http-client")]
+    fn sign_in(json: &str) -> Result<ServerSignIn, CoreError> {
+        serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Bad server details: {e}")))
+    }
+
+    /// Claims the server with its setup secret (once). Returns `{code, seconds_left, otpauth}`.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_claim(path: *const c_char, json: *const c_char) -> *mut c_char {
+        unsafe {
+            call2(path, json, |store, json| {
+                let s = sign_in(&json)?;
+                json_string(&crate::sync::client::claim(store, KEY_SERVICE, &s.url, &s.secret)?)
+            })
+        }
+    }
+
+    /// Signs in with a code. Returns the sync status.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_login(path: *const c_char, json: *const c_char) -> *mut c_char {
+        unsafe {
+            call2(path, json, |store, json| {
+                let s = sign_in(&json)?;
+                crate::sync::client::login(store, KEY_SERVICE, &s.url, &s.code)?;
+                status(store)
+            })
+        }
+    }
+
+    /// `{code, seconds_left, otpauth}`; an error on a PC that did not claim the server. No network.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_code(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| json_string(&crate::sync::client::code(store, KEY_SERVICE)?)) }
+    }
+
+    /// `{"devices": [{device, name, last_seen}]}`.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_devices(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| json_string(&crate::sync::client::devices(store, KEY_SERVICE)?)) }
+    }
+
+    /// Signs a device out of the server. Returns the device list.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_remove(path: *const c_char, device: *const c_char) -> *mut c_char {
+        unsafe {
+            call2(path, device, |store, device| {
+                crate::sync::client::remove(store, KEY_SERVICE, &device)?;
+                json_string(&crate::sync::client::devices(store, KEY_SERVICE)?)
+            })
+        }
+    }
+
+    /// A new code seed. Returns `{code, seconds_left, otpauth}`.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_rotate(path: *const c_char) -> *mut c_char {
+        unsafe { call(path, |store| json_string(&crate::sync::client::rotate(store, KEY_SERVICE)?)) }
+    }
+
+    /// Signs this PC out of the server and forgets it, token and seed too. Returns the sync status.
+    ///
+    /// # Safety
+    /// Pointers must be valid UTF-8.
+    #[cfg(feature = "sync-http-client")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn openboard_sync_server_forget(path: *const c_char) -> *mut c_char {
+        unsafe {
+            call(path, |store| {
+                crate::sync::client::forget(store, KEY_SERVICE)?;
+                status(store)
+            })
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[cfg(feature = "sync-http-client")]
+        #[test]
+        fn server_calls_without_a_server_say_so_and_forget_is_harmless() {
+            let store = open_store(":memory:").unwrap();
+            assert!(crate::sync::client::devices(&store, "OpenBoard sync (ffi unit test)").is_err());
+            assert!(sign_in("{").is_err() && sign_in(r#"{"url": "https://x"}"#).is_ok());
+            let status: serde_json::Value = serde_json::from_str(&status(&store).unwrap()).unwrap();
+            assert!(status["server"].is_null());
+        }
 
         // Its own service name: a real "OpenBoard sync" identity is never touched.
         const TEST_SERVICE: &str = "OpenBoard sync (ffi unit test)";
