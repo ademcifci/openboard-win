@@ -9,17 +9,7 @@
 //! one *order cell* per lane (task ids) and per project (lane ids). The triggers only mark those dirty, and the
 //! next `changes_since` / `vector` / `apply` stamps them (moving a task rewrites a whole lane).
 //!
-//! Wire format (serde JSON, all fields required, devices are opaque strings):
-//! ```json
-//! { "vector": {"<device>": 12},
-//!   "cells": [{"t": "task", "r": "<row id; composite keys joined by |>", "c": "title", "v": "x",
-//!              "h": 123, "d": "<device>", "n": 7}],
-//!   "orders": [{"t": "lane_tasks" | "project_lanes", "r": "<lane or project id>", "ids": ["..."],
-//!               "h": 123, "d": "<device>", "n": 8}],
-//!   "tombstones": [{"t": "task", "r": "<row id>", "h": 123, "d": "<device>", "n": 9}] }
-//! ```
-//! `v` is a JSON null, number or string; `present` cells carry null. `vector` is the sender's `{device: counter}`.
-//! `apply` returns a summary JSON; see `Summary`.
+//! The wire format and the protocol are described in `PROTOCOL.md`.
 
 use std::collections::BTreeMap;
 
@@ -30,6 +20,8 @@ use crate::error::CoreError;
 
 mod apply;
 mod changes;
+#[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
+pub(crate) mod exchange;
 #[cfg(feature = "sync-net")]
 pub mod net;
 #[cfg(test)]

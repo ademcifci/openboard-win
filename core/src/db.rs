@@ -67,6 +67,8 @@ pub(crate) fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(),
     }
     // A bad migration is hard to undo, so keep a copy to go back to. An empty path is an in-memory or
     // temporary database, which has nothing to keep.
+    // Not in the browser: no `std::fs` there and the always-on peer holds the board.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     if applied > 0
         && let Some(path) = conn.path().filter(|path| !path.is_empty())
     {

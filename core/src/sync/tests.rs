@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use rusqlite::Connection;
 
-use super::TABLES;
+use super::{TABLES, exchange as x};
 use crate::db;
 use crate::error::CoreError;
 use crate::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
@@ -901,8 +901,68 @@ fn synced_schema_is_pinned_to_the_protocol() {
         .collect();
     schema.sort();
     assert_eq!(
-        (super::net::PROTOCOL, schema.join(";")),
+        (x::PROTOCOL, schema.join(";")),
         (1, EXPECTED.to_string()),
-        "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/net.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
+        "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
+}
+
+// MARK: exchange (the conversation without a network)
+
+/// One whole session between two stores, each side's frames handed straight to the other.
+fn exchange_session(a: &ProjectStore, b: &ProjectStore) -> Result<(), CoreError> {
+    let (ha, hb) = (x::hello(a)?, x::hello(b)?);
+    let (ta, tb) = (x::check_hello(&hb)?, x::check_hello(&ha)?); // ta: b's hello as a sees it
+    let (for_b, for_a) = (x::changes_for(a, &ta)?, x::changes_for(b, &tb)?);
+    x::apply(a, for_a.into_bytes())?;
+    x::apply(b, for_b.into_bytes())?;
+    let (da, db) = (x::done(a)?, x::done(b)?);
+    x::check_done(&db)?;
+    x::check_done(&da)
+}
+
+#[test]
+fn two_stores_converge_through_the_functions_alone() {
+    let p = pair();
+    let project = first_project(&p.a);
+    p.a.create_lane(project.clone(), "Review".into(), TaskStatus::Todo).unwrap();
+    p.b.create_label(project, "chore".into(), "#00ff00".into()).unwrap();
+    assert_ne!(dump(&p.a), dump(&p.b));
+    for _ in 0..2 {
+        exchange_session(&p.a, &p.b).unwrap(); // the second settles the order cells the first stamped
+    }
+    assert_eq!(dump(&p.a), dump(&p.b));
+    converge(&p.a, &p.b, "after a session");
+}
+
+#[test]
+fn hello_is_protocol_and_vector_on_the_wire() {
+    let p = pair();
+    let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
+    assert_eq!(v["protocol"], 1);
+    assert!(v["vector"]["a"].is_number());
+    assert_eq!(v.as_object().unwrap().len(), 2);
+    assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
+}
+
+#[test]
+fn another_protocol_is_refused_with_the_update_message() {
+    let e = x::check_hello(br#"{"protocol":2,"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("speaks sync protocol Some(2), this one speaks 1"), "{e}");
+    assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
+    let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("None"), "{e}");
+}
+
+#[test]
+fn an_unpair_notice_is_refused_as_a_hello_and_garbage_is_not_understood() {
+    let e = x::check_hello(br#"{"unpair":true}"#).err().unwrap().to_string();
+    assert!(e.contains("The other device has unpaired this one."), "{e}");
+    let unpair: x::Head = x::parse(br#"{"unpair":true}"#).unwrap();
+    assert_eq!(unpair.unpair, Some(true));
+    let e = x::check_hello(b"nope").err().unwrap().to_string();
+    assert!(e.contains("does not understand"), "{e}");
+    assert!(x::check_done(b"{}").is_err());
+    let p = pair();
+    assert!(x::apply(&p.a, vec![0xff, 0xfe]).unwrap_err().to_string().contains("not text"));
 }

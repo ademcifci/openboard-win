@@ -1,0 +1,61 @@
+# Manual checks for the sync and web work: iroh sync tests on Linux and macOS, the Rust 1.91 minimum, and the wasm
+# build of web/core-wasm. Not part of CI; run it from the Actions tab.
+name: Sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync-tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Tests with sync-net
+        run: cargo test --locked --features sync-net
+        working-directory: core
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust 1.91
+        run: rustup toolchain install 1.91 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Check, default features
+        run: cargo +1.91 check --locked
+        working-directory: core
+      - name: Check, sync-net
+        run: cargo +1.91 check --locked --features sync-net
+        working-directory: core
+
+  wasm:
+    runs-on: ubuntu-latest # has clang, which sqlite-wasm-rs needs to compile SQLite
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/core-wasm
+      - name: wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build core-wasm
+        run: cargo build --locked --release --target wasm32-unknown-unknown
+        working-directory: web/core-wasm
+      - name: wasm-bindgen-cli at the locked version
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+        working-directory: web/core-wasm
+      - name: Bind
+        run: wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/openboard_core_wasm.wasm
+        working-directory: web/core-wasm
