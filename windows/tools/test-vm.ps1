@@ -83,6 +83,20 @@ try {
     }
     Copy-Item $zip -Destination C:\ob\src.zip -ToSession $session
     Invoke-Command -Session $session -ScriptBlock { Expand-Archive C:\ob\src.zip C:\ob\src; Remove-Item C:\ob\src.zip }
+    # Turning sync on raises a Windows Firewall prompt that stays on screen and steals the foreground from every later step.
+    # Allow the exes up front, in both folders the tests run from (src, and the windows copy that Setup makes); the checkpoint
+    # restore wipes rules added by hand, and the path changes with the TFM.
+    $exeRelative = Get-ChildItem (Join-Path $windows $buildRel) -Recurse -Include OpenBoard.Win.exe, openboard.exe |
+        ForEach-Object { $_.FullName.Substring($windows.Length + 1) }
+    Invoke-Command -Session $session -ArgumentList (,$exeRelative) -ScriptBlock {
+        param($relative)
+        Get-NetFirewallRule -DisplayName "OpenBoard*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        foreach ($root in "C:\ob\src", "C:\ob\windows") {
+            foreach ($path in $relative) {
+                New-NetFirewallRule -DisplayName "OpenBoard test ($root\$path)" -Direction Inbound -Action Allow -Program "$root\$path" | Out-Null
+            }
+        }
+    }
     Remove-Item $zip
 
     # A remote session has no desktop to type into. A task set to run in the signed-in user's session has one.
