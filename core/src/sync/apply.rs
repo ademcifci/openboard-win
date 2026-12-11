@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::V
 use serde::Serialize;
 
 use super::{
-    ChangeSet, ORDERS, Stamp, TABLES, Tomb, bump, cell_cols, flush, in_tx, keys, own_device, require_enabled,
+    ChangeSet, ORDERS, Stamp, TABLES, Tomb, bump, cell_cols, in_tx, keys, own_device, require_enabled, stamp,
     where_keys,
 };
 use crate::db;
@@ -82,7 +82,6 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
         // Writing nothing keeps `PRAGMA data_version` still, so two settled peers do not wake each other for ever.
         return Ok(serde_json::to_string(&Summary::default()).expect("a summary serializes"));
     }
-    flush(conn)?;
     let summary = in_tx(conn, |tx| run(tx, &set))?;
     Ok(serde_json::to_string(&summary).expect("a summary serializes"))
 }
@@ -590,7 +589,7 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
 
 /// Puts the tasks of a lane (or the lanes of a project) in the order of the winning order cell, or in their current
 /// order when no remote cell won. Members the order does not name go last in their current order. That result is
-/// this device's opinion, so it is marked dirty and stamped as a local write that wins on the peers.
+/// this device's opinion, so it is stamped here, directly (the triggers are off while applying), as a local write that wins on the peers.
 fn normalize(tx: &Connection, kind: &str, container: &str, touched: &Touched) -> Result<(), CoreError> {
     let (select, update, first) = if kind == "lane_tasks" {
         (
@@ -624,7 +623,7 @@ fn normalize(tx: &Connection, kind: &str, container: &str, touched: &Touched) ->
         statement.execute(params![id, i as i64 + first])?;
     }
     if !tail.is_empty() {
-        tx.execute("INSERT INTO obsync_dirty VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![kind, container])?;
+        stamp(tx, kind, container, "order")?; // members exist, so the container does
     }
     Ok(())
 }

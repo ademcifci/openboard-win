@@ -272,6 +272,75 @@ fn rule2_order_is_one_cell_per_lane_and_unknown_ids_go_last() {
     }
 }
 
+fn counter(s: &ProjectStore) -> i64 {
+    count(s, "SELECT counter FROM obsync_self")
+}
+
+fn order_hlc(s: &ProjectStore, lane: &str) -> i64 {
+    count(s, &format!("SELECT hlc FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = '{lane}' AND col = 'order'"))
+}
+
+/// The later edit wins an order, whichever device reads its changes last (stamps come from the edit, not the sync).
+#[test]
+fn rule2_the_later_edit_wins_whichever_device_syncs_last() {
+    for a_syncs_last in [true, false] {
+        let p = pair();
+        let lane = lane_ids(&p.a)[0].clone();
+        let ids = lane_order(&p.a, &lane);
+        p.a.move_task(ids[2].clone(), lane.clone(), 0).unwrap();
+        tick();
+        p.b.move_task(ids[1].clone(), lane.clone(), 0).unwrap();
+        tick();
+        let later = lane_order(&p.b, &lane);
+        assert_ne!(lane_order(&p.a, &lane), later);
+        let last = if a_syncs_last { &p.a } else { &p.b };
+        last.sync_vector().unwrap();
+        converge(&p.a, &p.b, "later edit");
+        assert_eq!(
+            (lane_order(&p.a, &lane), lane_order(&p.b, &lane)),
+            (later.clone(), later),
+            "a last: {a_syncs_last}"
+        );
+    }
+}
+
+/// A store enabled with the old (mark dirty) triggers gets the stamping triggers on reopening.
+#[test]
+fn a_store_with_the_old_order_triggers_is_upgraded_on_reopen() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    std::fs::copy(template(), &path).unwrap();
+    let s = open(&path);
+    let lane = lane_ids(&s)[0].clone();
+    {
+        let c = s.connection();
+        c.execute_batch(
+            "CREATE TABLE obsync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID",
+        )
+        .unwrap();
+        for (table, kind, parent) in [("task", "lane_tasks", "lane_id"), ("lane", "project_lanes", "project_id")] {
+            let mark = format!("INSERT INTO obsync_dirty VALUES ('{kind}', NEW.{parent}) ON CONFLICT DO NOTHING;");
+            let idle = "WHEN (SELECT applying FROM obsync_self) = 0";
+            c.execute_batch(&format!(
+                "DROP TRIGGER obsync_{table}_o_i; DROP TRIGGER obsync_{table}_o_u;
+                 CREATE TRIGGER obsync_{table}_o_i AFTER INSERT ON {table} {idle} BEGIN {mark} END;
+                 CREATE TRIGGER obsync_{table}_o_u AFTER UPDATE OF sort_order, {parent} ON {table} {idle} \
+                 AND (OLD.sort_order IS NOT NEW.sort_order OR OLD.{parent} IS NOT NEW.{parent}) BEGIN {mark} END"
+            ))
+            .unwrap();
+        }
+        c.execute("INSERT INTO obsync_dirty VALUES ('lane_tasks', ?1)", [&lane]).unwrap();
+    }
+    let before = order_hlc(&s, &lane);
+    drop(s);
+    let s = open(&path);
+    assert_eq!(count(&s, "SELECT count(*) FROM sqlite_master WHERE name = 'obsync_dirty'"), 0);
+    assert!(order_hlc(&s, &lane) > before, "what the old triggers left pending is stamped");
+    let (hlc, n) = (order_hlc(&s, &lane), counter(&s));
+    s.move_task(lane_order(&s, &lane)[2].clone(), lane.clone(), 0).unwrap();
+    assert!(order_hlc(&s, &lane) > hlc && counter(&s) > n, "a move stamps the order cell at once");
+}
+
 #[test]
 fn rule3_a_recreated_row_beats_its_tombstone() {
     let p = pair();
@@ -849,6 +918,8 @@ fn a_store_with_the_old_sync_names_is_renamed_on_open() {
             "DROP INDEX obsync_cell_counter; DROP INDEX obsync_tombstone_counter; DROP INDEX obsync_task_number",
         )
         .unwrap();
+        c.execute_batch("CREATE TABLE obsync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id))")
+            .unwrap();
         for t in ["cell", "tombstone", "dirty", "self", "device", "peer", "name"] {
             c.execute_batch(&format!("ALTER TABLE obsync_{t} RENAME TO sync_{t}")).unwrap();
         }
