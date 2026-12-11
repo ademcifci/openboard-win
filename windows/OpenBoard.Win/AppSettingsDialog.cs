@@ -251,9 +251,16 @@ public sealed class AppSettingsDialog : ContentDialog
         Opened += (_, _) =>
         {
             _searchBox.Focus(FocusState.Programmatic);
-            if (focusKey is null) return;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
+                if (focusKey is null)
+                {
+                    // ContentDialog's own initial focus runs after Opened and can land on the Close button; caret at end, nothing selected, so typed text isn't replaced.
+                    if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is TextBox focused && ReferenceEquals(focused, _searchBox)) return;
+                    _searchBox.Focus(FocusState.Programmatic);
+                    _searchBox.Select(_searchBox.Text.Length, 0);
+                    return;
+                }
                 if (!_rows.TryGetValue(focusKey, out var row)) return;
                 row.StartBringIntoView();
                 if (FirstControl(row) is { } target) target.Focus(FocusState.Programmatic);
