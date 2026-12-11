@@ -2563,6 +2563,7 @@ dependencies = [
  "tokio",
  "uniffi",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
