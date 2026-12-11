@@ -12,7 +12,7 @@ jobs:
   sync-tests:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]  # Intel pool: the arm64 pool was full (12-2026); switch back once it runs
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
