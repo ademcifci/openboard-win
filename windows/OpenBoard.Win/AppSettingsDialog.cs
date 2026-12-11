@@ -246,50 +246,8 @@ public sealed class AppSettingsDialog : ContentDialog
             if (e.Key == Windows.System.VirtualKey.Escape && ClearSearch()) e.Handled = true; // empty box: Esc closes the dialog as before
         };
         var search = DialogChrome.EnsureLabeled(_searchBox);
-        // Search box is focused synchronously (as NewTaskDialog does) so it beats the chrome's Close button and the user's first key; the row focus is deferred to Low so it lands after ShellDialogs re-wraps the content.
-        _searchBox.TabIndex = 0; // lowest TabIndex makes it the first focusable element, ahead of the chrome's Close button, whatever focus pass runs later
-        // Race: after Opened, ContentDialog runs its own initial-focus pass, which can re-focus the
-        // search box (selecting the user's first typed character). For about 1 s, or until the
-        // user's first key or pointer press, programmatic focus moves away from the intended element are redirected to it.
-        UIElement intended = _searchBox;
-        var opening = false;
-        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
-        void EndOpening()
-        {
-            if (!opening) return;
-            opening = false;
-            GettingFocus -= OnGettingFocus;
-            PreviewKeyDown -= OnKey;
-            RemoveHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer);
-            timer?.Stop();
-        }
-        // Observe only (never set Handled): the key or press still goes where focus is.
-        void OnKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e) => EndOpening();
-        void OnPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndOpening();
-        void OnGettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
-        {
-            if (args.NewFocusedElement == intended)
-            {
-                if (args.OldFocusedElement == intended) args.TryCancel(); // re-focusing the same element selects typed text
-                return;
-            }
-
-            if (args.InputDevice != Microsoft.UI.Xaml.Input.FocusInputDeviceKind.None) return; // user-driven: Tab, pointer
-            if (!args.TrySetNewFocusedElement(intended)) args.TryCancel();
-        }
-        Opened += (_, _) =>
-        {
-            opening = true;
-            GettingFocus += OnGettingFocus;
-            PreviewKeyDown += OnKey;
-            AddHandler(PointerPressedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)OnPointer, true);
-            timer = DispatcherQueue.CreateTimer();
-            timer.Interval = TimeSpan.FromSeconds(1);
-            timer.IsRepeating = false;
-            timer.Tick += (_, _) => EndOpening();
-            timer.Start();
-            _searchBox.Focus(FocusState.Programmatic);
-        };
+        _searchBox.TabIndex = 0; // ContentDialog's initial-focus pass picks the first tab stop; otherwise it lands on the chrome's Close button
+        Opened += (_, _) => _searchBox.Focus(FocusState.Programmatic); // as NewTaskDialog does
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
         Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
