@@ -18,7 +18,7 @@ set is JSON that carries cells between stores; a transport only moves it.
 | HLC | A hybrid logical clock, `unix milliseconds * 65536 + logical`. A new write gets `max(last HLC + 1, now * 65536)`, so a write is always later than anything this store has seen. |
 | stamp | `(HLC, device)`. Stamps compare as a pair, HLC first, then device as text, so there is never a tie. |
 | cell | One column of one row, with its value and the stamp of its last write. A `present` pseudo cell per row marks the row's incarnation. |
-| order cell | `sort_order` of tasks and lanes is not a per-row cell. One cell per lane holds its task ids in order (`lane_tasks`), one per project its lane ids (`project_lanes`). |
+| order cell | `sort_order` of tasks and lanes is not a per-row cell. One cell per lane holds its task ids in order (`lane_tasks`), one per project its lane ids (`project_lanes`). Like any cell it is stamped when the edit happens, not when it is next sent; its ids are read from the live rows when a change set is made. |
 | tombstone | The stamp of a delete, per row. |
 | vector | `{device: highest counter this store has}`. It tells a peer what to send. |
 

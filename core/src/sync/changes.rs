@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 
-use super::{Cell, ChangeSet, ORDERS, Order, TABLES, Tomb, cell_cols, flush, keys, require_enabled, where_keys};
+use super::{Cell, ChangeSet, ORDERS, Order, TABLES, Tomb, cell_cols, keys, require_enabled, where_keys};
 use crate::error::CoreError;
 
 fn vector_map(conn: &Connection) -> Result<BTreeMap<String, i64>, CoreError> {
@@ -22,7 +22,6 @@ fn vector_map(conn: &Connection) -> Result<BTreeMap<String, i64>, CoreError> {
 /// `{device: highest counter seen}`: what this store already has.
 pub(crate) fn vector(conn: &Connection) -> Result<String, CoreError> {
     require_enabled(conn)?;
-    flush(conn)?;
     Ok(serde_json::to_string(&vector_map(conn)?).expect("a map of numbers serializes"))
 }
 
@@ -42,7 +41,6 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
     require_enabled(conn)?;
     let have: BTreeMap<String, i64> = serde_json::from_str(vector_json)
         .map_err(|e| CoreError::invalid(format!("The vector is not {{device: counter}}: {e}")))?;
-    flush(conn)?;
     let tx = conn.unchecked_transaction()?; // one snapshot for all the reads below
     let mut set = ChangeSet { vector: vector_map(&tx)?, cells: vec![], orders: vec![], tombstones: vec![] };
     let devices: Vec<(i64, String)> = tx

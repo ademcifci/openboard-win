@@ -6,8 +6,9 @@
 //! Capture: triggers (built-in SQLite only) write one *cell* per (table, row, column) into `obsync_cell`, with an
 //! HLC (`unix ms * 65536 + logical`), the writing device and a per-device counter. A `present` pseudo cell per
 //! row marks its incarnation. Deletes write a tombstone. `sort_order` of tasks and lanes is not captured per row:
-//! one *order cell* per lane (task ids) and per project (lane ids). The triggers only mark those dirty, and the
-//! next `changes_since` / `vector` / `apply` stamps them (moving a task rewrites a whole lane).
+//! one *order cell* per lane (task ids) and per project (lane ids). Its triggers stamp it at edit time like any other
+//! cell (moving a task may rewrite several `sort_order` values, one stamp each); the ids are read from the live rows
+//! when changes are sent. The later edit wins, not the later sync.
 //!
 //! The wire format and the protocol are described in `PROTOCOL.md`.
 
@@ -140,7 +141,6 @@ CREATE TABLE IF NOT EXISTS obsync_device (n INTEGER PRIMARY KEY, id TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS obsync_self (dev INTEGER NOT NULL, counter INTEGER NOT NULL, hlc INTEGER NOT NULL, applying INTEGER NOT NULL DEFAULT 0, stamp TEXT);
 CREATE TABLE IF NOT EXISTS obsync_cell (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS obsync_tombstone (tbl TEXT NOT NULL, row_id TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS obsync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
 ";
 
 /// Paired devices and this device's display name (at most one row). Also created on demand for stores that enabled
@@ -377,6 +377,7 @@ fn install(conn: &Connection) -> Result<(), CoreError> {
     for (_, sql) in create {
         conn.execute_batch(&sql)?;
     }
+    drain_old_dirty(conn)?;
     backfill(conn)?;
     save_stamp(conn)
 }
@@ -441,13 +442,22 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
         }
     }
     conn.execute("UPDATE obsync_self SET counter = ?1", [counter])?;
-    conn.execute_batch(
-        "INSERT OR IGNORE INTO obsync_dirty SELECT 'lane_tasks', l.id FROM lane l
-           WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = l.id);
-         INSERT OR IGNORE INTO obsync_dirty SELECT 'project_lanes', p.id FROM project p
-           WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = p.id);",
-    )?;
-    flush_in(conn)
+    for (kind, sql) in [
+        (
+            "lane_tasks",
+            "SELECT l.id FROM lane l WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = l.id)",
+        ),
+        (
+            "project_lanes",
+            "SELECT p.id FROM project p WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = p.id)",
+        ),
+    ] {
+        let ids = conn.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            stamp(conn, kind, &id, "order")?;
+        }
+    }
+    Ok(())
 }
 
 fn bump(conn: &Connection, n: usize) -> Result<(), CoreError> {
@@ -466,8 +476,17 @@ fn stamp(conn: &Connection, t: &str, r: &str, c: &str) -> Result<(), CoreError> 
     Ok(())
 }
 
-/// Stamps the order cells the triggers marked dirty (one counter each), then clears the marks.
-fn flush_in(conn: &Connection) -> Result<(), CoreError> {
+/// Older triggers only marked order cells dirty in `obsync_dirty` and a later read stamped them. Stamp what such a
+/// store still has pending, then drop the table: nothing writes it any more.
+fn drain_old_dirty(conn: &Connection) -> Result<(), CoreError> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'obsync_dirty')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        return Ok(());
+    }
     let dirty: Vec<(String, String)> = conn
         .prepare("SELECT kind, id FROM obsync_dirty")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -480,14 +499,7 @@ fn flush_in(conn: &Connection) -> Result<(), CoreError> {
             stamp(conn, &kind, &id, "order")?;
         }
     }
-    conn.execute("DELETE FROM obsync_dirty", [])?;
-    Ok(())
-}
-
-fn flush(conn: &Connection) -> Result<(), CoreError> {
-    if conn.query_row("SELECT EXISTS (SELECT 1 FROM obsync_dirty)", [], |r| r.get::<_, bool>(0))? {
-        in_tx(conn, |tx| flush_in(tx))?;
-    }
+    conn.execute_batch("DROP TABLE obsync_dirty")?;
     Ok(())
 }
 
@@ -555,7 +567,10 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
         ));
     }
     for (table, kind, parent) in [("task", "lane_tasks", "lane_id"), ("lane", "project_lanes", "project_id")] {
-        let mark = format!("INSERT INTO obsync_dirty VALUES ('{kind}', NEW.{parent}) ON CONFLICT DO NOTHING;");
+        let mark = format!(
+            "{} INSERT INTO obsync_cell SELECT '{kind}', NEW.{parent}, 'order', hlc, dev, counter FROM obsync_self WHERE applying = 0 {upsert};",
+            bump(1, "")
+        );
         out.push((
             format!("obsync_{table}_o_i"),
             format!("CREATE TRIGGER obsync_{table}_o_i AFTER INSERT ON {table} {idle} BEGIN {mark} END"),
