@@ -213,11 +213,8 @@ fn parse<T: DeserializeOwned>(body: &str) -> Result<T, Fail> {
 }
 
 fn locked(now: u64, until: u64) -> Fail {
-    let mut f = fail(
-        429,
-        "locked",
-        format!("Too many wrong codes. Try again in {} minutes.", (until - now).div_ceil(60)),
-    );
+    let mut f =
+        fail(429, "locked", format!("Too many wrong codes. Try again in {} minutes.", (until - now).div_ceil(60)));
     f.extra = Some(("until", until.into()));
     f
 }
@@ -273,7 +270,11 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
                 "UPDATE obsync_http_token SET revoked = 1 WHERE device = ?1 AND revoked = 0",
                 [&p["/v1/devices/".len()..]],
             )?;
-            if gone == 0 { Err(fail(404, "not_found", "No device with that id is signed in.")) } else { Ok("{}".into()) }
+            if gone == 0 {
+                Err(fail(404, "not_found", "No device with that id is signed in."))
+            } else {
+                Ok("{}".into())
+            }
         }
         ("POST", "/v1/totp/rotate") => {
             let seed = random(20);
@@ -296,7 +297,10 @@ fn auth(conn: &Connection, bearer: Option<&str>, now: u64) -> Result<String, Fai
         None => Err(fail(401, "unauthorized", "Sign in again.")),
         Some((_, true)) => Err(fail(401, "unpaired", "The other device has unpaired this one.")),
         Some((device, false)) => {
-            conn.execute("UPDATE obsync_http_token SET last_seen = ?2 WHERE hash = ?1", params![hash, now.cast_signed()])?;
+            conn.execute(
+                "UPDATE obsync_http_token SET last_seen = ?2 WHERE hash = ?1",
+                params![hash, now.cast_signed()],
+            )?;
             Ok(device)
         }
     }
@@ -321,7 +325,10 @@ fn sign_in(body: &str) -> Result<SignIn, Fail> {
 }
 
 /// Runs `f` as one transaction whose `Err(Fail)` still commits (a wrong code must count).
-fn decide(conn: &Connection, f: impl FnOnce(&Connection) -> Result<Result<String, Fail>, CoreError>) -> Result<String, Fail> {
+fn decide(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<Result<String, Fail>, CoreError>,
+) -> Result<String, Fail> {
     in_tx(conn, |tx| f(tx))?
 }
 
@@ -426,9 +433,15 @@ pub(crate) fn cli(store_path: &str) -> i32 {
     }
 }
 
-pub(crate) fn run_one(store: &ProjectStore, secret: Option<String>, input: &str, now: u64) -> Result<Response, CoreError> {
-    let req: Request = serde_json::from_str(input)
-        .map_err(|e| CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}")))?;
+pub(crate) fn run_one(
+    store: &ProjectStore,
+    secret: Option<String>,
+    input: &str,
+    now: u64,
+) -> Result<Response, CoreError> {
+    let req: Request = serde_json::from_str(input).map_err(|e| {
+        CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}"))
+    })?;
     if own_device(&store.connection())?.is_none() {
         store.sync_enable(uuid::Uuid::new_v4().to_string())?;
     }
@@ -437,7 +450,9 @@ pub(crate) fn run_one(store: &ProjectStore, secret: Option<String>, input: &str,
         None if !has_setup_secret(store)? => {
             let secret = BASE32_NOPAD.encode(&random(20));
             set_setup_secret(store, &secret)?;
-            eprintln!("openboard: this server has no setup secret yet. Use this one to claim it (shown once): {secret}");
+            eprintln!(
+                "openboard: this server has no setup secret yet. Use this one to claim it (shown once): {secret}"
+            );
         }
         None => {}
     }
@@ -491,10 +506,8 @@ pub(crate) fn client_sync_with(
             let (changes, more) = changes_page(&conn, &theirs, page)?;
             (changes, more, vector(&conn)?)
         };
-        let body = format!(
-            r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#,
-            json!(device)
-        );
+        let body =
+            format!(r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#, json!(device));
         let sent = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(token.into()), body };
         let r = send(sent)?;
         if r.status != 200 {
@@ -503,8 +516,9 @@ pub(crate) fn client_sync_with(
                 .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
             return Err(CoreError::invalid(message.unwrap_or_else(|| format!("The server answered {}.", r.status))));
         }
-        let reply: Reply = serde_json::from_str(&r.body)
-            .map_err(|e| CoreError::invalid(format!("The server sent something this version does not understand: {e}")))?;
+        let reply: Reply = serde_json::from_str(&r.body).map_err(|e| {
+            CoreError::invalid(format!("The server sent something this version does not understand: {e}"))
+        })?;
         if reply.protocol != PROTOCOL {
             return Err(CoreError::invalid(format!(
                 "The server speaks sync protocol {}, this one speaks {PROTOCOL}. Update OpenBoard on both sides.",
@@ -514,7 +528,10 @@ pub(crate) fn client_sync_with(
         let conn = store.connection();
         apply(&conn, &serde_json::to_string(&reply.changes).expect("a change set serializes"))?;
         theirs = json!(reply.vector).to_string();
-        conn.execute("INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)", params![server, theirs])?;
+        conn.execute(
+            "INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)",
+            params![server, theirs],
+        )?;
         if !more && !reply.more {
             return Ok(());
         }
@@ -559,6 +576,8 @@ mod tests {
         assert_ne!(random(32), random(32));
         assert_eq!(random(32).len(), 32);
         let uri = otpauth(b"12345678901234567890");
-        assert!(uri.starts_with("otpauth://totp/OpenBoard:OpenBoard%20server?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&"));
+        assert!(
+            uri.starts_with("otpauth://totp/OpenBoard:OpenBoard%20server?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&")
+        );
     }
 }

@@ -25,12 +25,12 @@ mod changes;
 pub(crate) mod exchange;
 #[cfg(feature = "sync-http")]
 pub mod http;
+#[cfg(all(test, feature = "sync-http"))]
+mod http_tests;
 #[cfg(feature = "sync-net")]
 pub mod net;
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, feature = "sync-http"))]
-mod http_tests;
 
 pub(crate) use apply::apply;
 pub(crate) use changes::{changes_since, vector};

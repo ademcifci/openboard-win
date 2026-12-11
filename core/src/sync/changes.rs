@@ -81,7 +81,7 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
     let mut cut = false;
     if found.len() + set.tombstones.len() > limit {
         // (hlc, device, counter) is unique; a row is (table, row id).
-        let mut all: Vec<((i64, &str, i64), (&str, &str))> = found
+        let mut all: Vec<_> = found
             .iter()
             .map(|f| ((f.3, f.4.as_str(), f.5), (f.0.as_str(), f.1.as_str())))
             .chain(set.tombstones.iter().map(|t| ((t.h, t.d.as_str(), t.n), (t.t.as_str(), t.r.as_str()))))

@@ -19,6 +19,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      - name: Tests with sync-http
+        run: cargo test --locked --features sync-http
+        working-directory: core
+      - name: Tests with sync-net and sync-http
+        run: cargo test --locked --features "sync-net sync-http"
+        working-directory: core
       - name: Tests with sync-net
         run: cargo test --locked --features sync-net
         working-directory: core
@@ -34,6 +40,9 @@ jobs:
           workspaces: core
       - name: Check, default features
         run: cargo +1.91 check --locked
+        working-directory: core
+      - name: Check, sync-http
+        run: cargo +1.91 check --locked --features sync-http
         working-directory: core
       - name: Check, sync-net
         run: cargo +1.91 check --locked --features sync-net

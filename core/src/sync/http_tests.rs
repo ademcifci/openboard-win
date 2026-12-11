@@ -24,10 +24,8 @@ fn server() -> (Arc<ProjectStore>, Cleanup) {
 }
 
 fn seed(s: &ProjectStore) -> Vec<u8> {
-    let text: String = s
-        .connection()
-        .query_row("SELECT v FROM obsync_http_state WHERE k = 'seed'", [], |r| r.get(0))
-        .unwrap();
+    let text: String =
+        s.connection().query_row("SELECT v FROM obsync_http_state WHERE k = 'seed'", [], |r| r.get(0)).unwrap();
     data_encoding::BASE32_NOPAD.decode(text.as_bytes()).unwrap()
 }
 
@@ -49,7 +47,8 @@ fn claimed(s: &ProjectStore, device: &str) -> String {
 #[test]
 fn the_setup_secret_claims_once_then_it_is_refused() {
     let (s, _f) = server();
-    let (status, v) = call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": "x".repeat(30), "name": "pc", "device": "a" }));
+    let (status, v) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": "x".repeat(30), "name": "pc", "device": "a" }));
     assert_eq!((status, v["error"]["code"].as_str()), (403, Some("refused")));
     let (status, v) =
         call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "PC", "device": "a" }));
@@ -62,16 +61,17 @@ fn the_setup_secret_claims_once_then_it_is_refused() {
         call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "PC", "device": "b" }));
     assert_eq!((status, v["error"]["code"].as_str()), (403, Some("refused")));
     // Only a hash of the token is kept.
-    let kept: String = s.connection().query_row("SELECT group_concat(hash) FROM obsync_http_token", [], |r| r.get(0)).unwrap();
+    let kept: String =
+        s.connection().query_row("SELECT group_concat(hash) FROM obsync_http_token", [], |r| r.get(0)).unwrap();
     assert!(!kept.contains(&token));
 }
-
 
 #[test]
 fn a_short_setup_secret_and_an_unset_one_get_nowhere() {
     let (s, _f) = peer("s");
     assert!(set_setup_secret(&s, "short").is_err());
-    let (status, _) = call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "pc", "device": "a" }));
+    let (status, _) =
+        call(&s, NOW, "POST", "/v1/claim", None, json!({ "secret": SECRET, "name": "pc", "device": "a" }));
     assert_eq!(status, 403);
     let (status, v) = call(&s, NOW, "POST", "/v1/sync", None, json!({}));
     assert_eq!((status, v["error"]["code"].as_str()), (401, Some("unauthorized")));
@@ -183,7 +183,8 @@ fn errors_use_the_documented_statuses() {
     assert_eq!(call(&s, NOW, "GET", "/v1/sync", Some(&a), json!({})).0, 404);
     assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
     assert_eq!(call(&s, NOW, "POST", "/v1/claim", None, json!("not an object")).0, 400);
-    let big = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20) };
+    let big =
+        Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20) };
     assert_eq!(handle(&s, NOW, &big).status, 413);
 }
 
