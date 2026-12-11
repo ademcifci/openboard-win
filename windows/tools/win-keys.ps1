@@ -1948,6 +1948,23 @@ try {
         if (-not (Find-NameContains "Pin via palette" 4000)) { throw "Pinned task title did not appear in the sidebar." }
     }
 
+    Step "The open task panel shows a title edited elsewhere and does not revert it" {
+        Stabilize-BoardHarness
+        $task = Add-BoardTask "Panel ext before"
+        Click-Card "Panel ext before"
+        $box = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 4000
+        if (-not $box) { throw "Task panel did not open." }
+        $new = "Panel ext after $(Get-Date -Format HHmmss)"
+        & $script:cli --store $script:store edit $task.id --title $new | Out-Null
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $new -and $sw.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 250 }
+        if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $new) { throw "The open task panel still shows the old title after 10 s." }
+        Start-Sleep -Seconds 5
+        $stored = (& $script:cli --store $script:store show $task.id | ConvertFrom-Json).title
+        if ($stored -ne $new) { throw "The stored title was reverted to '$stored'." }
+        Dismiss-TaskPanel
+    }
+
     $newModuleLabel = "New module$([char]0x2026)"
     Step "The command palette opens the new-module field" {
         Ensure-BoardOpen
