@@ -402,6 +402,84 @@ fn sync(conn: &Connection, me: &str, body: &str, page: usize) -> Result<String, 
     Ok(format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?))
 }
 
+#[derive(Deserialize)]
+struct Reply {
+    protocol: u32,
+    vector: BTreeMap<String, i64>,
+    changes: ChangeSet,
+    #[serde(default)]
+    more: bool,
+}
+
+/// More round trips than this means the server is not taking what is sent (a page it cannot apply, sent again).
+const MAX_ROUNDS: usize = 10_000;
+
+/// Syncs `store` with the server at `server` (only a key for what is remembered), signed in with `token`.
+/// `send` moves one request and returns the reply (`Err` when it never arrived: nothing changes, call again).
+/// The server's last vector is kept per `server`, so only what it lacks is sent, a page at a time; the loop ends
+/// when neither side says `more`. The same function serves the desktop, the CLI and (through `fetch`) the browser.
+pub fn client_sync(
+    store: &ProjectStore,
+    server: &str,
+    token: &str,
+    send: impl FnMut(Request) -> Result<Response, CoreError>,
+) -> Result<(), CoreError> {
+    client_sync_with(store, server, token, send, PAGE)
+}
+
+pub(crate) fn client_sync_with(
+    store: &ProjectStore,
+    server: &str,
+    token: &str,
+    mut send: impl FnMut(Request) -> Result<Response, CoreError>,
+    page: usize,
+) -> Result<(), CoreError> {
+    let (device, mut theirs) = {
+        let conn = store.connection();
+        require_enabled(&conn)?;
+        ensure(&conn)?;
+        let theirs = conn
+            .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
+            .optional()?;
+        (own_device(&conn)?.unwrap_or_default(), theirs.unwrap_or_else(|| "{}".to_string()))
+    };
+    for _ in 0..MAX_ROUNDS {
+        let (changes, more, mine) = {
+            let conn = store.connection();
+            let (changes, more) = changes_page(&conn, &theirs, page)?;
+            (changes, more, vector(&conn)?)
+        };
+        let body = format!(
+            r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#,
+            json!(device)
+        );
+        let sent = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(token.into()), body };
+        let r = send(sent)?;
+        if r.status != 200 {
+            let message = serde_json::from_str::<Value>(&r.body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
+            return Err(CoreError::invalid(message.unwrap_or_else(|| format!("The server answered {}.", r.status))));
+        }
+        let reply: Reply = serde_json::from_str(&r.body)
+            .map_err(|e| CoreError::invalid(format!("The server sent something this version does not understand: {e}")))?;
+        if reply.protocol != PROTOCOL {
+            return Err(CoreError::invalid(format!(
+                "The server speaks sync protocol {}, this one speaks {PROTOCOL}. Update OpenBoard on both sides.",
+                reply.protocol
+            )));
+        }
+        let conn = store.connection();
+        apply(&conn, &serde_json::to_string(&reply.changes).expect("a change set serializes"))?;
+        theirs = json!(reply.vector).to_string();
+        conn.execute("INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)", params![server, theirs])?;
+        if !more && !reply.more {
+            return Ok(());
+        }
+    }
+    Err(CoreError::invalid("The server did not finish taking the changes. Try again later."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

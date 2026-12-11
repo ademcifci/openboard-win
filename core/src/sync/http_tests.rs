@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::http::{Request, check_code, handle, set_setup_secret, totp};
-use super::tests::{Cleanup, peer};
+use super::http::{Request, check_code, client_sync_with, handle, handle_with, set_setup_secret, totp};
+use super::tests::{Cleanup, dump, peer, tick};
 use crate::ProjectStore;
 use std::sync::Arc;
 
@@ -185,4 +185,158 @@ fn errors_use_the_documented_statuses() {
     assert_eq!(call(&s, NOW, "POST", "/v1/claim", None, json!("not an object")).0, 400);
     let big = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20) };
     assert_eq!(handle(&s, NOW, &big).status, 413);
+}
+
+/// A client signed in to `s` as the device it is. Device ids must match the store's, so `b` and `c` log in by code.
+fn signed_in(s: &ProjectStore, device: &str, now: u64) -> String {
+    let (status, v) = login(s, now, &code(s, now), device);
+    assert_eq!(status, 200, "{v}");
+    v["token"].as_str().unwrap().to_string()
+}
+
+/// One client sync through `handle_with` only; returns the number of requests it took.
+fn sync_via(client: &ProjectStore, s: &ProjectStore, token: &str, page: usize) -> usize {
+    let mut requests = 0;
+    client_sync_with(
+        client,
+        "http://server.test",
+        token,
+        |req| {
+            requests += 1;
+            Ok(handle_with(s, NOW, &req, page))
+        },
+        page,
+    )
+    .unwrap();
+    requests
+}
+
+fn count_tasks(s: &ProjectStore) -> i64 {
+    s.connection().query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn two_clients_and_a_server_converge_through_handle_only() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("From a".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    a.create_task(lane, "task from a".into(), false).unwrap();
+    tick();
+    let q = b.create_project("From b".into()).unwrap();
+    let lane = b.lanes(q.id.clone()).unwrap()[0].id.clone();
+    b.create_task(lane, "task from b".into(), false).unwrap();
+    for (c, t) in [(&a, &ta), (&b, &tb), (&a, &ta)] {
+        sync_via(c, &s, t, 1000);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+    assert!(dump(&s).iter().any(|l| l.contains("task from a")) && dump(&s).iter().any(|l| l.contains("task from b")));
+    // A second round with edits on both sides, one on the same card.
+
+    tick();
+    retitle(&a, &p.id, "renamed on a");
+    tick();
+    retitle(&b, &p.id, "renamed on b");
+    for (c, t) in [(&a, &ta), (&b, &tb), (&a, &ta), (&b, &tb)] {
+        sync_via(c, &s, t, 1000);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+    // Nothing left to say: one request each way.
+    assert_eq!(sync_via(&a, &s, &ta, 1000), 1);
+}
+
+#[test]
+fn a_retry_after_a_lost_reply_changes_nothing() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("Lossy".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    a.create_task(lane, "once".into(), false).unwrap();
+    let before = count_tasks(&s);
+    let lost = client_sync_with(
+        &a,
+        "http://server.test",
+        &ta,
+        |req| {
+            handle_with(&s, NOW, &req, 1000); // the server took it, the reply never came back
+            Err(crate::CoreError::invalid("The connection dropped."))
+        },
+        1000,
+    );
+    assert!(lost.is_err());
+    let after_first = dump(&s);
+    assert_eq!(count_tasks(&s), before + 1);
+    sync_via(&a, &s, &ta, 1000);
+    assert_eq!(dump(&s), after_first);
+    assert_eq!(count_tasks(&s), before + 1);
+    sync_via(&b, &s, &tb, 1000);
+    assert_eq!(dump(&b), dump(&s));
+    assert_eq!(dump(&a), dump(&s));
+}
+
+#[test]
+fn a_parent_from_one_device_and_its_child_from_another_split_across_pages_converge() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let (c, _fc) = peer("c");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let tc = signed_in(&s, "c", NOW + 90);
+    let p = a.create_project("Parent".into()).unwrap();
+    sync_via(&a, &s, &ta, 4);
+    tick();
+    sync_via(&b, &s, &tb, 4);
+    let lane = b.lanes(p.id.clone()).unwrap()[0].id.clone();
+    for n in 0..3 {
+        tick();
+        b.create_task(lane.clone(), format!("child {n}"), false).unwrap();
+    }
+    sync_via(&b, &s, &tb, 4);
+    let requests = sync_via(&c, &s, &tc, 4);
+    assert!(requests > 3, "{requests}");
+    assert_eq!(dump(&c), dump(&s));
+    for (cl, t) in [(&a, &ta), (&b, &tb), (&c, &tc)] {
+        sync_via(cl, &s, t, 4);
+    }
+    assert_eq!(dump(&a), dump(&s));
+    assert_eq!(dump(&b), dump(&s));
+}
+
+#[test]
+fn a_big_store_syncs_in_many_pages() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = a.create_project("Big".into()).unwrap();
+    let lanes = a.lanes(p.id.clone()).unwrap();
+    for n in 0..150 {
+        let t = a.create_task(lanes[n % 3].id.clone(), format!("card {n}"), false).unwrap();
+        let mut t = t;
+        t.title = format!("card {n} edited");
+        a.update_task(t).unwrap();
+    }
+    let up = sync_via(&a, &s, &ta, 40);
+    assert!(up > 20, "{up}");
+    assert_eq!(dump(&s), dump(&a));
+    let down = sync_via(&b, &s, &tb, 40);
+    assert!(down > 20, "{down}");
+    assert_eq!(dump(&b), dump(&a));
+    assert_eq!(count_tasks(&b), count_tasks(&a));
+}
+
+fn retitle(s: &ProjectStore, project: &str, title: &str) {
+    let mut t = s.tasks(project.to_string()).unwrap()[0].clone();
+    t.title = title.into();
+    s.update_task(t).unwrap();
 }
