@@ -1007,9 +1007,14 @@ try {
         Send "^,"
         try {
             if (-not (Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000)) { throw "Settings did not open with a search box." }
-            if ((Get-FocusedInfo).Name -ne "Search settings") { throw "The search box does not have focus when Settings opens." }
+            Wait-ForFocusClass $null "Search settings" | Out-Null  # focus is set just after the dialog opens
             Send "backup"
-            if (-not (Find-Text "2 settings found" 3000)) { throw "The status did not say '2 settings found'." }
+            if (-not (Find-Text "2 settings found" 3000)) {
+                $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 500
+                $value = if ($box) { $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } else { "<no box>" }
+                $status = Find-TextContains "found" 500
+                throw "The status did not say '2 settings found' (box: '$value'; status: '$(if ($status) { $status.Current.Name })'; focus: '$((Get-FocusedInfo).Name)')."
+            }
             if (-not (Find-Text "Back up automatically every day" 1000) -or -not (Find-Text "Back up now" 1000)) { throw "The backup rows are not shown." }
             if (Find-Text "Default board layout" 800) { throw "Default board layout is still shown for 'backup'." }
             Send "{ESC}"
@@ -1029,7 +1034,12 @@ try {
             Send "theme"
             Start-Sleep -Milliseconds 1000
             Pick-MenuItem "Settings: Appearance" "{ENTER}"
-            Wait-ForFocusClass $null "Window appearance" | Out-Null
+            try { Wait-ForFocusClass $null "Window appearance" | Out-Null }
+            catch {
+                $open = [bool](Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 1500)
+                $combo = Find-ByNameAndType "Window appearance" ([Windows.Automation.ControlType]::ComboBox) 500
+                throw "$($_.Exception.Message) (Settings open: $open; appearance combo found: $([bool]$combo), has focus: $(if ($combo) { $combo.Current.HasKeyboardFocus }))"
+            }
         } finally { Close-Settings; Dismiss-Overlays }
     }
 
