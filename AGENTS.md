@@ -49,7 +49,8 @@ openboard link WEB-12 evidence <url-or-path>        point to proof: a URL or a f
 openboard unlink WEB-12 blocks WEB-14               remove that link (same kind and target)
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
 openboard mcp                                       run as an MCP server on stdin and stdout
-openboard serve [--bind 127.0.0.1:8787]             run the local HTTP sync listener (serve feature)
+openboard serve [--bind 127.0.0.1:8787] [--web-root <directory>]
+                                                    serve sync and optional web files (serve feature)
 ```
 
 Notes are Markdown (headings, lists, `- [ ]` checklists, quotes, code, bold, italic, links); the app shows them formatted.

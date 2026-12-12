@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -32,6 +33,9 @@ fn json_response(status: StatusCode, body: String) -> HttpResponse<Body> {
 }
 
 async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) -> HttpResponse<Body> {
+    if !request.uri().path().starts_with("/v1/") && request.uri().path() != "/v1" {
+        return static_file(state.web_root.clone(), request).await;
+    }
     let store = state.store;
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, MAX_BODY).await {
@@ -70,10 +74,64 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
     }
 }
 
+async fn static_file(root: Option<PathBuf>, request: HttpRequest<Body>) -> HttpResponse<Body> {
+    let not_found = || {
+        json_response(
+            StatusCode::NOT_FOUND,
+            r#"{"error":{"code":"not_found","message":"There is nothing at that address."}}"#.into(),
+        )
+    };
+    if request.method() != axum::http::Method::GET {
+        return not_found();
+    }
+    let Some(root) = root else {
+        return not_found();
+    };
+    let path = request.uri().path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    let relative = Path::new(path).to_path_buf();
+    if relative.components().any(|part| !matches!(part, Component::Normal(_))) || path.contains('\\') {
+        return not_found();
+    }
+    let mime = match relative.extension().and_then(|ext| ext.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("wasm") => "application/wasm",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        _ => return not_found(),
+    };
+    let file = tokio::task::spawn_blocking(move || {
+        let resolved = root.join(&relative).canonicalize().ok()?;
+        if !resolved.starts_with(&root) || !resolved.is_file() {
+            return None;
+        }
+        std::fs::read(resolved).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    match file {
+        Some(bytes) => HttpResponse::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from(bytes))
+            .expect("fixed headers"),
+        None => not_found(),
+    }
+}
+
 #[derive(Clone)]
 struct ServerState {
     store: Arc<ProjectStore>,
     tickets: Arc<Mutex<HashMap<String, (Instant, String)>>>,
+    web_root: Option<PathBuf>,
 }
 
 fn now() -> u64 {
@@ -170,8 +228,8 @@ async fn watch(mut socket: WebSocket, store: Arc<ProjectStore>, token: String) {
     }
 }
 
-fn router(store: Arc<ProjectStore>) -> Router {
-    let state = ServerState { store, tickets: Arc::new(Mutex::new(HashMap::new())) };
+fn router(store: Arc<ProjectStore>, web_root: Option<PathBuf>) -> Router {
+    let state = ServerState { store, tickets: Arc::new(Mutex::new(HashMap::new())), web_root };
     Router::new()
         .route("/v1/ticket", post(ticket))
         .route("/v1/changed", get(changed))
@@ -179,14 +237,14 @@ fn router(store: Arc<ProjectStore>) -> Router {
         .with_state(state)
 }
 
-async fn run(store: Arc<ProjectStore>, bind: SocketAddr) -> Result<(), CoreError> {
+async fn run(store: Arc<ProjectStore>, bind: SocketAddr, web_root: Option<PathBuf>) -> Result<(), CoreError> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|e| CoreError::invalid(format!("Could not listen on {bind}: {e}")))?;
     let address =
         listener.local_addr().map_err(|e| CoreError::invalid(format!("Could not read the listening address: {e}")))?;
     eprintln!("openboard: sync server listening on http://{address}");
-    axum::serve(listener, router(store))
+    axum::serve(listener, router(store, web_root))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -196,11 +254,22 @@ async fn run(store: Arc<ProjectStore>, bind: SocketAddr) -> Result<(), CoreError
 
 pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
     let result = || -> Result<(), CoreError> {
-        let bind = match args.as_slice() {
-            [] => DEFAULT_BIND,
-            [flag, address] if flag == "--bind" => address,
-            _ => return Err(CoreError::invalid("Usage: openboard [--store <path>] serve [--bind 127.0.0.1:8787]")),
-        };
+        let mut bind = DEFAULT_BIND.to_string();
+        let mut web_root = None;
+        let mut args = args.into_iter();
+        while let Some(flag) = args.next() {
+            match flag.as_str() {
+                "--bind" => bind = args.next().ok_or_else(|| CoreError::invalid("--bind requires an address."))?,
+                "--web-root" => {
+                    web_root = Some(args.next().ok_or_else(|| CoreError::invalid("--web-root requires a directory."))?)
+                }
+                _ => {
+                    return Err(CoreError::invalid(
+                        "Usage: openboard [--store <path>] serve [--bind 127.0.0.1:8787] [--web-root <directory>]",
+                    ));
+                }
+            }
+        }
         let bind: SocketAddr =
             bind.parse().map_err(|_| CoreError::invalid("The bind address must be an IP address and port."))?;
         if !bind.ip().is_loopback() {
@@ -210,12 +279,29 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
         }
         let store = ProjectStore::open(store_path.to_string())?;
         let secret = std::env::var("OPENBOARD_SETUP_SECRET").ok().filter(|value| !value.is_empty());
+        let web_root = web_root
+            .map(|path| -> Result<PathBuf, CoreError> {
+                let root = Path::new(&path)
+                    .canonicalize()
+                    .map_err(|e| CoreError::invalid(format!("Cannot open web root: {e}")))?;
+                if !root.is_dir() {
+                    return Err(CoreError::invalid("The web root must be a directory."));
+                }
+                let database = Path::new(store_path)
+                    .canonicalize()
+                    .map_err(|e| CoreError::invalid(format!("Cannot resolve the store path: {e}")))?;
+                if database.starts_with(&root) {
+                    return Err(CoreError::invalid("Keep the store and its backups outside the web root."));
+                }
+                Ok(root)
+            })
+            .transpose()?;
         http::prepare_server(&store, secret)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|e| CoreError::invalid(format!("Could not start the server runtime: {e}")))?;
-        runtime.block_on(run(store, bind))
+        runtime.block_on(run(store, bind, web_root))
     };
     match result() {
         Ok(()) => 0,
@@ -253,7 +339,7 @@ mod tests {
         http::set_setup_secret(&store, "a sufficiently long setup secret").unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let task = tokio::spawn(async move { axum::serve(listener, router(store)).await.unwrap() });
+        let task = tokio::spawn(async move { axum::serve(listener, router(store, None)).await.unwrap() });
         let body = r#"{"secret":"a sufficiently long setup secret","device":"pc","name":"Test PC"}"#;
         let (status, response) = request(address, "POST", "/v1/claim", None, body).await;
         assert_eq!(status, 200, "{response}");
@@ -273,7 +359,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let serving_store = store.clone();
-        let task = tokio::spawn(async move { axum::serve(listener, router(serving_store)).await.unwrap() });
+        let task = tokio::spawn(async move { axum::serve(listener, router(serving_store, None)).await.unwrap() });
         let body = r#"{"secret":"a sufficiently long setup secret","device":"pc","name":"Test PC"}"#;
         let (_, response) = request(address, "POST", "/v1/claim", None, body).await;
         let token =
@@ -296,6 +382,35 @@ mod tests {
         let closed = tokio::time::timeout(Duration::from_secs(5), socket.next()).await.unwrap();
         assert!(closed.is_none() || closed.unwrap().is_err());
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn static_files_are_confined_and_api_routes_stay_private() {
+        let dir = std::env::temp_dir().join(format!("openboard-web-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<h1>OpenBoard</h1>").unwrap();
+        std::fs::write(dir.join("private.sqlite"), "secret").unwrap();
+        let (store, _files) = super::super::tests::peer("static");
+        let root = dir.canonicalize().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router(store, Some(root))).await.unwrap() });
+        let (status, body) = request(address, "GET", "/", None, "").await;
+        assert_eq!((status, body.as_str()), (200, "<h1>OpenBoard</h1>"));
+        assert_eq!(request(address, "GET", "/private.sqlite", None, "").await.0, 404);
+        assert_eq!(request(address, "GET", "/../private.sqlite", None, "").await.0, 404);
+        assert_eq!(request(address, "GET", "/v1/devices", None, "").await.0, 401);
+        task.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_store_inside_the_web_root() {
+        let dir = std::env::temp_dir().join(format!("openboard-web-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let store = dir.join("store.sqlite");
+        assert_ne!(cli(store.to_str().unwrap(), vec!["--web-root".into(), dir.to_str().unwrap().into()]), 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

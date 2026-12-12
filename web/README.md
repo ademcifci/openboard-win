@@ -5,8 +5,9 @@
 From `core/`, run `cargo run --features serve -- --store <store-path> serve`. The listener defaults to
 `127.0.0.1:8787`; `--bind` accepts another loopback address and port. Set `OPENBOARD_SETUP_SECRET` to a secret of at
 least 20 characters, or copy the generated secret printed on first startup. Keep the store outside the web root.
-Use an HTTPS reverse proxy for access from another device. This first slice serves the HTTP sync API; it does not yet
-serve the web page or WebSocket notices.
+Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
+a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
+API and authenticated WebSocket notices. Browser sync and iroh server support are still under development.
 
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
