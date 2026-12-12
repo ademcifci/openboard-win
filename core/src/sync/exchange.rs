@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, ProjectStore};
 
-pub(crate) const PROTOCOL: u32 = 2;
+pub(crate) const PROTOCOL: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Hello {

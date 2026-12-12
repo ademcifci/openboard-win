@@ -566,7 +566,10 @@ fn claim_fields_have_one_stamp_and_travel_in_one_page() {
     assert!(
         stamps.windows(2).all(|pair| pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1 && pair[0].2 + 1 == pair[1].2)
     );
-    let before_claim = serde_json::json!({ "a": stamps[0].2 - 1 }).to_string();
+    let epoch: String = conn.query_row("SELECT epoch FROM obsync_relay_clock", [], |row| row.get(0)).unwrap();
+    let first: i64 = conn.query_row("SELECT min(seq) FROM obsync_relay_cell WHERE tbl = 'task' AND row_id = ?1 AND col IN ('agent', 'agent_session', 'agent_claim')", [&id], |row| row.get(0)).unwrap();
+    let before_claim =
+        serde_json::to_string(&std::collections::BTreeMap::from([(super::relay_key("a", &epoch), first - 1)])).unwrap();
     let (json, _) = super::changes::changes_page(&conn, &before_claim, 1).unwrap();
     let page: super::ChangeSet = serde_json::from_str(&json).unwrap();
     let claim_cells = page
@@ -1138,7 +1141,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (2, EXPECTED.to_string()),
+        (3, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1175,7 +1178,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 2);
+    assert_eq!(v["protocol"], 3);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1183,8 +1186,8 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
-    let e = x::check_hello(br#"{"protocol":1,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(1), this one speaks 2"), "{e}");
+    let e = x::check_hello(br#"{"protocol":2,"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("speaks sync protocol Some(2), this one speaks 3"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");

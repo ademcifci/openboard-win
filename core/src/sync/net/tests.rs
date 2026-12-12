@@ -412,7 +412,7 @@ fn oversized_and_unknown_messages_are_refused() {
         let store = ProjectStore::open(":memory:".into()).unwrap();
         store.sync_enable("me".into()).unwrap();
         let (mut mine, mut theirs) = tokio::io::duplex(4096);
-        write_frame(&mut theirs, br#"{"protocol":1,"vector":{}}"#).await.unwrap();
+        write_frame(&mut theirs, br#"{"protocol":2,"vector":{}}"#).await.unwrap();
         let (mut read, mut write) = tokio::io::split(&mut mine);
         let err = session(&store, &mut read, &mut write, None).await.unwrap_err().to_string();
         assert!(err.contains("protocol"), "{err}");
