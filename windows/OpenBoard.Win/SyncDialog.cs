@@ -184,6 +184,7 @@ public sealed class SyncDialog : ContentDialog
         _serverIn.Children.Add(_serverCode);
         _serverIn.Children.Add(_serverCodeExpiry);
         AutomationProperties.SetName(_serverQr, "Authenticator setup QR code");
+        _serverProvision.Children.Add(DialogChrome.Hint("Scan with an authenticator app, or enter the setup key below."));
         _serverProvision.Children.Add(_serverQr);
         _serverProvision.Children.Add(DialogChrome.EnsureLabeled(_serverSetupKey));
         _serverIn.Children.Add(_serverProvision);
