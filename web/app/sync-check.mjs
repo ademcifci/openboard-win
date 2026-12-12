@@ -164,6 +164,16 @@ try {
   await b.getByRole("button", { name: "Add task" }).click();
   const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });
   const linkedId = (await linked.textContent()).trim().split(" ")[0];
+  const focusedTask = a.locator("#tasks").getByRole("button", { name: /Linked item/ });
+  await focusedTask.waitFor({ timeout: 30000 });
+  await focusedTask.focus();
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByRole("button", { name: "Archive task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
+  if (!(await focusedTask.evaluate((button) => document.activeElement === button))) throw new Error("A sync update moved keyboard focus away from the remaining task");
+  await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
   await b.getByLabel("Link target").fill(linkedId);
   await b.getByRole("button", { name: "Add link" }).click();

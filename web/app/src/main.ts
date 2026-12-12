@@ -1,4 +1,5 @@
 import { html, render } from "lit-html";
+import { repeat } from "lit-html/directives/repeat.js";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let next = 0;
@@ -341,9 +342,9 @@ async function refresh() {
   render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
       <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
-  render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
-  render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
-    ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+  render(view === "list" ? repeat(tasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
+  render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
+    ${repeat(tasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   render(archived.map((task) => html`<li>${current?.key}-${task.number} ${task.title}
     <button type="button" @click=${() => setArchive(task, true)} aria-label=${`Restore ${task.title}`}>Restore</button></li>`), $("archived-tasks"));
   $("tasks").hidden = view !== "list";
