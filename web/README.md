@@ -11,8 +11,9 @@ API and authenticated WebSocket notices. The browser spike can claim or sign in 
 its local store. Projects can be selected and tasks viewed by list or lane with a details panel. The task editor
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Tasks can be archived and restored, and blocks, relates and evidence links can be
-added or removed. Project lanes, labels and modules can be created, renamed and deleted; other management controls
-are still in progress. Deleting a lane moves its tasks to a lane chosen by the user.
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. Lane status, label color and
+module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
+to a lane chosen by the user.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
 On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made

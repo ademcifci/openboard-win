@@ -75,6 +75,19 @@ try {
     await b.getByRole("button", { name: `Rename ${oldName}` }).click();
     await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
   }
+  const laneRow = b.locator("#lane-list li").filter({ hasText: "Review renamed" });
+  await laneRow.getByLabel("Status for Review renamed").selectOption("done");
+  await laneRow.getByRole("button", { name: "Save status" }).click();
+  const labelRow = b.locator("#label-list li").filter({ hasText: "Label renamed" });
+  await labelRow.getByLabel("Color for Label renamed").selectOption("green");
+  await labelRow.getByRole("button", { name: "Save color" }).click();
+  const moduleRow = b.locator("#module-list li").filter({ hasText: "Module renamed" });
+  await moduleRow.getByLabel("Description for Module renamed").fill("Module details");
+  await moduleRow.getByRole("button", { name: "Save description" }).click();
+  await b.getByLabel("Task title").fill("   ");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.getByText("Could not create task", { exact: false }).waitFor();
+  if ((await b.getByLabel("Task title").inputValue()) !== "   ") throw new Error("Invalid input was discarded");
   await b.getByLabel("Task title").fill("Created in browser two");
   await b.getByRole("button", { name: "Add task" }).click();
   await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
@@ -95,6 +108,10 @@ try {
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
+  await a.getByText("Manage Synced project", { exact: true }).click();
+  await a.waitForFunction(() => [...document.querySelectorAll("#label-list select")].some((select) => select.value === "green"));
+  await a.waitForFunction(() => [...document.querySelectorAll("#module-list input")].some((input) => input.value === "Module details"));
+  await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.querySelector("select")?.value === "done"));
   await a.getByRole("button", { name: "Edit task" }).click();
   await a.getByLabel("Title", { exact: true }).fill("An unfinished edit");
   await b.getByRole("button", { name: "Edit task" }).click();

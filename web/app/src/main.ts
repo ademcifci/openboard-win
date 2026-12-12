@@ -16,6 +16,21 @@ const call = (op: string, args: object = {}) =>
   });
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+async function whileSubmitting(form: HTMLFormElement, work: () => Promise<void>) {
+  if (form.dataset.busy) return;
+  form.dataset.busy = "true";
+  form.setAttribute("aria-busy", "true");
+  const controls = Array.from(form.elements).filter((element): element is HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+    element instanceof HTMLButtonElement || element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement);
+  const disabled = controls.map((element) => element.disabled);
+  controls.forEach((element) => { element.disabled = true; });
+  try { await work(); }
+  finally {
+    controls.forEach((element, index) => { element.disabled = disabled[index]; });
+    delete form.dataset.busy;
+    form.removeAttribute("aria-busy");
+  }
+}
 let projectId = sessionStorage.getItem("openboard.selectedProject") ?? "";
 let first = true;
 let view: "list" | "board" = "list";
@@ -28,7 +43,11 @@ type Project = { id: string; name: string; key: string };
 type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
+type Label = Named & { color: string };
+type Module = Named & { description: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
+const propertyDrafts = new Map<string, string>();
+const propertyBaselines = new Map<string, string>();
 let searchVersion = 0;
 let refreshVersion = 0;
 let projectSelectionVersion = 0;
@@ -212,7 +231,7 @@ async function refresh() {
   sessionStorage.setItem("openboard.selectedProject", projectId);
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Named[], Named[], Task[]] = projectId
+  const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Label[], Module[], Task[]] = projectId
     ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
     : [[], [], [], [], []];
   if (version !== refreshVersion) return;
@@ -251,6 +270,7 @@ async function refresh() {
     }
     try {
       await call(`${remove ? "delete" : "rename"}_${kind}`, args);
+      if (remove) { propertyDrafts.delete(item.id); propertyBaselines.delete(item.id); }
       $("project-setup-status").textContent = remove ? "Deleted." : "Renamed.";
       await refresh(); void syncNow();
     } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
@@ -258,9 +278,40 @@ async function refresh() {
   const manageButtons = (kind: "lane" | "label" | "module", item: Named, canDelete = true) => html`
     <button type="button" aria-label=${`Rename ${item.name}`} @click=${() => manage(kind, item, false)}>Rename</button>
     ${canDelete ? html`<button type="button" aria-label=${`Delete ${item.name}`} @click=${() => manage(kind, item, true)}>Delete</button>` : null}`;
-  render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}</li>`), $("lane-list"));
-  render(labels.map((label) => html`<li>${label.name} ${manageButtons("label", label)}</li>`), $("label-list"));
-  render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}</li>`), $("module-list"));
+  const saveProperty = async (event: SubmitEvent, operation: string, field: string, item: Named, expected: string) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const value = propertyDrafts.get(item.id) ?? expected;
+    const baseline = propertyBaselines.get(item.id) ?? expected;
+    await whileSubmitting(form, async () => {
+      try {
+        if (value !== baseline) await call(operation, { project_id: projectId, id: item.id, expected: baseline, [field]: value });
+        propertyDrafts.delete(item.id);
+        propertyBaselines.delete(item.id);
+        $("project-setup-status").textContent = "Saved.";
+        await refresh(); void syncNow();
+      } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+    });
+  };
+  const changed = (id: string, initial: string, event: Event) => {
+    if (!propertyBaselines.has(id)) propertyBaselines.set(id, initial);
+    propertyDrafts.set(id, (event.target as HTMLInputElement | HTMLSelectElement).value);
+  };
+  const colors = ["gray", "pink", "indigo", "blue", "green", "orange", "red"];
+  render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}
+    ${lane.status === "backlog" ? null : html`<form @submit=${(event: SubmitEvent) => saveProperty(event, "set_lane_status", "status", lane, lane.status)}>
+      <label>Status for ${lane.name} <select .value=${propertyDrafts.get(lane.id) ?? lane.status} @change=${(event: Event) => changed(lane.id, lane.status, event)}>
+        <option value="todo" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "todo"}>To do</option>
+        <option value="doing" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "doing"}>In progress</option>
+        <option value="done" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "done"}>Done</option></select></label><button>Save status</button></form>`}</li>`), $("lane-list"));
+  render(labels.map((label) => html`<li>${label.name} ${manageButtons("label", label)}
+    <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_label_color", "color", label, label.color)}>
+      <label>Color for ${label.name} <select .value=${propertyDrafts.get(label.id) ?? label.color} @change=${(event: Event) => changed(label.id, label.color, event)}>
+        ${colors.includes(label.color) ? null : html`<option value=${label.color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === label.color}>${label.color}</option>`}
+        ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${color}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
+  render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}
+    <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
+      <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
   render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
     ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
@@ -365,32 +416,47 @@ for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", 
     const form = event.currentTarget as HTMLFormElement;
     if (!projectId) return;
     const values = Object.fromEntries(new FormData(form));
-    try {
-      await call(operation, { project_id: projectId, ...values });
-      form.reset();
-      $("project-setup-status").textContent = "Added.";
-      await refresh(); void syncNow();
-    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+    await whileSubmitting(form, async () => {
+      try {
+        await call(operation, { project_id: projectId, ...values });
+        form.reset();
+        $("project-setup-status").textContent = "Added.";
+        await refresh(); void syncNow();
+      } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+    });
   };
 }
 
 $("project-form").onsubmit = async (e) => {
   e.preventDefault();
+  const form = e.currentTarget as HTMLFormElement;
   const name = $<HTMLInputElement>("project-name");
   const selection = projectSelectionVersion;
-  const created = await call("create_project", { name: name.value });
-  if (selection === projectSelectionVersion) projectId = created.id;
-  name.value = "";
-  await refresh();
-  void syncNow();
+  const value = name.value;
+  $("project-create-error").textContent = "";
+  await whileSubmitting(form, async () => {
+    try {
+      const created = await call("create_project", { name: value });
+      if (selection === projectSelectionVersion) projectId = created.id;
+      name.value = "";
+      await refresh(); void syncNow();
+    } catch (error) { $("project-create-error").textContent = `Could not create project: ${(error as Error).message}`; }
+  });
 };
 $("task-form").onsubmit = async (e) => {
   e.preventDefault();
+  const form = e.currentTarget as HTMLFormElement;
   const title = $<HTMLInputElement>("task-title");
-  await call("create_task", { project_id: projectId, title: title.value });
-  title.value = "";
-  await refresh();
-  void syncNow();
+  const value = title.value;
+  $("task-create-error").textContent = "";
+  const project = projectId;
+  await whileSubmitting(form, async () => {
+    try {
+      await call("create_task", { project_id: project, title: value });
+      title.value = "";
+      await refresh(); void syncNow();
+    } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
+  });
 };
 $("export").onclick = async () => {
   $<HTMLTextAreaElement>("export-out").value = await call("export_json");

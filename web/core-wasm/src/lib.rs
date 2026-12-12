@@ -211,6 +211,72 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 )
                 .map_err(err)?,
         ),
+        "set_lane_status" => {
+            let lane = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|lane| lane.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Lane no longer exists."))?;
+            let expected = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing expected status"))?,
+            )
+            .map_err(err)?;
+            if lane.status != expected {
+                return Err(err("The lane changed elsewhere. Refresh and try again."));
+            }
+            let status = serde_json::from_value(
+                args.get("status")
+                    .cloned()
+                    .ok_or_else(|| err("missing status"))?,
+            )
+            .map_err(err)?;
+            serde_json::to_string(&store.set_lane_status(lane.id, status).map_err(err)?)
+        }
+        "set_label_color" => {
+            let label = store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|label| label.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Label no longer exists."))?;
+            if label.color != text(&args, "expected")? {
+                return Err(err("The label changed elsewhere. Refresh and try again."));
+            }
+            let color = text(&args, "color")?;
+            if !["gray", "pink", "indigo", "blue", "green", "orange", "red"].contains(&color) {
+                return Err(err("Unknown label color."));
+            }
+            serde_json::to_string(
+                &store
+                    .update_label(openboard_core::TaskLabel {
+                        color: color.into(),
+                        ..label
+                    })
+                    .map_err(err)?,
+            )
+        }
+        "set_module_description" => {
+            let module = store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|module| module.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Module no longer exists."))?;
+            if module.description != text(&args, "expected")? {
+                return Err(err("The module changed elsewhere. Refresh and try again."));
+            }
+            serde_json::to_string(
+                &store
+                    .update_module(openboard_core::Module {
+                        description: text(&args, "description")?.into(),
+                        ..module
+                    })
+                    .map_err(err)?,
+            )
+        }
         "rename_lane" | "delete_lane" => {
             let lane = store
                 .lanes(text(&args, "project_id")?.into())
