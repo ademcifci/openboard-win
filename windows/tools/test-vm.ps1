@@ -76,6 +76,7 @@ Remove-Item $stage -Recurse -Force
 
 $session = New-PSSession -VMName $VmName -Credential $cred
 $failed = @()
+$ruleName = "OpenBoard temporary test $([guid]::NewGuid().ToString('N'))"
 try {
     Invoke-Command -Session $session -ScriptBlock {
         Remove-Item C:\ob, C:\ob-results -Recurse -Force -ErrorAction SilentlyContinue
@@ -88,12 +89,16 @@ try {
     # restore wipes rules added by hand, and the path changes with the TFM.
     $exeRelative = Get-ChildItem (Join-Path $windows $buildRel) -Recurse -Include OpenBoard.Win.exe, openboard.exe |
         ForEach-Object { $_.FullName.Substring($windows.Length + 1) }
-    Invoke-Command -Session $session -ArgumentList (,$exeRelative) -ScriptBlock {
-        param($relative)
-        Get-NetFirewallRule -DisplayName "OpenBoard*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    $relativeJson = ConvertTo-Json -InputObject @($exeRelative) -Compress
+    Invoke-Command -Session $session -ArgumentList $relativeJson, $ruleName -ScriptBlock {
+        param($json, $name)
+        [string[]]$relative = ConvertFrom-Json -InputObject $json
+        $names = @($relative | ForEach-Object { [IO.Path]::GetFileName($_) })
+        if ($names -notcontains 'OpenBoard.Win.exe' -or $names -notcontains 'openboard.exe') { throw 'Both test executables are required.' }
         foreach ($root in "C:\ob\src", "C:\ob\windows") {
             foreach ($path in $relative) {
-                New-NetFirewallRule -DisplayName "OpenBoard test ($root\$path)" -Direction Inbound -Action Allow -Program "$root\$path" | Out-Null
+                if ([IO.Path]::IsPathRooted($path) -or $path.Split('\') -contains '..' -or [IO.Path]::GetFileName($path) -notin @('OpenBoard.Win.exe', 'openboard.exe')) { throw 'Invalid test executable path.' }
+                New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Program "$root\$path" | Out-Null
             }
         }
     }
@@ -126,6 +131,7 @@ try {
         if ($code -eq 0) { Write-Host "PASS $test" } else { Write-Host "FAIL $test (exit $code)"; $failed += $test }
     }
 } finally {
+    Invoke-Command -Session $session -ArgumentList $ruleName -ScriptBlock { param($name) Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule } -ErrorAction SilentlyContinue
     Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
     Remove-PSSession $session
 }
