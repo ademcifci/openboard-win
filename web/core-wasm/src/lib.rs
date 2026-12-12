@@ -310,6 +310,30 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             .map_err(err)?;
             serde_json::to_string(&store.set_lane_status(lane.id, status).map_err(err)?)
         }
+        "move_lane" => {
+            let lanes = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing lane order"))?,
+            )
+            .map_err(err)?;
+            if lanes.iter().map(|lane| &lane.id).ne(expected.iter()) {
+                return Err(err("Lane order changed elsewhere. Try again."));
+            }
+            let id = text(&args, "id")?;
+            if !lanes.iter().any(|lane| lane.id == id) {
+                return Err(err("Lane no longer exists."));
+            }
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| err("invalid lane position"))?;
+            serde_json::to_string(&store.move_lane(id.into(), index).map_err(err)?)
+        }
         "set_label_color" => {
             let label = store
                 .labels(text(&args, "project_id")?.into())

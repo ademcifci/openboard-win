@@ -447,7 +447,17 @@ async function refresh() {
     propertyDrafts.set(id, (event.target as HTMLInputElement | HTMLSelectElement).value);
   };
   const colors = ["gray", "pink", "indigo", "blue", "green", "orange", "red"];
+  const boardLanes = lanes.filter((lane) => lane.status !== "backlog");
+  const moveLane = async (lane: Lane, index: number) => {
+    try {
+      await call("move_lane", { project_id: projectId, id: lane.id, index, expected: lanes.map((item) => item.id) });
+      $("project-setup-status").textContent = `${lane.name} moved.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+  };
   render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}
+    ${lane.status === "backlog" ? null : html`<button type="button" aria-label=${`Move lane ${lane.name} left`} ?disabled=${boardLanes.indexOf(lane) === 0} @click=${() => moveLane(lane, boardLanes.indexOf(lane) - 1)}>Left</button>
+      <button type="button" aria-label=${`Move lane ${lane.name} right`} ?disabled=${boardLanes.indexOf(lane) === boardLanes.length - 1} @click=${() => moveLane(lane, boardLanes.indexOf(lane) + 1)}>Right</button>`}
     ${lane.status === "backlog" ? null : html`<form @submit=${(event: SubmitEvent) => saveProperty(event, "set_lane_status", "status", lane, lane.status)}>
       <label>Status for ${lane.name} <select .value=${propertyDrafts.get(lane.id) ?? lane.status} @change=${(event: Event) => changed(lane.id, lane.status, event)}>
         <option value="todo" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "todo"}>To do</option>

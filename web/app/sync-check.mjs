@@ -86,6 +86,15 @@ try {
   await b.getByLabel("Lane status").selectOption("doing");
   await b.getByRole("button", { name: "Add lane" }).click();
   await b.locator("#lane-list").getByText("Review web").waitFor();
+  while (await b.getByRole("button", { name: "Move lane Review web left" }).isEnabled()) {
+    const move = b.getByRole("button", { name: "Move lane Review web left" });
+    const before = await move.evaluate((button) => [...button.closest("ul").children].indexOf(button.closest("li")));
+    await move.click();
+    await b.waitForFunction((previous) => {
+      const button = document.querySelector('[aria-label="Move lane Review web left"]');
+      return button && [...button.closest("ul").children].indexOf(button.closest("li")) < previous;
+    }, before);
+  }
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
   await b.locator("#label-list").getByText("Web label").waitFor();
@@ -135,6 +144,7 @@ try {
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
   await a.getByText("Manage Synced project", { exact: true }).click();
+  await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
   await a.getByRole("button", { name: "Edit project" }).click();
   await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");
   await a.getByRole("button", { name: "Save project" }).click();
