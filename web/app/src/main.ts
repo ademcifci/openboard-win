@@ -40,7 +40,7 @@ let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
-type Project = { id: string; name: string; key: string; notes: string };
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
@@ -237,7 +237,8 @@ document.addEventListener("visibilitychange", () => {
 
 async function refresh() {
   const version = ++refreshVersion;
-  const projects: Project[] = await call("projects");
+  const allProjects: Project[] = await call("projects_all");
+  const projects = allProjects.filter((project) => !project.archived);
   if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
   sessionStorage.setItem("openboard.selectedProject", projectId);
@@ -279,8 +280,20 @@ async function refresh() {
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
+  const setProjectArchived = async (project: Project, archived: boolean) => {
+    if (editing || projectEdits.has(project.id)) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
+    try {
+      await call("set_project_archived", { id: project.id, archived });
+      $("project-archive-status").textContent = archived ? `${project.name} archived.` : `${project.name} restored.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
+  };
+  render(allProjects.filter((project) => project.archived).map((project) => html`<li>${project.name}
+    <button type="button" @click=${() => setProjectArchived(project, false)} aria-label=${`Restore project ${project.name}`}>Restore</button></li>`), $("archived-projects"));
   $("project-setup").hidden = !current;
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
+  $("project-archive").hidden = !current;
+  $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
   const projectDraft = current && projectEdits.get(current.id);
   render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
     projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, baseline: current }); void refresh();

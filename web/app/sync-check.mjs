@@ -217,6 +217,13 @@ try {
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();
   await b.getByRole("button", { name: "Another project", exact: true }).waitFor();
+  await b.getByRole("button", { name: "Archive project", exact: true }).click();
+  await b.getByText("Archived projects", { exact: true }).click();
+  await b.getByRole("button", { name: "Restore project Another project" }).waitFor();
+  await a.getByText("Archived projects", { exact: true }).click();
+  await a.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Restore project Another project" }).click();
+  await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent === "Synced project" && button.getAttribute("aria-current") === "true"));
   await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();

@@ -91,6 +91,28 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
     let args: Value = serde_json::from_str(args_json).map_err(err)?;
     let out = match op {
         "projects" => serde_json::to_string(&store.projects(false).map_err(err)?),
+        "projects_all" => serde_json::to_string(&store.projects(true).map_err(err)?),
+        "set_project_archived" => {
+            let id = text(&args, "id")?;
+            let project = store
+                .projects(true)
+                .map_err(err)?
+                .into_iter()
+                .find(|project| project.id == id)
+                .ok_or_else(|| err("Project no longer exists."))?;
+            let archived = args
+                .get("archived")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| err("missing archived state"))?;
+            if project.archived == archived {
+                return Err(err("The project changed elsewhere. Refresh and try again."));
+            }
+            serde_json::to_string(
+                &store
+                    .set_project_archived(project.id, archived)
+                    .map_err(err)?,
+            )
+        }
         "update_project_fields" => {
             let id = text(&args, "id")?;
             let project = store

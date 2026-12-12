@@ -50,7 +50,10 @@
   </form>
   <h2>Projects</h2>
   <ul id="projects"></ul>
+  <details><summary>Archived projects</summary><ul id="archived-projects"></ul></details>
+  <p id="project-archive-status" role="status"></p>
   <details id="project-setup"><summary>Manage project</summary>
+    <button id="project-archive" type="button">Archive project</button>
     <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
     <h3>Lanes</h3><ul id="lane-list"></ul>
     <form id="lane-form"><label>Lane name <input name="name" required></label>
