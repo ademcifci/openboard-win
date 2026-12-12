@@ -8,13 +8,15 @@ import { chromium, firefox } from "playwright";
 const dir = await mkdtemp(join(tmpdir(), "openboard-web-sync-"));
 const secret = "a sufficiently long setup secret";
 const port = 18787;
-const executable = resolve(`../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const webroot = resolve(process.env.OPENBOARD_TEST_WEB_ROOT || "dist");
+const router = resolve(process.env.OPENBOARD_TEST_ROUTER || "../shared-hosting/dev-router.php");
 const phpHost = process.env.OPENBOARD_TEST_HOST === "php";
 const server = phpHost
-  ? spawn("php", ["-S", `127.0.0.1:${port}`, "-t", resolve("dist"), resolve("../shared-hosting/dev-router.php")], {
+  ? spawn("php", ["-S", `127.0.0.1:${port}`, "-t", webroot, router], {
       env: { ...process.env, OPENBOARD_BINARY: executable, OPENBOARD_STORE: join(dir, "store.sqlite"), OPENBOARD_SETUP_SECRET: secret, OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" }, stdio: ["ignore", "ignore", "pipe"],
     })
-  : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
+  : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", webroot], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
 let browser;

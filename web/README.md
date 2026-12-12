@@ -45,6 +45,22 @@ on platforms without a credential-store backend.
 The [shared-hosting adapter](shared-hosting/README.md) and [Cloudflare feasibility check](CLOUDFLARE.md) describe
 their respective host checks and current limitations.
 
+## Build a package on Windows
+
+Build the web assets and an `openboard` binary for the destination OS and architecture first. The native server needs
+the `serve` feature; the shared-host adapter needs `sync-http`. From `web/`, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Target shared -Binary <path-to-openboard>
+```
+
+Use `-Target native` for the standalone server. The command creates a new ZIP in `web/dist/` and refuses to overwrite
+an existing package; `-Version` and `-OutputDirectory` can be supplied explicitly. The ZIP separates `public/`
+assets from the `private/` binary and host tools. Do not extract the whole ZIP into a public web directory. The
+package does not build a Linux binary or certify a hosting provider. Unix deployments must make the binary executable
+after extracting it. With the Windows debug binary and PHP installed, `package-check.ps1` builds disposable packages
+and exercises both through isolated browser stores.
+
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
 
