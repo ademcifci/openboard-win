@@ -8,7 +8,12 @@ least 20 characters, or copy the generated secret printed on first startup. Keep
 Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
 a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
 API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
-its local store. The full board interface and iroh server support are still under development.
+its local store. The full board interface is still under development.
+
+For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
+desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another
+code. Treat the code as a secret. The desktop-peer identity is stored in the OS credential store, or beside the store
+on platforms without a credential-store backend.
 
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).

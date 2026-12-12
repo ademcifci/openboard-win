@@ -256,6 +256,7 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
     let result = || -> Result<(), CoreError> {
         let mut bind = DEFAULT_BIND.to_string();
         let mut web_root = None;
+        let mut iroh = false;
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
@@ -263,9 +264,10 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
                 "--web-root" => {
                     web_root = Some(args.next().ok_or_else(|| CoreError::invalid("--web-root requires a directory."))?)
                 }
+                "--iroh" => iroh = true,
                 _ => {
                     return Err(CoreError::invalid(
-                        "Usage: openboard [--store <path>] serve [--bind 127.0.0.1:8787] [--web-root <directory>]",
+                        "Usage: openboard [--store <path>] serve [--bind 127.0.0.1:8787] [--web-root <directory>] [--iroh]",
                     ));
                 }
             }
@@ -275,6 +277,12 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
         if !bind.ip().is_loopback() {
             return Err(CoreError::invalid(
                 "The HTTP server binds to loopback; use an HTTPS reverse proxy for remote access.",
+            ));
+        }
+        #[cfg(not(feature = "serve-iroh"))]
+        if iroh {
+            return Err(CoreError::invalid(
+                "This build has no desktop-peer support; build with the serve-iroh feature.",
             ));
         }
         let store = ProjectStore::open(store_path.to_string())?;
@@ -297,6 +305,14 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
             })
             .transpose()?;
         http::prepare_server(&store, secret)?;
+        #[cfg(feature = "serve-iroh")]
+        let _iroh_service = if iroh {
+            let service = super::net::SyncService::start(store_path, "OpenBoard server")?;
+            eprintln!("openboard: desktop pairing code (valid once for 10 minutes): {}", service.pair_code());
+            Some(service)
+        } else {
+            None
+        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -411,6 +427,46 @@ mod tests {
         let store = dir.join("store.sqlite");
         assert_ne!(cli(store.to_str().unwrap(), vec!["--web-root".into(), dir.to_str().unwrap().into()]), 0);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(feature = "serve-iroh")]
+    #[test]
+    fn http_and_desktop_peers_share_the_same_server_store() {
+        use super::super::net::{Options, SyncService};
+        use iroh::{SecretKey, address_lookup::MemoryLookup};
+
+        let (server, _server_files) = super::super::tests::peer("bridge-server");
+        let (desktop, _desktop_files) = super::super::tests::peer("bridge-desktop");
+        let (browser, _browser_files) = super::super::tests::peer("bridge-browser");
+        http::set_setup_secret(&server, "a sufficiently long setup secret").unwrap();
+        let lookup = MemoryLookup::new();
+        let options = |name: &str| Options {
+            name: name.into(),
+            key: SecretKey::generate(),
+            relay: None,
+            lookup: Some(lookup.clone()),
+            background: false,
+            service: "OpenBoard bridge test".into(),
+        };
+        let host = SyncService::start_with(server.path(), options("Server")).unwrap();
+        let peer = SyncService::start_with(desktop.path(), options("Desktop")).unwrap();
+        peer.pair(&host.pair_code()).unwrap();
+        let claim = Request { method: "POST".into(), path: "/v1/claim".into(), bearer: None,
+            body: serde_json::json!({"secret":"a sufficiently long setup secret", "device":browser.sync_device().unwrap().unwrap(), "name":"Browser"}).to_string() };
+        let response = http::handle(&server, now(), &claim);
+        assert_eq!(response.status, 200);
+        let token =
+            serde_json::from_str::<serde_json::Value>(&response.body).unwrap()["token"].as_str().unwrap().to_string();
+        browser.create_project("Browser project".into()).unwrap();
+        http::client_sync(&browser, "server", &token, |request| Ok(http::handle(&server, now(), &request))).unwrap();
+        let round = peer.sync_now();
+        assert!(!round.is_empty() && round.iter().all(|(_, result)| result.is_ok()));
+        assert!(desktop.projects(false).unwrap().iter().any(|project| project.name == "Browser project"));
+        desktop.create_project("Desktop project".into()).unwrap();
+        let round = peer.sync_now();
+        assert!(!round.is_empty() && round.iter().all(|(_, result)| result.is_ok()));
+        http::client_sync(&browser, "server", &token, |request| Ok(http::handle(&server, now(), &request))).unwrap();
+        assert!(browser.projects(false).unwrap().iter().any(|project| project.name == "Desktop project"));
     }
 
     #[test]

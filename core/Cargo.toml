@@ -28,6 +28,8 @@ sync-http = ["dep:hmac", "dep:sha1", "dep:sha2", "dep:data-encoding", "dep:subtl
 sync-http-client = ["sync-http", "sync-net", "dep:ureq", "dep:rustls"]
 sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring"]
 serve = ["sync-http", "dep:axum", "dep:tokio"]
+# Optional desktop-peer transport for the web server.
+serve-iroh = ["serve", "sync-net"]
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
