@@ -281,7 +281,7 @@ async function refresh() {
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   const setProjectArchived = async (project: Project, archived: boolean) => {
-    if (editing || projectEdits.has(project.id)) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
+    if (archived && (editing || projectEdits.has(project.id))) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
     try {
       await call("set_project_archived", { id: project.id, archived });
       $("project-archive-status").textContent = archived ? `${project.name} archived.` : `${project.name} restored.`;

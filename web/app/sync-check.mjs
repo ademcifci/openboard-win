@@ -224,6 +224,17 @@ try {
   await a.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Restore project Another project" }).click();
   await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Another project", exact: true }).click();
+  await b.getByRole("button", { name: "Edit project" }).click();
+  await b.locator("#project-editor").getByLabel("Project notes").fill("Draft while archived elsewhere");
+  await a.getByRole("button", { name: "Another project", exact: true }).click();
+  await a.getByRole("button", { name: "Archive project", exact: true }).click();
+  await b.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Restore project Another project" }).click();
+  await b.getByRole("button", { name: "Another project", exact: true }).click();
+  if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Draft while archived elsewhere") throw new Error("Project draft was lost when another peer archived it");
+  await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
+  await a.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent === "Synced project" && button.getAttribute("aria-current") === "true"));
   await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
