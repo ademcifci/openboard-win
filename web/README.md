@@ -26,6 +26,17 @@ On a secure origin, the app caches its static assets for offline reopen; API res
 offline sync when the connection returns. The local database is held by one tab at a time; another tab reports that
 the store is in use. Browser storage can be cleared by the browser or user, so keep a tested server backup.
 
+For a consistent server snapshot while sync is running, use `openboard --store <store-path> backup <new-file>`.
+The destination must not already exist, and its filesystem must support hard links. The command writes a temporary
+snapshot beside it and publishes the completed file without replacing an existing one. Keep it in a private directory
+outside the web root: the snapshot includes
+board data and server authentication state. On Unix the new file is created with owner-only permissions; on Windows
+the destination directory must have private ACLs. Back up any separately stored desktop peer credentials as well.
+To restore, stop every process using the store, move the current database and its `-wal` and `-shm` sidecars aside
+together, and copy the snapshot to the original store path. Start the server and verify the data. An older snapshot
+can restore old device authorizations or an old sign-in key; review signed-in
+devices and rotate the key after recovery. Test restoration before relying on a backup schedule.
+
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another
 code. Treat the code as a secret. The desktop-peer identity is stored in the OS credential store, or beside the store

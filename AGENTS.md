@@ -21,6 +21,7 @@ Task commands print JSON. Errors go to stderr with exit code 1 and say what to f
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
+openboard backup <new-file>                         consistent SQLite snapshot; never overwrites a file
 openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
               [--agent claude] [--session working]
               [--blocked | --unblocked]             open work items in board order (--all adds done,
