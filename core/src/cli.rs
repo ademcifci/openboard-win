@@ -19,6 +19,9 @@ pub fn run(mut args: Vec<String>) -> i32 {
     if args.first().map(String::as_str) == Some("sync") {
         return sync(&store_path, args.split_off(1));
     }
+    if args.first().map(String::as_str) == Some("serve") {
+        return serve(&store_path, args.split_off(1));
+    }
     let command = match agent::parse_command(&args) {
         Ok(command) => command,
         Err(error) => return fail(&error.to_string()),
@@ -46,6 +49,16 @@ pub fn run(mut args: Vec<String>) -> i32 {
         },
         Command::Help | Command::Refused(_) => 0,
     }
+}
+
+#[cfg(all(feature = "serve", not(target_family = "wasm")))]
+fn serve(store_path: &str, args: Vec<String>) -> i32 {
+    crate::sync::serve::cli(store_path, args)
+}
+
+#[cfg(not(all(feature = "serve", not(target_family = "wasm"))))]
+fn serve(_store_path: &str, _args: Vec<String>) -> i32 {
+    fail("this build of OpenBoard has no server (it was built without the serve feature).")
 }
 
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.

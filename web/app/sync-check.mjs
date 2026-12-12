@@ -1,0 +1,356 @@
+﻿import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createHmac } from "node:crypto";
+import { chromium, firefox } from "playwright";
+
+const dir = await mkdtemp(join(tmpdir(), "openboard-web-sync-"));
+const secret = "a sufficiently long setup secret";
+const port = 18787;
+const executable = resolve(`../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const phpHost = process.env.OPENBOARD_TEST_HOST === "php";
+const server = phpHost
+  ? spawn("php", ["-S", `127.0.0.1:${port}`, "-t", resolve("dist"), resolve("../shared-hosting/dev-router.php")], {
+      env: { ...process.env, OPENBOARD_BINARY: executable, OPENBOARD_STORE: join(dir, "store.sqlite"), OPENBOARD_SETUP_SECRET: secret, OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" }, stdio: ["ignore", "ignore", "pipe"],
+    })
+  : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
+let errors = "";
+server.stderr.on("data", (data) => { errors += data; });
+let browser;
+let a, b;
+function totp(base32, offsetSteps = 0) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const char of base32) bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offsetSteps));
+  const hash = createHmac("sha1", key).update(counter).digest();
+  const offset = hash[hash.length - 1] & 15;
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+try {
+  const origin = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
+  browser = target === "firefox"
+    ? await firefox.launch({ headless: true })
+    : await chromium.launch({ channel: target, headless: true });
+  a = await (await browser.newContext()).newPage();
+  b = await (await browser.newContext()).newPage();
+  for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
+  await a.goto(origin);
+  await a.getByLabel("Setup secret or sign-in code").fill(secret);
+  await a.getByRole("button", { name: "Set up server" }).click();
+  await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
+  await a.getByLabel("Project name").fill("Synced project");
+  await a.getByRole("button", { name: "Create project" }).click();
+  await a.getByRole("button", { name: "Synced project", exact: true }).waitFor();
+  await b.goto(origin);
+  await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
+  await b.getByRole("button", { name: "Sign in", exact: true }).click();
+  await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
+  const temporaryContext = await browser.newContext();
+  const temporaryDevice = await temporaryContext.newPage();
+  await temporaryDevice.goto(origin);
+  await temporaryDevice.getByLabel("Device name").fill("Temporary test device");
+  await temporaryDevice.getByLabel("Setup secret or sign-in code").fill(totp(setup, 1));
+  await temporaryDevice.getByRole("button", { name: "Sign in", exact: true }).click();
+  await temporaryDevice.getByRole("button", { name: "Sync now" }).waitFor();
+  await a.getByText("Signed-in devices", { exact: true }).click();
+  await a.getByRole("button", { name: "Sign out Temporary test device" }).waitFor();
+  a.once("dialog", (dialog) => dialog.accept());
+  await a.getByRole("button", { name: "Sign out Temporary test device" }).click();
+  await a.getByText("Temporary test device signed out.").waitFor();
+  await temporaryDevice.getByRole("button", { name: "Sync now" }).click();
+  await temporaryDevice.getByText("Sync failed", { exact: false }).waitFor();
+  await temporaryContext.close();
+  a.once("dialog", (dialog) => dialog.accept());
+  await a.getByRole("button", { name: "Rotate sign-in key" }).click();
+  await a.getByText("The old sign-in key no longer works.").waitFor();
+  const rotatedSetup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
+  if (!rotatedSetup || rotatedSetup === setup) throw new Error("Rotation did not provide a new setup key");
+  const rotatedContext = await browser.newContext();
+  const rotatedDevice = await rotatedContext.newPage();
+  await rotatedDevice.goto(origin);
+  await rotatedDevice.getByLabel("Setup secret or sign-in code").fill(totp(rotatedSetup));
+  await rotatedDevice.getByRole("button", { name: "Sign in", exact: true }).click();
+  await rotatedDevice.getByRole("button", { name: "Sync now" }).waitFor();
+  await rotatedContext.close();
+  await b.getByText("Manage Synced project", { exact: true }).click();
+  await b.getByLabel("Lane name").fill("Review web");
+  await b.getByLabel("Lane status").selectOption("doing");
+  await b.getByRole("button", { name: "Add lane" }).click();
+  await b.locator("#lane-list").getByText("Review web").waitFor();
+  while (await b.getByRole("button", { name: "Move lane Review web left" }).isEnabled()) {
+    const move = b.getByRole("button", { name: "Move lane Review web left" });
+    const before = await move.evaluate((button) => [...button.closest("ul").children].indexOf(button.closest("li")));
+    await move.click();
+    await b.waitForFunction((previous) => {
+      const button = document.querySelector('[aria-label="Move lane Review web left"]');
+      return button && [...button.closest("ul").children].indexOf(button.closest("li")) < previous;
+    }, before);
+  }
+  await b.getByLabel("Label name").fill("Web label");
+  await b.getByRole("button", { name: "Add label" }).click();
+  await b.locator("#label-list").getByText("Web label").waitFor();
+  await b.getByRole("button", { name: "Export JSON" }).click();
+  await b.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
+  const exported = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+  if (exported.labels.find((label) => label.name === "Web label")?.color !== "indigo") throw new Error("Label color is not a desktop-compatible token");
+  await b.getByLabel("Module name").fill("Web module");
+  await b.getByRole("button", { name: "Add module" }).click();
+  await b.locator("#module-list").getByText("Web module").waitFor();
+  for (const [oldName, newName] of [["Review web", "Review renamed"], ["Web label", "Label renamed"], ["Web module", "Module renamed"]]) {
+    b.once("dialog", (dialog) => dialog.accept(newName));
+    await b.getByRole("button", { name: `Rename ${oldName}` }).click();
+    await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
+  }
+  const laneRow = b.locator("#lane-list li").filter({ hasText: "Review renamed" });
+  await laneRow.getByLabel("Status for Review renamed").selectOption("done");
+  await laneRow.getByRole("button", { name: "Save status" }).click();
+  const labelRow = b.locator("#label-list li").filter({ hasText: "Label renamed" });
+  await labelRow.getByLabel("Color for Label renamed").selectOption("green");
+  await labelRow.getByRole("button", { name: "Save color" }).click();
+  const moduleRow = b.locator("#module-list li").filter({ hasText: "Module renamed" });
+  await moduleRow.getByLabel("Description for Module renamed").fill("Module details");
+  await moduleRow.getByRole("button", { name: "Save description" }).click();
+  await b.getByLabel("Task title").fill("   ");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.getByText("Could not create task", { exact: false }).waitFor();
+  if ((await b.getByLabel("Task title").inputValue()) !== "   ") throw new Error("Invalid input was discarded");
+  await b.getByLabel("Task title").fill("Created in browser two");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Board", exact: true }).click();
+  const card = b.locator("#board").getByRole("button", { name: /Created in browser two/ });
+  await card.waitFor();
+  await card.focus();
+  await b.keyboard.press("Enter");
+  await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Created in browser two/ }).waitFor();
+  await b.getByRole("button", { name: "Edit task" }).click();
+  await b.getByLabel("Title", { exact: true }).fill("Edited in browser two");
+  await b.getByLabel("Notes", { exact: true }).fill("Shared notes");
+  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
+  await b.locator("#task-detail").getByLabel("Module").selectOption({ label: "Module renamed" });
+  await b.locator("#task-detail").getByLabel("Labels").selectOption({ label: "Label renamed" });
+  await b.getByRole("button", { name: "Save task" }).click();
+  await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
+  await a.getByRole("button", { name: /Edited in browser two/ }).click();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
+  await a.getByText("Manage Synced project", { exact: true }).click();
+  await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
+  await a.getByRole("button", { name: "Edit project" }).click();
+  await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");
+  await a.getByRole("button", { name: "Save project" }).click();
+  let projectSynced = false;
+  for (let attempt = 0; attempt < 30 && !projectSynced; attempt++) {
+    await b.getByRole("button", { name: "Sync now" }).click();
+    await b.getByRole("button", { name: "Export JSON" }).click();
+    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes");
+    if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!projectSynced) throw new Error("Project notes did not sync to the second browser");
+  await b.getByRole("button", { name: "Edit project" }).click();
+  await b.locator("#project-editor").getByLabel("Project notes").fill("Unfinished project draft");
+  await a.getByRole("button", { name: "Edit project" }).click();
+  await a.locator("#project-editor").getByLabel("Project notes").fill("Project changed elsewhere");
+  await a.getByRole("button", { name: "Save project" }).click();
+  let changedProjectSynced = false;
+  for (let attempt = 0; attempt < 30 && !changedProjectSynced; attempt++) {
+    await b.getByRole("button", { name: "Sync now" }).click();
+    await b.getByRole("button", { name: "Export JSON" }).click();
+    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    changedProjectSynced = snapshot.projects.some((project) => project.notes === "Project changed elsewhere");
+    if (!changedProjectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!changedProjectSynced) throw new Error("Conflicting project change did not sync");
+  await b.getByRole("button", { name: "Save project" }).click();
+  await b.getByText("The project changed elsewhere", { exact: false }).waitFor();
+  if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Unfinished project draft") throw new Error("Project draft was lost after conflict");
+  await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
+  await a.waitForFunction(() => [...document.querySelectorAll("#label-list select")].some((select) => select.value === "green"));
+  await a.waitForFunction(() => [...document.querySelectorAll("#module-list input")].some((input) => input.value === "Module details"));
+  await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.querySelector("select")?.value === "done"));
+  await a.getByRole("button", { name: "Edit task" }).click();
+  await a.getByLabel("Title", { exact: true }).fill("An unfinished edit");
+  await b.getByRole("button", { name: "Edit task" }).click();
+  await b.getByLabel("Title", { exact: true }).fill("Changed elsewhere");
+  await b.getByRole("button", { name: "Save task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
+  await a.getByRole("button", { name: "Save task" }).click();
+  await a.getByRole("alert").getByText("This task changed elsewhere", { exact: false }).waitFor();
+  await a.getByRole("button", { name: "Cancel edit" }).click();
+  await b.getByRole("button", { name: "Close details" }).click();
+  await b.keyboard.press("Control+k");
+  await b.getByLabel("Search projects and tasks").fill("Shared notes");
+  await b.locator("#search-results").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByRole("complementary", { name: "Task details" }).getByText("Shared notes").waitFor();
+  await b.getByRole("button", { name: "Archive task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
+  await b.getByText("Archived tasks", { exact: true }).click();
+  await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Linked item");
+  await b.getByRole("button", { name: "Add task" }).click();
+  const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });
+  const linkedId = (await linked.textContent()).trim().split(" ")[0];
+  const focusedTask = a.locator("#tasks").getByRole("button", { name: /Linked item/ });
+  await focusedTask.waitFor({ timeout: 30000 });
+  await focusedTask.focus();
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByRole("button", { name: "Archive task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
+  if (!(await focusedTask.evaluate((button) => document.activeElement === button))) throw new Error("A sync update moved keyboard focus away from the remaining task");
+  await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
+  await a.getByRole("button", { name: "Board", exact: true }).click();
+  const focusedCard = a.locator("#board").getByRole("button", { name: /Linked item/ });
+  await focusedCard.focus();
+  await linked.click();
+  await b.getByRole("button", { name: "Edit task" }).click();
+  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
+  await b.getByRole("button", { name: "Save task" }).click();
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
+  if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Moving a task to another lane lost keyboard focus");
+  await a.keyboard.press("Control+[");
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ state: "detached" });
+  if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Keyboard lane move lost focus");
+  await a.keyboard.press("Control+]");
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor();
+  const arrow = await focusedCard.evaluate((button) => {
+    const buttons = [...button.closest("section").querySelectorAll("button[data-task-id]")];
+    return buttons.indexOf(button) === 0 ? "ArrowDown" : "ArrowUp";
+  });
+  await a.keyboard.press(arrow);
+  if (!(await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Changed elsewhere/ }).evaluate((button) => document.activeElement === button))) throw new Error("Arrow key did not move focus between task cards");
+  await focusedCard.dragTo(a.locator('#board section[aria-label="Backlog"]'));
+  await b.locator('#board section[aria-label="Backlog"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
+  await focusedCard.dragTo(a.locator('#board section[aria-label="Review renamed"]'));
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor();
+  await focusedCard.focus();
+  await a.keyboard.press("F2");
+  await a.locator("#task-detail").getByLabel("Title", { exact: true }).waitFor();
+  if (!(await a.locator("#task-detail").getByLabel("Title", { exact: true }).evaluate((input) => document.activeElement === input))) throw new Error("F2 did not focus the task title");
+  await a.getByRole("button", { name: "Cancel edit" }).click();
+  await a.getByRole("button", { name: "List", exact: true }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
+  await b.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Archived ordering fixture");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.locator("#board").getByRole("button", { name: /Archived ordering fixture/ }).click();
+  await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Archived ordering fixture/ }).waitFor();
+  await b.getByRole("button", { name: "Edit task" }).click();
+  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
+  await b.getByRole("button", { name: "Save task" }).click();
+  await b.getByRole("button", { name: "Archive task" }).click();
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Changed elsewhere/ }).waitFor();
+  await b.getByRole("button", { name: "Move to bottom of lane" }).click();
+  await a.waitForFunction(() => [...document.querySelectorAll('#tasks button[data-task-id]')].at(-1)?.textContent.includes("Changed elsewhere"), null, { timeout: 30000 });
+  await b.getByLabel("Link target").fill(linkedId);
+  await b.getByRole("button", { name: "Add link" }).click();
+  await b.getByRole("button", { name: `Remove link to ${linkedId}` }).waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText(`blocks: ${linkedId}`, { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: `Remove link to ${linkedId}` }).click();
+  await a.getByRole("complementary", { name: "Task details" }).getByText(`blocks: ${linkedId}`, { exact: false }).waitFor({ state: "detached", timeout: 30000 });
+  await b.getByRole("button", { name: "Close details" }).click();
+  for (const name of ["Label renamed", "Module renamed"]) {
+    b.once("dialog", (dialog) => dialog.accept());
+    await b.getByRole("button", { name: `Delete ${name}` }).click();
+    await b.getByRole("button", { name: `Delete ${name}` }).waitFor({ state: "detached" });
+  }
+  const laneDialog = async (dialog) => {
+    if (dialog.type() === "prompt") await dialog.accept("Backlog");
+    else { await dialog.accept(); b.off("dialog", laneDialog); }
+  };
+  b.on("dialog", laneDialog);
+  await b.getByRole("button", { name: "Delete Review renamed" }).click();
+  await b.getByRole("button", { name: "Delete Review renamed" }).waitFor({ state: "detached" });
+  await b.getByRole("button", { name: "List", exact: true }).click();
+  await b.getByLabel("Project name").fill("Another project");
+  await b.getByRole("button", { name: "Create project" }).click();
+  await b.getByRole("button", { name: "Another project", exact: true }).waitFor();
+  await b.getByRole("button", { name: "Archive project", exact: true }).click();
+  await b.getByText("Archived projects", { exact: true }).click();
+  await b.getByRole("button", { name: "Restore project Another project" }).waitFor();
+  await a.getByText("Archived projects", { exact: true }).click();
+  await a.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Restore project Another project" }).click();
+  await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Move Another project up" }).click();
+  await a.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent === "Another project", null, { timeout: 30000 });
+  await b.getByRole("button", { name: "Another project", exact: true }).click();
+  await b.getByRole("button", { name: "Edit project" }).click();
+  await b.locator("#project-editor").getByLabel("Project notes").fill("Draft while archived elsewhere");
+  await a.getByRole("button", { name: "Another project", exact: true }).click();
+  await a.getByRole("button", { name: "Archive project", exact: true }).click();
+  await b.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Restore project Another project" }).click();
+  await b.getByRole("button", { name: "Another project", exact: true }).click();
+  if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Draft while archived elsewhere") throw new Error("Project draft was lost when another peer archived it");
+  await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
+  await a.getByRole("button", { name: "Synced project", exact: true }).click();
+  await b.getByRole("button", { name: "Synced project", exact: true }).click();
+  await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent === "Synced project" && button.getAttribute("aria-current") === "true"));
+  await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
+  await b.reload();
+  await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
+  await b.evaluate(() => navigator.serviceWorker.ready);
+  await b.waitForFunction(() => !!navigator.serviceWorker.controller);
+  if (await b.evaluate(async () => !!(await caches.match("/v1/devices")))) throw new Error("The offline cache must not contain API responses");
+  const secondTab = await b.context().newPage();
+  await secondTab.goto(origin);
+  await secondTab.locator("#status").getByText("The local store is in use", { exact: false }).waitFor({ timeout: 20000 });
+  await secondTab.close();
+  await b.context().setOffline(true);
+  await b.reload();
+  await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Created offline");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor();
+  await b.context().setOffline(false);
+  await b.getByRole("button", { name: "Sync now" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor({ timeout: 30000 });
+  await b.route("**/v1/sync", (route) => route.abort());
+  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
+  await b.getByText("Sign out failed; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByText("Changed elsewhere", { exact: false }).waitFor();
+  await b.unroute("**/v1/sync");
+  await b.route("**/v1/devices/*", (route) => route.abort());
+  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
+  await b.getByText("Sign out is incomplete; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  await b.reload();
+  await b.getByText("Sign out was interrupted", { exact: false }).waitFor();
+  await b.unroute("**/v1/devices/*");
+  await b.getByRole("button", { name: "Retry sign out" }).click();
+  await b.getByText("Not signed in", { exact: true }).waitFor({ timeout: 30000 });
+  await b.getByText("0 projects, 0 tasks", { exact: true }).waitFor({ timeout: 30000 });
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
+  console.log(`PASS ${target}${phpHost ? " via PHP" : ""}: two browser stores sign in, sync in both directions and survive reload`);
+} catch (error) {
+  console.error(error);
+  if (b && !b.isClosed()) console.error("Browser state:", await b.evaluate(() => ({
+    status: document.querySelector("#status")?.textContent,
+    sync: document.querySelector("#sync-status")?.textContent,
+    projects: document.querySelector("#projects")?.textContent,
+    tasks: document.querySelector("#tasks")?.textContent,
+    selected: sessionStorage.getItem("openboard.selectedProject"),
+  })));
+  console.error("Server:", errors);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  if (server.exitCode === null) {
+    const stopped = new Promise((r) => server.once("exit", r));
+    server.kill();
+    await stopped;
+  }
+  await rm(dir, { recursive: true, force: true });
+}

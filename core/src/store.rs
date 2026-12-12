@@ -1039,6 +1039,11 @@ impl ProjectStore {
         crate::sync::enable(&self.connection(), &device)
     }
 
+    /// The id already assigned to this store, if sync is on.
+    pub fn sync_device(&self) -> Result<Option<String>, CoreError> {
+        crate::sync::own_device(&self.connection())
+    }
+
     /// For a store copied from another PC: keeps every cell, continues as `device`, forgets the old PC's peers.
     pub fn sync_rebind(&self, device: String) -> Result<(), CoreError> {
         crate::sync::rebind(&self.connection(), &device)

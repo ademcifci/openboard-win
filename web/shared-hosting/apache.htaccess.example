@@ -1,0 +1,4 @@
+# Apache 2.4 per-directory example. Keep credentials and store outside this directory.
+RewriteEngine On
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^v1(?:/.*)?$ sync.php [L,QSA]

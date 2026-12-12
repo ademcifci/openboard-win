@@ -3,26 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenBoard web spike</title>
+<title>OpenBoard</title>
+<style>
+  body { font: 1rem system-ui, sans-serif; margin: 0 auto; max-width: 90rem; padding: 1rem; }
+  button, input, textarea { font: inherit; }
+  button { cursor: pointer; }
+  input, textarea { max-width: 100%; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-block: .75rem; }
+  #board { display: flex; gap: 1rem; overflow-x: auto; align-items: start; }
+  #board section { background: #f0f1f3; border-radius: .5rem; min-width: 14rem; padding: .75rem; }
+  #board ul, #projects, #tasks { padding-left: 1.5rem; }
+  #task-detail { border: 1px solid #777; border-radius: .5rem; padding: 1rem; margin-block: 1rem; }
+  #task-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+  [hidden] { display: none !important; }
+  main[data-signout] > :not(#sync-section) { display: none !important; }
+</style>
 </head>
 <body>
 <main>
-  <h1>OpenBoard web spike</h1>
+  <h1>OpenBoard</h1>
   <p id="status" role="status">Loading...</p>
+  <label for="search">Search projects and tasks</label>
+  <input id="search" type="search" autocomplete="off" aria-describedby="search-status">
+  <p id="search-status" role="status"></p>
+  <ul id="search-results" aria-label="Search results"></ul>
+  <section id="sync-section" aria-labelledby="sync-heading">
+    <h2 id="sync-heading">Sync</h2>
+    <p id="sync-status" role="status">Not signed in</p>
+    <form id="sync-form">
+      <label for="sync-name">Device name</label>
+      <input id="sync-name" value="Web browser" required>
+      <label for="sync-code">Setup secret or sign-in code</label>
+      <input id="sync-code" type="password" autocomplete="one-time-code" required>
+      <button type="submit" value="login">Sign in</button>
+      <button type="submit" value="claim">Set up server</button>
+    </form>
+    <button id="sync-now" type="button" hidden>Sync now</button>
+    <button id="sync-signout" type="button" hidden>Sign out and remove local data</button>
+    <details id="sync-devices" hidden><summary>Signed-in devices</summary>
+      <button id="devices-refresh" type="button">Refresh devices</button>
+      <button id="sync-rotate" type="button">Rotate sign-in key</button>
+      <p id="devices-status" role="status"></p><ul id="devices-list"></ul>
+    </details>
+    <p id="sync-setup" hidden></p>
+  </section>
   <form id="project-form">
     <label for="project-name">Project name</label>
     <input id="project-name" required>
     <button>Create project</button>
+    <p id="project-create-error" role="alert"></p>
   </form>
   <h2>Projects</h2>
   <ul id="projects"></ul>
+  <details><summary>Archived projects</summary><ul id="archived-projects"></ul></details>
+  <p id="project-archive-status" role="status"></p>
+  <details id="project-setup"><summary>Manage project</summary>
+    <button id="project-archive" type="button">Archive project</button>
+    <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
+    <h3>Lanes</h3><ul id="lane-list"></ul>
+    <form id="lane-form"><label>Lane name <input name="name" required></label>
+      <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
+      <button>Add lane</button></form>
+    <h3>Labels</h3><ul id="label-list"></ul>
+    <form id="label-form"><label>Label name <input name="name" required></label>
+      <label>Label color <select name="color"><option value="indigo">Indigo</option><option value="gray">Gray</option><option value="pink">Pink</option><option value="blue">Blue</option><option value="green">Green</option><option value="orange">Orange</option><option value="red">Red</option></select></label><button>Add label</button></form>
+    <h3>Modules</h3><ul id="module-list"></ul>
+    <form id="module-form"><label>Module name <input name="name" required></label>
+      <label>Module description <input name="description"></label><button>Add module</button></form>
+    <p id="project-setup-status" role="status"></p>
+  </details>
   <form id="task-form">
     <label for="task-title">Task title</label>
     <input id="task-title" required>
     <button>Add task</button>
+    <p id="task-create-error" role="alert"></p>
   </form>
   <h2>Tasks</h2>
+  <p>Use arrow keys to move between tasks, F2 to edit, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
+  <p id="board-status" role="status"></p>
+  <div role="group" aria-label="Task view">
+    <button id="list-view" type="button" aria-pressed="true">List</button>
+    <button id="board-view" type="button" aria-pressed="false">Board</button>
+  </div>
   <ul id="tasks"></ul>
+  <div id="board" hidden></div>
+  <aside id="task-detail" aria-label="Task details" hidden></aside>
+  <details><summary>Archived tasks</summary><ul id="archived-tasks"></ul></details>
   <button id="export" type="button">Export JSON</button>
   <label for="export-out">Export</label>
   <textarea id="export-out" readonly rows="6" cols="60"></textarea>

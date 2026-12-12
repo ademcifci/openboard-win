@@ -4,11 +4,15 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use openboard_core::ProjectStore;
+use rsqlite_vfs::VfsFilesManager;
 use serde_json::{Value, json};
-use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
+use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, OpfsSAHPoolUtil, install};
 use wasm_bindgen::prelude::*;
 
 thread_local! { static STORE: RefCell<Option<Arc<ProjectStore>>> = const { RefCell::new(None) }; }
+thread_local! { static SYNC: RefCell<Option<openboard_core::sync_http::ClientSync>> = const { RefCell::new(None) }; }
+thread_local! { static POOL: RefCell<Option<OpfsSAHPoolUtil>> = const { RefCell::new(None) }; }
+thread_local! { static ERASE_FAILED: RefCell<bool> = const { RefCell::new(false) }; }
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
@@ -17,28 +21,477 @@ fn err(e: impl std::fmt::Display) -> JsError {
 /// Installs the OPFS SyncAccessHandle-pool VFS (no COOP/COEP needed) as SQLite's default, then opens the store.
 #[wasm_bindgen]
 pub async fn open(name: String) -> Result<(), JsError> {
-    install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true).await.map_err(err)?;
+    let pool = install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
+        .await
+        .map_err(err)?;
+    POOL.with(|p| *p.borrow_mut() = Some(pool));
     let store = ProjectStore::open(name).map_err(err)?;
     STORE.with(|s| *s.borrow_mut() = Some(store));
     Ok(())
 }
 
+/// Close this store and remove only its database and SQLite sidecars from the shared VFS pool.
+#[wasm_bindgen]
+pub async fn forget_local() -> Result<(), JsError> {
+    if ERASE_FAILED.with(|failed| *failed.borrow()) {
+        return Err(err(
+            "Clear this site's data in your browser to finish removing the local copy.",
+        ));
+    }
+    SYNC.with(|s| *s.borrow_mut() = None);
+    let had_store = STORE.with(|s| s.borrow_mut().take().is_some());
+    let pool = POOL
+        .with(|p| p.borrow().clone())
+        .ok_or_else(|| err("open() first"))?;
+    let names = pool.names().map_err(err)?;
+    if had_store
+        && !names
+            .iter()
+            .any(|name| name.trim_start_matches('/') == "openboard.sqlite")
+    {
+        ERASE_FAILED.with(|failed| *failed.borrow_mut() = true);
+        return Err(err(
+            "Could not locate the local database; clear this site's data in your browser.",
+        ));
+    }
+    for name in names {
+        let base = name.trim_start_matches('/');
+        if [
+            "openboard.sqlite",
+            "openboard.sqlite-journal",
+            "openboard.sqlite-wal",
+            "openboard.sqlite-shm",
+        ]
+        .contains(&base)
+            && pool.remove(&name).map_err(err)?
+        {
+            // The removed file is the last unused slot; remove that slot itself so its old bytes do not remain.
+            if !matches!(pool.reduce_capacity(1).await, Ok(1)) {
+                ERASE_FAILED.with(|failed| *failed.borrow_mut() = true);
+                return Err(err(
+                    "Could not remove a local file; clear this site's data in your browser.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, JsError> {
-    args.get(key).and_then(Value::as_str).ok_or_else(|| err(format!("missing {key}")))
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| err(format!("missing {key}")))
 }
 
 #[wasm_bindgen]
 pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
-    let store = STORE.with(|s| s.borrow().clone()).ok_or_else(|| err("open() first"))?;
+    let store = STORE
+        .with(|s| s.borrow().clone())
+        .ok_or_else(|| err("open() first"))?;
     let args: Value = serde_json::from_str(args_json).map_err(err)?;
     let out = match op {
         "projects" => serde_json::to_string(&store.projects(false).map_err(err)?),
-        "create_project" => serde_json::to_string(&store.create_project(text(&args, "name")?.into()).map_err(err)?),
-        "tasks" => serde_json::to_string(&store.tasks(text(&args, "project_id")?.into()).map_err(err)?),
+        "projects_all" => serde_json::to_string(&store.projects(true).map_err(err)?),
+        "move_project" => {
+            let projects = store.projects(false).map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing project order"))?,
+            )
+            .map_err(err)?;
+            if projects
+                .iter()
+                .map(|project| &project.id)
+                .ne(expected.iter())
+            {
+                return Err(err("Project order changed elsewhere. Try again."));
+            }
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| err("invalid project position"))?;
+            serde_json::to_string(
+                &store
+                    .move_project(text(&args, "id")?.into(), index)
+                    .map_err(err)?,
+            )
+        }
+        "set_project_archived" => {
+            let id = text(&args, "id")?;
+            let project = store
+                .projects(true)
+                .map_err(err)?
+                .into_iter()
+                .find(|project| project.id == id)
+                .ok_or_else(|| err("Project no longer exists."))?;
+            let archived = args
+                .get("archived")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| err("missing archived state"))?;
+            if project.archived == archived {
+                return Err(err("The project changed elsewhere. Refresh and try again."));
+            }
+            serde_json::to_string(
+                &store
+                    .set_project_archived(project.id, archived)
+                    .map_err(err)?,
+            )
+        }
+        "update_project_fields" => {
+            let id = text(&args, "id")?;
+            let project = store
+                .projects(false)
+                .map_err(err)?
+                .into_iter()
+                .find(|project| project.id == id)
+                .ok_or_else(|| err("Project no longer exists."))?;
+            if project.name != text(&args, "expected_name")?
+                || project.key != text(&args, "expected_key")?
+                || project.notes != text(&args, "expected_notes")?
+            {
+                return Err(err(
+                    "The project changed elsewhere. Copy your edits and reopen the form.",
+                ));
+            }
+            serde_json::to_string(
+                &store
+                    .update_project(openboard_core::Project {
+                        name: text(&args, "name")?.into(),
+                        key: text(&args, "key")?.into(),
+                        notes: text(&args, "notes")?.into(),
+                        ..project
+                    })
+                    .map_err(err)?,
+            )
+        }
+        "create_project" => serde_json::to_string(
+            &store
+                .create_project(text(&args, "name")?.into())
+                .map_err(err)?,
+        ),
+        "tasks" => serde_json::to_string(
+            &store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "lanes" => serde_json::to_string(
+            &store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "labels" => serde_json::to_string(
+            &store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "modules" => serde_json::to_string(
+            &store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "agent_update_task" => {
+            let task = store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|task| task.id == text(&args, "task_uuid").unwrap_or_default())
+                .ok_or_else(|| err("This task no longer exists."))?;
+            let current = serde_json::to_value(task).map_err(err)?;
+            let expected = args
+                .get("expected")
+                .ok_or_else(|| err("missing expected task"))?;
+            let changes = args
+                .get("changes")
+                .and_then(Value::as_object)
+                .ok_or_else(|| err("missing changes"))?;
+            for field in changes.keys().filter(|field| field.as_str() != "id") {
+                let stored = match field.as_str() {
+                    "status" => "lane_id",
+                    "type" => "kind",
+                    "due" => "due_date",
+                    "labels" => "label_ids",
+                    "module" => "module_id",
+                    "title" | "notes" | "priority" => field.as_str(),
+                    _ => return Err(err("unsupported task field")),
+                };
+                if current.get(stored) != expected.get(stored) {
+                    return Err(err(
+                        "This task changed elsewhere while you were editing. Cancel and reopen it to review the new values.",
+                    ));
+                }
+            }
+            serde_json::to_string(
+                &openboard_core::agent::call(
+                    &store,
+                    "update_task",
+                    &Value::Object(changes.clone()),
+                )
+                .map_err(err)?,
+            )
+        }
+        "move_task_edge" => {
+            let project_id = text(&args, "project_id")?;
+            let lane_id = text(&args, "lane_id")?;
+            let task_id = text(&args, "id")?;
+            let tasks = store.tasks(project_id.into()).map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing task order"))?,
+            )
+            .map_err(err)?;
+            let actual: Vec<&str> = tasks
+                .iter()
+                .filter(|task| task.lane_id == lane_id)
+                .map(|task| task.id.as_str())
+                .collect();
+            if actual
+                .iter()
+                .copied()
+                .ne(expected.iter().map(String::as_str))
+                || !actual.contains(&task_id)
+            {
+                return Err(err("Task order changed elsewhere. Try again."));
+            }
+            let index = match text(&args, "edge")? {
+                "top" => 0,
+                "bottom" => u32::MAX,
+                _ => return Err(err("invalid task position")),
+            };
+            serde_json::to_string(
+                &store
+                    .move_task(task_id.into(), lane_id.into(), index)
+                    .map_err(err)?,
+            )
+        }
+        "search" => serde_json::to_string(
+            &store
+                .search(text(&args, "query")?.into(), 100)
+                .map_err(err)?,
+        ),
+        "archived_tasks" => serde_json::to_string(
+            &store
+                .archived_tasks(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "archive_task" => {
+            serde_json::to_string(&store.archive_task(text(&args, "id")?.into()).map_err(err)?)
+        }
+        "restore_task" => {
+            serde_json::to_string(&store.restore_task(text(&args, "id")?.into()).map_err(err)?)
+        }
+        "links" => serde_json::to_string(&store.links(text(&args, "id")?.into()).map_err(err)?),
+        "link_tasks" | "unlink_tasks" => {
+            serde_json::to_string(&openboard_core::agent::call(&store, op, &args).map_err(err)?)
+        }
+        "create_lane" => {
+            let status = serde_json::from_value(
+                args.get("status")
+                    .cloned()
+                    .ok_or_else(|| err("missing status"))?,
+            )
+            .map_err(err)?;
+            serde_json::to_string(
+                &store
+                    .create_lane(
+                        text(&args, "project_id")?.into(),
+                        text(&args, "name")?.into(),
+                        status,
+                    )
+                    .map_err(err)?,
+            )
+        }
+        "create_label" => serde_json::to_string(
+            &store
+                .create_label(
+                    text(&args, "project_id")?.into(),
+                    text(&args, "name")?.into(),
+                    text(&args, "color")?.into(),
+                )
+                .map_err(err)?,
+        ),
+        "create_module" => serde_json::to_string(
+            &store
+                .create_module(
+                    text(&args, "project_id")?.into(),
+                    text(&args, "name")?.into(),
+                    text(&args, "description")?.into(),
+                )
+                .map_err(err)?,
+        ),
+        "set_lane_status" => {
+            let lane = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|lane| lane.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Lane no longer exists."))?;
+            let expected = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing expected status"))?,
+            )
+            .map_err(err)?;
+            if lane.status != expected {
+                return Err(err("The lane changed elsewhere. Refresh and try again."));
+            }
+            let status = serde_json::from_value(
+                args.get("status")
+                    .cloned()
+                    .ok_or_else(|| err("missing status"))?,
+            )
+            .map_err(err)?;
+            serde_json::to_string(&store.set_lane_status(lane.id, status).map_err(err)?)
+        }
+        "move_lane" => {
+            let lanes = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing lane order"))?,
+            )
+            .map_err(err)?;
+            if lanes.iter().map(|lane| &lane.id).ne(expected.iter()) {
+                return Err(err("Lane order changed elsewhere. Try again."));
+            }
+            let id = text(&args, "id")?;
+            if !lanes.iter().any(|lane| lane.id == id) {
+                return Err(err("Lane no longer exists."));
+            }
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| err("invalid lane position"))?;
+            serde_json::to_string(&store.move_lane(id.into(), index).map_err(err)?)
+        }
+        "set_label_color" => {
+            let label = store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|label| label.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Label no longer exists."))?;
+            if label.color != text(&args, "expected")? {
+                return Err(err("The label changed elsewhere. Refresh and try again."));
+            }
+            let color = text(&args, "color")?;
+            if !["gray", "pink", "indigo", "blue", "green", "orange", "red"].contains(&color) {
+                return Err(err("Unknown label color."));
+            }
+            serde_json::to_string(
+                &store
+                    .update_label(openboard_core::TaskLabel {
+                        color: color.into(),
+                        ..label
+                    })
+                    .map_err(err)?,
+            )
+        }
+        "set_module_description" => {
+            let module = store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|module| module.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Module no longer exists."))?;
+            if module.description != text(&args, "expected")? {
+                return Err(err("The module changed elsewhere. Refresh and try again."));
+            }
+            serde_json::to_string(
+                &store
+                    .update_module(openboard_core::Module {
+                        description: text(&args, "description")?.into(),
+                        ..module
+                    })
+                    .map_err(err)?,
+            )
+        }
+        "rename_lane" | "delete_lane" => {
+            let lane = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|lane| lane.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Lane no longer exists."))?;
+            if lane.name != text(&args, "expected_name")? {
+                return Err(err("The lane changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_lane" {
+                serde_json::to_string(
+                    &store
+                        .rename_lane(lane.id, text(&args, "name")?.into())
+                        .map_err(err)?,
+                )
+            } else {
+                store
+                    .delete_lane(lane.id, text(&args, "move_to")?.into())
+                    .map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
+        "rename_label" | "delete_label" => {
+            let label = store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|label| label.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Label no longer exists."))?;
+            if label.name != text(&args, "expected_name")? {
+                return Err(err("The label changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_label" {
+                serde_json::to_string(
+                    &store
+                        .update_label(openboard_core::TaskLabel {
+                            name: text(&args, "name")?.into(),
+                            ..label
+                        })
+                        .map_err(err)?,
+                )
+            } else {
+                store.delete_label(label.id).map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
+        "rename_module" | "delete_module" => {
+            let module = store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|module| module.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Module no longer exists."))?;
+            if module.name != text(&args, "expected_name")? {
+                return Err(err("The module changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_module" {
+                serde_json::to_string(
+                    &store
+                        .update_module(openboard_core::Module {
+                            name: text(&args, "name")?.into(),
+                            ..module
+                        })
+                        .map_err(err)?,
+                )
+            } else {
+                store.delete_module(module.id).map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
         "create_task" => {
-            let lanes = store.lanes(text(&args, "project_id")?.into()).map_err(err)?;
+            let lanes = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?;
             let lane = lanes.first().ok_or_else(|| err("project has no lane"))?;
-            serde_json::to_string(&store.create_task(lane.id.clone(), text(&args, "title")?.into(), false).map_err(err)?)
+            serde_json::to_string(
+                &store
+                    .create_task(lane.id.clone(), text(&args, "title")?.into(), false)
+                    .map_err(err)?,
+            )
         }
         "update_task_title" => {
             let task = store
@@ -48,7 +501,57 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .find(|t| t.id == text(&args, "id").unwrap_or_default())
                 .ok_or_else(|| err("no such task"))?;
             let title = text(&args, "title")?.into();
-            serde_json::to_string(&store.update_task(openboard_core::TaskItem { title, ..task }).map_err(err)?)
+            serde_json::to_string(
+                &store
+                    .update_task(openboard_core::TaskItem { title, ..task })
+                    .map_err(err)?,
+            )
+        }
+        "sync_identity" => {
+            let id = match store.sync_device().map_err(err)? {
+                Some(id) => id,
+                None => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    store.sync_enable(id.clone()).map_err(err)?;
+                    id
+                }
+            };
+            serde_json::to_string(&id)
+        }
+        "sync_begin" => {
+            let session = openboard_core::sync_http::ClientSync::new(
+                &store,
+                text(&args, "server")?,
+                text(&args, "token")?,
+            )
+            .map_err(err)?;
+            SYNC.with(|s| *s.borrow_mut() = Some(session));
+            return Ok("{}".into());
+        }
+        "sync_request" => {
+            let request = SYNC.with(|s| {
+                s.borrow_mut()
+                    .as_mut()
+                    .ok_or_else(|| err("sync_begin first"))?
+                    .next_request(&store)
+                    .map_err(err)
+            })?;
+            serde_json::to_string(&request)
+        }
+        "sync_accept" => {
+            let response = serde_json::from_value(args).map_err(err)?;
+            let done = SYNC.with(|s| {
+                s.borrow_mut()
+                    .as_mut()
+                    .ok_or_else(|| err("sync_begin first"))?
+                    .accept(&store, response)
+                    .map_err(err)
+            })?;
+            serde_json::to_string(&done)
+        }
+        "sync_end" => {
+            SYNC.with(|s| *s.borrow_mut() = None);
+            return Ok("{}".into());
         }
         "export_json" => return store.export_json().map_err(err),
         _ => return Err(err(json!({ "unknown_op": op }))),

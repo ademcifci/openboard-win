@@ -1,5 +1,39 @@
 # OpenBoard on the web (W0 spike)
 
+## Local sync listener (under development)
+
+From `core/`, run `cargo run --features serve -- --store <store-path> serve`. The listener defaults to
+`127.0.0.1:8787`; `--bind` accepts another loopback address and port. Set `OPENBOARD_SETUP_SECRET` to a secret of at
+least 20 characters, or copy the generated secret printed on first startup. Keep the store outside the web root.
+Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
+a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
+API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
+its local store. Projects can be selected and tasks viewed by list or lane with a details panel. The task editor
+supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
+and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
+can be archived and restored, and blocks, relates and evidence links can be
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered.
+Lane status, label color and
+module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
+to a lane chosen by the user.
+Board cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
+focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes.
+Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
+Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
+rotated there; add the replacement key to an authenticator before signing out.
+An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
+On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made
+offline sync when the connection returns. The local database is held by one tab at a time; another tab reports that
+the store is in use. Browser storage can be cleared by the browser or user, so keep a tested server backup.
+
+For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
+desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another
+code. Treat the code as a secret. The desktop-peer identity is stored in the OS credential store, or beside the store
+on platforms without a credential-store backend.
+
+The [shared-hosting adapter](shared-hosting/README.md) and [Cloudflare feasibility check](CLOUDFLARE.md) describe
+their respective host checks and current limitations.
+
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
 
@@ -25,6 +59,19 @@ npm run preview     # http://localhost:4173, plain static server
 `npm install` then `npx playwright install firefox`, `npm run build`, `npm run spike-check`. It serves `dist/` with
 `vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
 Edge (installed) and Firefox (Playwright's).
+
+For the sync check, build the native server (`cargo build --features serve` in `core/`), run `npm run wasm` and
+`npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
+stores, setup, sign-in, synchronization in both directions and persistence after reload.
+
+For a Windows Hyper-V cross-machine check, build `core/` with `cargo build --features serve,sync-http-client`, build
+the web assets, and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\two-vm-check.ps1` from `web/app/`.
+It defaults to VMs `Win 11 Dev VM` and `Win 11 Dev VM 2` (override with `-BrowserVmName` and `-DesktopVmName`). Both
+need signed-in desktops, Hyper-V PowerShell Direct access and the saved VM credential at
+`%LOCALAPPDATA%\OpenBoard-dev\vm-cred.xml`; the browser VM also needs Edge. The test stages temporary stores and
+uses a temporary firewall rule restricted to the desktop VM. A test-only TCP tunnel carries synthetic data between
+the VMs without TLS, so run it only on a trusted test network. It checks the browser and desktop sync service, not the
+Windows app's UI or an HTTPS reverse proxy. The reported times use the VMs' clocks and are approximate.
 
 ## Results (Windows 11, 2026-12-11)
 | Browser | Version | Keeps data across reload | Export JSON |

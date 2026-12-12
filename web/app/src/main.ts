@@ -1,4 +1,5 @@
 import { html, render } from "lit-html";
+import { repeat } from "lit-html/directives/repeat.js";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let next = 0;
@@ -16,39 +17,631 @@ const call = (op: string, args: object = {}) =>
   });
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-let projectId = "";
+async function whileSubmitting(form: HTMLFormElement, work: () => Promise<void>) {
+  if (form.dataset.busy) return;
+  form.dataset.busy = "true";
+  form.setAttribute("aria-busy", "true");
+  const controls = Array.from(form.elements).filter((element): element is HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+    element instanceof HTMLButtonElement || element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement);
+  const disabled = controls.map((element) => element.disabled);
+  controls.forEach((element) => { element.disabled = true; });
+  try { await work(); }
+  finally {
+    controls.forEach((element, index) => { element.disabled = disabled[index]; });
+    delete form.dataset.busy;
+    form.removeAttribute("aria-busy");
+  }
+}
+let projectId = sessionStorage.getItem("openboard.selectedProject") ?? "";
 let first = true;
+let view: "list" | "board" = "list";
+let selectedTask = "";
+let draggedTask: Task | undefined;
+let editing = false;
+let linkTarget = "";
+let linkKind = "blocks";
+let linkError = "";
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
+const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
+type Lane = { id: string; name: string; status: string };
+type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Named = { id: string; name: string };
+type Label = Named & { color: string };
+type Module = Named & { description: string };
+type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
+const propertyDrafts = new Map<string, string>();
+const propertyBaselines = new Map<string, string>();
+let searchVersion = 0;
+let refreshVersion = 0;
+let projectSelectionVersion = 0;
+
+async function search() {
+  const version = ++searchVersion;
+  const query = $<HTMLInputElement>("search").value.trim();
+  if (!query) { render([], $("search-results")); $("search-status").textContent = ""; return; }
+  try {
+    const [found, projects]: [{ projects: Project[]; tasks: Task[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
+    if (version !== searchVersion) return;
+    const open = (project: string, task = "") => {
+      if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
+      projectSelectionVersion++; projectId = project; selectedTask = task;
+      $("task-detail").hidden = true;
+      $("project-setup").hidden = true;
+      $<HTMLInputElement>("search").value = "";
+      void search(); void refresh();
+    };
+    render([
+      ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
+      ...found.tasks.map((task) => html`<li><button type="button" @click=${() => open(task.project_id, task.id)}>${projects.find((p) => p.id === task.project_id)?.key}-${task.number} ${task.title}</button></li>`),
+    ], $("search-results"));
+    $("search-status").textContent = `${found.projects.length + found.tasks.length} results`;
+  } catch (error) {
+    if (version === searchVersion) $("search-status").textContent = `Search failed: ${(error as Error).message}`;
+  }
+}
+
+$<HTMLInputElement>("search").oninput = () => { void search(); };
+$<HTMLInputElement>("search").onkeydown = (event) => {
+  if (event.key === "Escape") { $<HTMLInputElement>("search").value = ""; void search(); }
+};
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault(); $<HTMLInputElement>("search").focus();
+  }
+});
+let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
+let socket: WebSocket | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let syncing: Promise<void> | undefined;
+let syncAgain = false;
+let signoutStage = localStorage.getItem("openboard.sync.signout") ?? "";
+if (signoutStage === "erase" || signoutStage === "manual") {
+  syncToken = "";
+  localStorage.removeItem("openboard.sync.token");
+}
+
+async function syncNow() {
+  if (!syncToken || signoutStage || !window.isSecureContext) return;
+  if (syncing) { syncAgain = true; await syncing; return; }
+  syncing ??= call("sync_once", { token: syncToken }).then(async () => {
+    $("sync-status").textContent = "Synced";
+    await refresh();
+  }).catch((error) => {
+    $("sync-status").textContent = `Sync failed: ${error.message}`;
+  }).finally(() => {
+    syncing = undefined;
+    if (syncAgain) { syncAgain = false; void syncNow(); }
+  });
+  await syncing;
+}
+
+async function connectNotices() {
+  if (!syncToken || !window.isSecureContext) return;
+  const token = syncToken;
+  try {
+    const response = await fetch("/v1/ticket", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (response.status === 404 || response.status === 405) return; // Hosts without WebSockets use the regular poll.
+    if (!response.ok) throw new Error("Could not open change notifications.");
+    const { ticket } = await response.json();
+    if (syncToken !== token) return;
+    const url = new URL("/v1/changed", location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("ticket", ticket);
+    socket = new WebSocket(url);
+    socket.onmessage = () => { void syncNow(); };
+    socket.onclose = () => { if (syncToken === token) retry = setTimeout(connectNotices, 5000); };
+    socket.onerror = () => socket?.close();
+  } catch {
+    if (syncToken === token) retry = setTimeout(connectNotices, 5000);
+  }
+}
+
+function setSignedIn(signedIn: boolean) {
+  $<HTMLFormElement>("sync-form").hidden = signedIn;
+  $("sync-now").hidden = !signedIn || !!signoutStage;
+  $("sync-signout").hidden = !signedIn;
+  $("sync-devices").hidden = !signedIn || !!signoutStage;
+  $("sync-status").textContent = signedIn ? "Connecting…" : "Not signed in";
+}
+
+$("sync-now").onclick = () => { void syncNow(); };
+
+async function refreshDevices() {
+  const token = syncToken;
+  if (!token || signoutStage) return;
+  try {
+    const [response, me] = await Promise.all([
+      fetch("/v1/devices", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
+    ]);
+    if (!response.ok) throw new Error("Could not load signed-in devices.");
+    const result: { devices: { device: string; name: string }[] } = await response.json();
+    if (token !== syncToken || signoutStage) return;
+    render(result.devices.map((device) => html`<li>${device.name}${device.device === me ? " (this device)" : html`
+      <button type="button" aria-label=${`Sign out ${device.name}`} @click=${async (event: Event) => {
+        if (!window.confirm(`Sign out ${device.name}? Its unsynced changes will stay on that device until it signs in again.`)) return;
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        try {
+          const revoked = await fetch(`/v1/devices/${encodeURIComponent(device.device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+          if (!revoked.ok) throw new Error("Could not sign out the device.");
+          $("devices-status").textContent = `${device.name} signed out.`;
+          await refreshDevices();
+        } catch (error) { $("devices-status").textContent = (error as Error).message; }
+        finally { button.disabled = false; }
+      }}>Sign out</button>`}</li>`), $("devices-list"));
+  } catch (error) { if (token === syncToken) $("devices-status").textContent = (error as Error).message; }
+}
+$("devices-refresh").onclick = () => { void refreshDevices(); };
+$<HTMLDetailsElement>("sync-devices").ontoggle = () => { if ($<HTMLDetailsElement>("sync-devices").open) void refreshDevices(); };
+$("sync-rotate").onclick = async () => {
+  if (!syncToken || signoutStage || !window.confirm("Rotate the sign-in key? The old authenticator key will stop working. Add the new key before signing out.")) return;
+  const button = $<HTMLButtonElement>("sync-rotate");
+  const signoutButton = $<HTMLButtonElement>("sync-signout");
+  const token = syncToken;
+  button.disabled = true;
+  signoutButton.disabled = true;
+  try {
+    const response = await fetch("/v1/totp/rotate", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!response.ok) throw new Error("The server did not confirm the new key.");
+    const result: { totp: string } = await response.json();
+    const secret = new URL(result.totp).searchParams.get("secret");
+    if (!secret) throw new Error("The server did not return a valid key.");
+    if (syncToken !== token || signoutStage) return;
+    $("sync-setup").textContent = `Add this setup key to your authenticator app: ${secret}`;
+    $("sync-setup").hidden = false;
+    $("devices-status").textContent = "The old sign-in key no longer works.";
+  } catch (error) { $("devices-status").textContent = `${(error as Error).message} The key may have changed; retry while still signed in.`; }
+  finally { button.disabled = false; signoutButton.disabled = false; }
+};
+
+$<HTMLFormElement>("sync-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!window.isSecureContext) { $("sync-status").textContent = "Sync requires HTTPS."; return; }
+  const mode = (event.submitter as HTMLButtonElement | null)?.value === "claim" ? "claim" : "login";
+  const code = $<HTMLInputElement>("sync-code");
+  try {
+    const device = await call("sync_identity");
+    const response = await fetch(`/v1/${mode}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify({ device, name: $<HTMLInputElement>("sync-name").value, [mode === "claim" ? "secret" : "code"]: code.value }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error?.message ?? "Could not sign in.");
+    syncToken = result.token;
+    localStorage.setItem("openboard.sync.token", syncToken);
+    code.value = "";
+    if (result.totp) {
+      const secret = new URL(result.totp).searchParams.get("secret");
+      $("sync-setup").textContent = `Add this setup key to your authenticator app: ${secret}`;
+      $("sync-setup").hidden = false;
+    }
+    setSignedIn(true);
+    void syncNow();
+    void connectNotices();
+  } catch (error) {
+    $("sync-status").textContent = `Sign in failed: ${(error as Error).message}`;
+  }
+};
+
+$("sync-signout").onclick = async () => {
+  const main = document.querySelector("main")!;
+  main.inert = true;
+  try {
+    if (!signoutStage) {
+      if (syncing) await syncing;
+      // Do not discard a browser's unsent work when the server is unavailable.
+      await call("sync_once", { token: syncToken });
+      localStorage.setItem("openboard.sync.signout", "revoke");
+      signoutStage = "revoke";
+      main.dataset.signout = "";
+      $("sync-now").hidden = true;
+      $("sync-devices").hidden = true;
+    }
+    if (signoutStage === "revoke") {
+      const device = await call("sync_identity");
+      const response = await fetch(`/v1/devices/${encodeURIComponent(device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${syncToken}` }, cache: "no-store" });
+      if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error("The server could not sign out this device.");
+      localStorage.setItem("openboard.sync.signout", "erase");
+      signoutStage = "erase";
+      syncToken = "";
+      localStorage.removeItem("openboard.sync.token");
+      if (retry) clearTimeout(retry);
+      socket?.close();
+    }
+    try { await call("forget_local"); }
+    catch (error) {
+      localStorage.setItem("openboard.sync.signout", "manual");
+      signoutStage = "manual";
+      throw error;
+    }
+    localStorage.removeItem("openboard.sync.signout");
+    location.reload();
+  } catch (error) {
+    $("sync-status").textContent = signoutStage === "manual"
+      ? `Signed out, but local data could not be removed: ${(error as Error).message}. Clear this site's data in your browser.`
+      : signoutStage === "revoke"
+      ? `Sign out is incomplete; local data was kept: ${(error as Error).message}. Retry to finish.`
+      : `Sign out failed; local data was kept: ${(error as Error).message}`;
+    if (signoutStage === "revoke") $("sync-signout").textContent = "Retry sign out";
+    if (signoutStage === "manual") $("sync-signout").hidden = true;
+  } finally {
+    main.inert = false;
+  }
+};
+
+setSignedIn(!!syncToken || !!signoutStage);
+if (signoutStage) {
+  document.querySelector("main")!.dataset.signout = "";
+  $("sync-status").textContent = signoutStage === "manual" ? "Clear this site's data in your browser to finish signing out." : "Sign out was interrupted. Retry to finish removing local data.";
+  $("sync-signout").textContent = "Retry sign out";
+  if (signoutStage === "manual") $("sync-signout").hidden = true;
+} else if (syncToken && window.isSecureContext) { void syncNow(); void connectNotices(); }
+// Shared hosts generally cannot keep a WebSocket open. Poll while the page is
+// visible so their peers receive updates promptly; a connected socket handles
+// notices itself, and hidden pages catch up when they become visible again.
+let pollTick = 0;
+setInterval(() => {
+  pollTick++;
+  if (document.visibilityState === "visible" && (socket?.readyState !== WebSocket.OPEN || pollTick % 12 === 0)) void syncNow();
+}, 5_000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void syncNow();
+});
 
 async function refresh() {
-  const projects: { id: string; name: string }[] = await call("projects");
-  if (!projectId && projects.length) projectId = projects[0].id;
-  const tasks: { id: string; title: string }[] = projectId ? await call("tasks", { project_id: projectId }) : [];
-  render(projects.map((p) => html`<li>${p.name}${p.id === projectId ? " (selected)" : ""}</li>`), $("projects"));
-  render(tasks.map((t) => html`<li>${t.title}</li>`), $("tasks"));
+  const version = ++refreshVersion;
+  const allProjects: Project[] = await call("projects_all");
+  const projects = allProjects.filter((project) => !project.archived);
+  if (version !== refreshVersion) return;
+  if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
+  sessionStorage.setItem("openboard.selectedProject", projectId);
+  const current = projects.find((p) => p.id === projectId);
+  const args = { project_id: projectId };
+  const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Label[], Module[], Task[]] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
+    : [[], [], [], [], []];
+  if (version !== refreshVersion) return;
+  const setArchive = async (task: Task, restore: boolean) => {
+    if (editing) return;
+    try {
+      await call(restore ? "restore_task" : "archive_task", { id: task.id });
+      if (selectedTask === task.id) selectedTask = "";
+      await refresh();
+      void syncNow();
+    } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
+  };
+  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const moveTask = async (task: Task, lane: Lane) => {
+    if (!current || editing || task.lane_id === lane.id) return;
+    $("board-status").textContent = "";
+    try {
+      await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task,
+        changes: { id: `${current.key}-${task.number}`, status: lane.name } });
+      $("board-status").textContent = `${task.title} moved to ${lane.name}.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; }
+  };
+  const taskKey = async (event: KeyboardEvent, task: Task) => {
+    if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
+    if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      const button = event.currentTarget as HTMLButtonElement;
+      const section = button.closest<HTMLElement>("#board section");
+      const buttons = Array.from((section ?? $("tasks")).querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+      const position = buttons.indexOf(button);
+      let target: HTMLButtonElement | undefined;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        target = buttons[position + (event.key === "ArrowDown" ? 1 : -1)];
+      } else if (section) {
+        const sections = Array.from($("board").querySelectorAll<HTMLElement>("section"));
+        const adjacent = sections[sections.indexOf(section) + (event.key === "ArrowRight" ? 1 : -1)];
+        const candidates = adjacent && Array.from(adjacent.querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+        if (candidates?.length) target = candidates[Math.min(position, candidates.length - 1)];
+      }
+      if (target) { event.preventDefault(); target.focus(); }
+      return;
+    }
+    if (event.key === "F2" && !event.ctrlKey) {
+      event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
+      editTask(task, current, lanes, labels, modules);
+      $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus(); return;
+    }
+    if (!event.ctrlKey || (event.key !== "[" && event.key !== "]")) return;
+    const index = lanes.findIndex((lane) => lane.id === task.lane_id);
+    const next = lanes[index + (event.key === "]" ? 1 : -1)];
+    if (index < 0 || !next) return;
+    event.preventDefault();
+    await moveTask(task, next);
+  };
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Control+[ Control+]"
+    @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
+    @dragend=${() => { draggedTask = undefined; }}
+    @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
+  const moveProject = async (project: Project, index: number) => {
+    try {
+      await call("move_project", { id: project.id, index, expected: projects.map((item) => item.id) });
+      $("project-archive-status").textContent = `${project.name} moved.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
+  };
+  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${p.name}</button>
+    <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>Up</button>
+    <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>Down</button></li>`), $("projects"));
+  const setProjectArchived = async (project: Project, archived: boolean) => {
+    if (archived && (editing || projectEdits.has(project.id))) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
+    try {
+      await call("set_project_archived", { id: project.id, archived });
+      $("project-archive-status").textContent = archived ? `${project.name} archived.` : `${project.name} restored.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
+  };
+  render(allProjects.filter((project) => project.archived).map((project) => html`<li>${project.name}
+    <button type="button" @click=${() => setProjectArchived(project, false)} aria-label=${`Restore project ${project.name}`}>Restore</button></li>`), $("archived-projects"));
+  $("project-setup").hidden = !current;
+  $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
+  $("project-archive").hidden = !current;
+  $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
+  const projectDraft = current && projectEdits.get(current.id);
+  render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
+    projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, baseline: current }); void refresh();
+  }}>Edit project</button>` : html`<form @submit=${async (event: SubmitEvent) => {
+    event.preventDefault();
+    await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
+      try {
+        await call("update_project_fields", { id: current.id, name: projectDraft.name, key: projectDraft.key, notes: projectDraft.notes,
+          expected_name: projectDraft.baseline.name, expected_key: projectDraft.baseline.key, expected_notes: projectDraft.baseline.notes });
+        projectEdits.delete(current.id); $("project-edit-error").textContent = ""; await refresh(); void syncNow();
+      } catch (error) { $("project-edit-error").textContent = (error as Error).message; }
+    });
+  }}>
+    <label>Project name <input required .value=${projectDraft.name} @input=${(event: Event) => { projectDraft.name = (event.target as HTMLInputElement).value; }}></label>
+    <label>Project key <input required .value=${projectDraft.key} @input=${(event: Event) => { projectDraft.key = (event.target as HTMLInputElement).value; }}></label>
+    <label>Project notes <textarea .value=${projectDraft.notes} @input=${(event: Event) => { projectDraft.notes = (event.target as HTMLTextAreaElement).value; }}></textarea></label>
+    <button>Save project</button><button type="button" @click=${() => { projectEdits.delete(current.id); $("project-edit-error").textContent = ""; void refresh(); }}>Cancel</button>
+  </form>`, $("project-editor"));
+  const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
+    const args: Record<string, string> = { project_id: projectId, id: item.id, expected_name: item.name };
+    if (remove) {
+      if (kind === "lane") {
+        const alternatives = lanes.filter((lane) => lane.id !== item.id);
+        const choice = window.prompt(`Move tasks to which lane? ${alternatives.map((lane) => lane.name).join(", ")}`);
+        if (choice === null) return;
+        const matches = alternatives.filter((lane) => lane.name === choice.trim());
+        if (matches.length !== 1) { $("project-setup-status").textContent = "Choose one existing lane by its exact name."; return; }
+        args.move_to = matches[0].id;
+      }
+      const consequence = kind === "lane" ? "Tasks will move to the selected lane." : `It will be removed from tasks.`;
+      if (!window.confirm(`Delete ${kind} “${item.name}”? ${consequence}`)) return;
+    } else {
+      const name = window.prompt(`Rename ${kind}`, item.name);
+      if (name === null || name === item.name) return;
+      args.name = name;
+    }
+    try {
+      await call(`${remove ? "delete" : "rename"}_${kind}`, args);
+      if (remove) { propertyDrafts.delete(item.id); propertyBaselines.delete(item.id); }
+      $("project-setup-status").textContent = remove ? "Deleted." : "Renamed.";
+      await refresh(); void syncNow();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+  };
+  const manageButtons = (kind: "lane" | "label" | "module", item: Named, canDelete = true) => html`
+    <button type="button" aria-label=${`Rename ${item.name}`} @click=${() => manage(kind, item, false)}>Rename</button>
+    ${canDelete ? html`<button type="button" aria-label=${`Delete ${item.name}`} @click=${() => manage(kind, item, true)}>Delete</button>` : null}`;
+  const saveProperty = async (event: SubmitEvent, operation: string, field: string, item: Named, expected: string) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const value = propertyDrafts.get(item.id) ?? expected;
+    const baseline = propertyBaselines.get(item.id) ?? expected;
+    await whileSubmitting(form, async () => {
+      try {
+        if (value !== baseline) await call(operation, { project_id: projectId, id: item.id, expected: baseline, [field]: value });
+        propertyDrafts.delete(item.id);
+        propertyBaselines.delete(item.id);
+        $("project-setup-status").textContent = "Saved.";
+        await refresh(); void syncNow();
+      } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+    });
+  };
+  const changed = (id: string, initial: string, event: Event) => {
+    if (!propertyBaselines.has(id)) propertyBaselines.set(id, initial);
+    propertyDrafts.set(id, (event.target as HTMLInputElement | HTMLSelectElement).value);
+  };
+  const colors = ["gray", "pink", "indigo", "blue", "green", "orange", "red"];
+  const boardLanes = lanes.filter((lane) => lane.status !== "backlog");
+  const moveLane = async (lane: Lane, index: number) => {
+    try {
+      await call("move_lane", { project_id: projectId, id: lane.id, index, expected: lanes.map((item) => item.id) });
+      $("project-setup-status").textContent = `${lane.name} moved.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+  };
+  render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}
+    ${lane.status === "backlog" ? null : html`<button type="button" aria-label=${`Move lane ${lane.name} left`} ?disabled=${boardLanes.indexOf(lane) === 0} @click=${() => moveLane(lane, boardLanes.indexOf(lane) - 1)}>Left</button>
+      <button type="button" aria-label=${`Move lane ${lane.name} right`} ?disabled=${boardLanes.indexOf(lane) === boardLanes.length - 1} @click=${() => moveLane(lane, boardLanes.indexOf(lane) + 1)}>Right</button>`}
+    ${lane.status === "backlog" ? null : html`<form @submit=${(event: SubmitEvent) => saveProperty(event, "set_lane_status", "status", lane, lane.status)}>
+      <label>Status for ${lane.name} <select .value=${propertyDrafts.get(lane.id) ?? lane.status} @change=${(event: Event) => changed(lane.id, lane.status, event)}>
+        <option value="todo" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "todo"}>To do</option>
+        <option value="doing" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "doing"}>In progress</option>
+        <option value="done" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "done"}>Done</option></select></label><button>Save status</button></form>`}</li>`), $("lane-list"));
+  render(labels.map((label) => html`<li>${label.name} ${manageButtons("label", label)}
+    <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_label_color", "color", label, label.color)}>
+      <label>Color for ${label.name} <select .value=${propertyDrafts.get(label.id) ?? label.color} @change=${(event: Event) => changed(label.id, label.color, event)}>
+        ${colors.includes(label.color) ? null : html`<option value=${label.color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === label.color}>${label.color}</option>`}
+        ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${color}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
+  render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}
+    <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
+      <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
+  const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
+    ? document.activeElement : null;
+  const activeTaskId = activeTask?.dataset.taskId;
+  render(view === "list" ? repeat(tasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
+  render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
+    @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name}</h3><ul>
+    ${repeat(tasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+  if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
+    const container = $(view === "list" ? "tasks" : "board");
+    container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
+  }
+  render(archived.map((task) => html`<li>${current?.key}-${task.number} ${task.title}
+    <button type="button" @click=${() => setArchive(task, true)} aria-label=${`Restore ${task.title}`}>Restore</button></li>`), $("archived-tasks"));
+  $("tasks").hidden = view !== "list";
+  $("board").hidden = view !== "board";
+  $("list-view").setAttribute("aria-pressed", String(view === "list"));
+  $("board-view").setAttribute("aria-pressed", String(view === "board"));
+  const task = tasks.find((t) => t.id === selectedTask);
+  const links: Link[] = task && !editing ? await call("links", { id: task.id }) : [];
+  if (version !== refreshVersion) return;
+  const changeLink = async (operation: "link_tasks" | "unlink_tasks", kind: string, target: string, reverse = false) => {
+    if (!task || !current) return;
+    try {
+      const id = `${current.key}-${task.number}`;
+      await call(operation, { id: reverse ? target : id, kind, target: reverse ? id : target });
+      linkTarget = ""; linkError = "";
+      await refresh(); void syncNow();
+    } catch (error) { linkError = (error as Error).message; await refresh(); }
+  };
+  const moveTaskEdge = async (edge: "top" | "bottom") => {
+    if (!task || !current || editing) return;
+    try {
+      await call("move_task_edge", { project_id: current.id, lane_id: task.lane_id, id: task.id, edge,
+        expected: tasks.filter((item) => item.lane_id === task.lane_id).map((item) => item.id) });
+      $("board-status").textContent = `${task.title} moved to the ${edge} of its lane.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not reorder task: ${(error as Error).message}`; }
+  };
+  if (!editing) $("task-detail").hidden = !task;
+  if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
+    <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
+    <dt>Priority</dt><dd>${task.priority}</dd><dt>Type</dt><dd>${task.kind}</dd>
+    <dt>Due</dt><dd>${task.due_date ?? "None"}</dd>
+    <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
+    <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
+    <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <h3>Links</h3><ul>${links.map((link) => {
+      const target = link.kind === "evidence" ? link.target_ref : link.display_id;
+      const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : link.kind;
+      return html`<li>${relation}: ${target} ${link.title}
+        <button type="button" aria-label=${`Remove link to ${target}`} @click=${() => changeLink("unlink_tasks", link.kind, target, link.kind === "blocks" && link.direction === "in")}>Remove</button></li>`;
+    })}</ul>
+    <form @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink("link_tasks", linkKind, linkTarget); }}>
+      <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
+        <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
+      <label>Link target <input .value=${linkTarget} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
+      <button type="submit">Add link</button><span role="alert">${linkError}</span>
+    </form>
+    <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+    <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
+    <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
+    <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
+    <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
+  if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));
   }
 }
 
+function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], modules: Named[]) {
+  editing = true;
+  const cancel = () => { editing = false; void refresh(); };
+  const save = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const values = new FormData(form);
+    const changes: Record<string, unknown> = { id: `${project.key}-${task.number}` };
+    const change = (name: string, old: string | null | undefined) => {
+      const value = String(values.get(name) ?? "");
+      if (value !== (old ?? "")) changes[name] = value;
+    };
+    change("title", task.title); change("notes", task.notes); change("priority", task.priority);
+    change("type", task.kind); change("due", task.due_date);
+    change("status", lanes.find((lane) => lane.id === task.lane_id)?.name);
+    change("module", modules.find((module) => module.id === task.module_id)?.name);
+    const chosenLabels = values.getAll("labels").map(String).sort();
+    const oldLabels = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).sort();
+    if (JSON.stringify(chosenLabels) !== JSON.stringify(oldLabels)) changes.labels = chosenLabels;
+    try {
+      if (Object.keys(changes).length > 1) await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes });
+      editing = false;
+      await refresh();
+      void syncNow();
+    } catch (error) {
+      const status = form.querySelector<HTMLElement>("[role=alert]");
+      if (status) status.textContent = (error as Error).message;
+    }
+  };
+  render(html`<h2>Edit ${project.key}-${task.number}</h2>
+    <form @submit=${save}>
+      <label>Title <input name="title" .value=${task.title} required></label>
+      <label>Notes <textarea name="notes" .value=${task.notes}></textarea></label>
+      <label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
+      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${value}</option>`)}</select></label>
+      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${value}</option>`)}</select></label>
+      <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>
+      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label>
+      <label>Labels <select name="labels" multiple>${labels.map((label) => html`<option value=${label.name} ?selected=${task.label_ids.includes(label.id)}>${label.name}</option>`)}</select></label>
+      <p role="alert"></p><button type="submit">Save task</button><button type="button" @click=${cancel}>Cancel edit</button>
+    </form>`, $("task-detail"));
+}
+
+$("list-view").onclick = () => { view = "list"; void refresh(); };
+$("board-view").onclick = () => { view = "board"; void refresh(); };
+
+for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"]] as const) {
+  $<HTMLFormElement>(formId).onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!projectId) return;
+    const values = Object.fromEntries(new FormData(form));
+    await whileSubmitting(form, async () => {
+      try {
+        await call(operation, { project_id: projectId, ...values });
+        form.reset();
+        $("project-setup-status").textContent = "Added.";
+        await refresh(); void syncNow();
+      } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+    });
+  };
+}
+
 $("project-form").onsubmit = async (e) => {
   e.preventDefault();
+  const form = e.currentTarget as HTMLFormElement;
   const name = $<HTMLInputElement>("project-name");
-  projectId = (await call("create_project", { name: name.value })).id;
-  name.value = "";
-  await refresh();
+  const selection = projectSelectionVersion;
+  const value = name.value;
+  $("project-create-error").textContent = "";
+  await whileSubmitting(form, async () => {
+    try {
+      const created = await call("create_project", { name: value });
+      if (selection === projectSelectionVersion && !editing) { projectId = created.id; $("task-detail").hidden = true; $("project-setup").hidden = true; }
+      name.value = "";
+      await refresh(); void syncNow();
+    } catch (error) { $("project-create-error").textContent = `Could not create project: ${(error as Error).message}`; }
+  });
 };
 $("task-form").onsubmit = async (e) => {
   e.preventDefault();
+  const form = e.currentTarget as HTMLFormElement;
   const title = $<HTMLInputElement>("task-title");
-  await call("create_task", { project_id: projectId, title: title.value });
-  title.value = "";
-  await refresh();
+  const value = title.value;
+  $("task-create-error").textContent = "";
+  const project = projectId;
+  await whileSubmitting(form, async () => {
+    try {
+      await call("create_task", { project_id: project, title: value });
+      title.value = "";
+      await refresh(); void syncNow();
+    } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
+  });
 };
 $("export").onclick = async () => {
   $<HTMLTextAreaElement>("export-out").value = await call("export_json");
 };
 
 navigator.storage?.persist?.();
-refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));
+if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
+window.addEventListener("online", () => { void syncNow(); });
+if (!signoutStage) refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));

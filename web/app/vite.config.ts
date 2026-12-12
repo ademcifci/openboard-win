@@ -1,0 +1,35 @@
+import { createHash } from "node:crypto";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [{
+    name: "openboard-offline-assets",
+    generateBundle(_options, bundle) {
+      const files = Object.keys(bundle).filter((name) => name.startsWith("assets/")).sort().map((name) => `/${name}`);
+      const index = bundle["index.html"];
+      const fingerprint = createHash("sha256").update(files.join("\n")).update(index?.type === "asset" ? index.source : "").digest("hex").slice(0, 16);
+      const source = `
+const cacheName = ${JSON.stringify(`openboard-static-${fingerprint}`)};
+const files = ${JSON.stringify(["/", ...files])};
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(files)).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((name) => name.startsWith("openboard-static-") && name !== cacheName).map((name) => caches.delete(name)))).then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/v1/")) return;
+  if (event.request.mode === "navigate") {
+    event.respondWith(fetch(event.request).then((response) => {
+      if (response.ok) caches.open(cacheName).then((cache) => cache.put("/", response.clone()));
+      return response;
+    }).catch(() => caches.open(cacheName).then((cache) => cache.match("/"))));
+  } else if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(caches.open(cacheName).then((cache) => cache.match(event.request)).then((cached) => cached || fetch(event.request)));
+  }
+});`;
+      this.emitFile({ type: "asset", fileName: "sw.js", source });
+    },
+  }],
+});

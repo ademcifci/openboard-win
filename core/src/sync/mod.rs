@@ -33,6 +33,8 @@ pub mod http;
 mod http_tests;
 #[cfg(feature = "sync-net")]
 pub mod net;
+#[cfg(all(feature = "serve", not(target_family = "wasm")))]
+pub(crate) mod serve;
 #[cfg(test)]
 mod tests;
 
@@ -135,7 +137,7 @@ fn enabled(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
+pub(crate) fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
     if !enabled(conn)? {
         return Ok(None);
     }
