@@ -165,7 +165,8 @@ not encrypted by OpenBoard beyond that.
 ## 4. An HTTP binding (server and client logic built in W2a; the WebSocket and the network parts proposed)
 
 **Built (feature `sync-http`, `sync/http.rs`):** 4.2 to 4.4, 4.6 to 4.8, with `handle` for the server and `client_sync`
-for the client, neither with network code. **Built (W2b):** the desktop client (4.2 note). **Still proposed:** 4.5 (WebSocket, W3) and the server transports (W3).
+for the client, neither with network code. **Built (W2b):** the desktop client (4.2 note). **W3 in progress:**
+`openboard serve` exposes the HTTP handler on loopback; static files, WebSocket notices and iroh support remain.
 Lines marked *Built:* record what W2a settled that the proposal left open. The reason: a browser cannot speak iroh, so a web client needs
 a transport it can use, and an always-on peer (a small server holding a copy of the board) needs one that proxies and
 firewalls pass. The conversation from `exchange.rs` is reused; only the transport changes.

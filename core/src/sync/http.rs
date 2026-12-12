@@ -442,6 +442,12 @@ pub(crate) fn run_one(
     let req: Request = serde_json::from_str(input).map_err(|e| {
         CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}"))
     })?;
+    prepare_server(store, secret)?;
+    Ok(handle(store, now, &req))
+}
+
+/// Initialises the HTTP peer and its one-time setup secret before accepting requests.
+pub(crate) fn prepare_server(store: &ProjectStore, secret: Option<String>) -> Result<(), CoreError> {
     if own_device(&store.connection())?.is_none() {
         store.sync_enable(uuid::Uuid::new_v4().to_string())?;
     }
@@ -456,7 +462,7 @@ pub(crate) fn run_one(
         }
         None => {}
     }
-    Ok(handle(store, now, &req))
+    Ok(())
 }
 
 #[derive(Deserialize)]

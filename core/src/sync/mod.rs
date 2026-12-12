@@ -33,6 +33,8 @@ pub mod http;
 mod http_tests;
 #[cfg(feature = "sync-net")]
 pub mod net;
+#[cfg(all(feature = "serve", not(target_family = "wasm")))]
+pub(crate) mod serve;
 #[cfg(test)]
 mod tests;
 
