@@ -173,6 +173,16 @@ try {
   if (!(await focusedTask.evaluate((button) => document.activeElement === button))) throw new Error("A sync update moved keyboard focus away from the remaining task");
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
+  await a.getByRole("button", { name: "Board", exact: true }).click();
+  const focusedCard = a.locator("#board").getByRole("button", { name: /Linked item/ });
+  await focusedCard.focus();
+  await linked.click();
+  await b.getByRole("button", { name: "Edit task" }).click();
+  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
+  await b.getByRole("button", { name: "Save task" }).click();
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
+  if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Moving a task to another lane lost keyboard focus");
+  await a.getByRole("button", { name: "List", exact: true }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
   await b.getByLabel("Link target").fill(linkedId);
