@@ -6,18 +6,19 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
-    TaskLabel, normalized_key, normalized_reference, normalized_theme_colors, required_text, suggested_key,
-    validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_reference,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
+/// version 9 the agent that holds a task.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -172,7 +173,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     // Numbered tasks first, so tasks from older files get numbers above every number already in use.
     let (numbered, unnumbered): (Vec<&TaskItem>, Vec<&TaskItem>) = file.tasks.iter().partition(|t| t.number > 0);
     for task in &numbered {
-        place_task(&transaction, task, task.number)?;
+        place_task(&transaction, task, task.number, file.version)?;
     }
     let project_ids: HashSet<&str> = file.tasks.iter().map(|task| task.project_id.as_str()).collect();
     for project_id in &project_ids {
@@ -180,8 +181,14 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     }
     for task in &unnumbered {
         let number = db::take_task_number(&transaction, &task.project_id)?;
-        place_task(&transaction, task, number)?;
+        place_task(&transaction, task, number, file.version)?;
     }
+    // A lane the file retypes to Done can finish tasks only the store had: their claims end too.
+    transaction.execute(
+        "UPDATE task SET agent_session = '', agent_claim = '' WHERE agent_session != '' AND (archived_at IS NOT NULL OR status = 'done' \
+         OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
+        [],
+    )?;
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -223,7 +230,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
 }
 
-fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(), CoreError> {
+fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u32) -> Result<(), CoreError> {
     if !db::project_exists(connection, &task.project_id)? {
         return Err(CoreError::import(format!(
             "Task '{}' belongs to a project that is not in the file or the store.",
@@ -237,7 +244,16 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
     let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    let live_claim = db::task(connection, &placed.id).is_ok_and(|saved| saved.agent_session.holds());
     db::upsert_task(connection, &placed)?;
+    // `upsert_task` leaves the agent fields of a task already in the store alone. A claim live in the
+    // store stays: the agent holding it is still at work. Otherwise the file's agent comes in, but no
+    // longer working: a claim in a file is stale by nature, so it arrives handed back (idle).
+    // Files before version 9 know nothing of agents: a task already in the store keeps its own.
+    if !live_claim && version >= 9 {
+        let (agent, session) = imported_claim(&placed);
+        db::set_task_agent(connection, &placed.id, &agent, session, "")?;
+    }
     let label_ids: Vec<String> = task
         .label_ids
         .iter()
@@ -245,6 +261,18 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
         .cloned()
         .collect();
     db::set_task_labels(connection, &task.id, &label_ids)
+}
+
+/// The agent fields a task from a file may bring: a valid name, and a session that holds nothing.
+fn imported_claim(task: &TaskItem) -> (String, AgentSession) {
+    let Ok(agent) = normalize_agent(&task.agent) else { return (String::new(), AgentSession::None) };
+    let finished = task.status == TaskStatus::Done || task.archived_at.is_some();
+    let session = match task.agent_session {
+        _ if finished => AgentSession::None,
+        AgentSession::Working | AgentSession::Blocked => AgentSession::Idle,
+        session => session,
+    };
+    (agent, session)
 }
 
 fn non_empty_or(value: &str, fallback: &str) -> String {
@@ -553,7 +581,7 @@ mod tests {
     fn export_round_trip_keeps_links_and_the_format_version() {
         let source = linked_store();
         let json = source.export_json().unwrap();
-        assert!(json.contains("\"version\": 8") && json.contains("\"links\""));
+        assert!(json.contains("\"version\": 9") && json.contains("\"links\""));
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(json.clone(), ImportMode::Replace).unwrap();
         assert_eq!(all_links_of(&target), all_links_of(&source));

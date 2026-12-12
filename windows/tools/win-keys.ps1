@@ -1255,6 +1255,11 @@ try {
         Wait-ForBoardFocus
         Send "^+l"                    # SendKeys; the raw SendInput Ctrl+Shift chord never reached the app
         if (-not (Find-Text "Add link" 4000)) { throw "Ctrl+Shift+L did not open the Add link dialog." }
+        for ($i = 0; $i -lt 12 -and (Get-FocusedInfo).Name -notlike "*Link type*"; $i++) {
+            Send "{TAB}"
+            Start-Sleep -Milliseconds 150
+        }
+        Wait-ForFocusClass $null "Link type" 3000 | Out-Null
         Send "{TAB}"                  # from the Link type box (Blocks) to the work item box
         Send "Link blocked"
         Start-Sleep -Milliseconds 1200

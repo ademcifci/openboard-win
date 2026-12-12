@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, PROJECT_COLORS, Pin,
-    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module,
+    PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -22,6 +22,8 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_task_agent,
+    add_task_agent_claim,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -39,7 +41,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -333,6 +335,23 @@ fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The agent that holds a task, and what it's doing with it.
+fn add_task_agent(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        ALTER TABLE task ADD COLUMN agent TEXT NOT NULL DEFAULT '';
+        ALTER TABLE task ADD COLUMN agent_session TEXT NOT NULL DEFAULT '';
+        ",
+    )?;
+    Ok(())
+}
+
+/// The key of the claim that holds a task, so two sessions of one agent don't share a claim.
+fn add_task_agent_claim(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("ALTER TABLE task ADD COLUMN agent_claim TEXT NOT NULL DEFAULT '';")?;
+    Ok(())
+}
+
 /// Each task keeps a list of its changes.
 fn add_task_history(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -579,6 +598,9 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        agent: row.get(17)?,
+        agent_session: row.get(18)?,
+        agent_claim: row.get(19)?,
     })
 }
 
@@ -928,8 +950,9 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at,
+                           agent, agent_session)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
@@ -954,7 +977,9 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.agent,
+        task.agent_session
     ])?;
     Ok(())
 }
@@ -1068,6 +1093,21 @@ pub(crate) fn blocked_counts(
     Ok(counts)
 }
 
+/// Sets who holds a task. The agent fields change only here: `upsert_task` writes them for a new
+/// row and leaves them alone on an existing one, so a save from a copy read before a claim can't
+/// undo that claim.
+pub(crate) fn set_task_agent(
+    conn: &Connection,
+    id: &str,
+    agent: &str,
+    session: AgentSession,
+    claim: &str,
+) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE task SET agent = ?2, agent_session = ?3, agent_claim = ?4 WHERE id = ?1")?
+        .execute(params![id, agent, session, claim])?;
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreError> {
     create_projects_and_tasks(conn)?;
@@ -1079,6 +1119,27 @@ pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreErr
 mod tests {
     use super::*;
     use crate::store::ProjectStore;
+
+    #[test]
+    fn synced_version_eight_store_upgrades_claims_without_losing_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn, &MIGRATIONS[..8]).unwrap();
+        ensure_item_links(&conn).unwrap();
+        conn.execute_batch("INSERT INTO project (id,name,sort_order,created_at) VALUES ('p','Project',0,1);
+            INSERT INTO lane (id,project_id,name,status,sort_order) VALUES ('l','p','Backlog','backlog',0);
+            INSERT INTO task (id,project_id,lane_id,title,status,priority,sort_order,created_at) VALUES ('t','p','l','Keep me','backlog','none',0,1);").unwrap();
+        crate::sync::enable(&conn, "old-device").unwrap();
+        crate::sync::before_migrations(&conn, MIGRATIONS.len()).unwrap();
+        migrate(&conn, MIGRATIONS).unwrap();
+        crate::sync::after_migrations(&conn).unwrap();
+        let title: String = conn.query_row("SELECT title FROM task WHERE id='t'", [], |r| r.get(0)).unwrap();
+        assert_eq!(title, "Keep me");
+        let claims: i64 = conn.query_row("SELECT count(*) FROM obsync_cell WHERE tbl='task' AND row_id='t' AND col IN ('agent','agent_session','agent_claim')", [], |r| r.get(0)).unwrap();
+        assert_eq!(claims, 3);
+        let violations: i64 =
+            conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(violations, 0);
+    }
 
     fn rebuild_lane(conn: &Connection) -> Result<(), CoreError> {
         conn.execute_batch(

@@ -392,8 +392,8 @@ pub(crate) fn before_migrations(conn: &Connection, migration_count: usize) -> Re
     })
 }
 
-/// The table and trigger definitions as one string; any migration, foreign `ALTER TABLE` or lost trigger changes it.
-const SCHEMA_STAMP: &str = "(SELECT group_concat(type || name || sql, char(10)) FROM
+/// The schema plus a capture-rule version; changing the version reinstalls triggers on existing stores.
+const SCHEMA_STAMP: &str = "(SELECT group_concat(type || name || sql, char(10)) || char(10) || 'claim-group-v1' FROM
     (SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') ORDER BY name))";
 
 /// Reinstalls the triggers, drops leftovers, and gives rows written while the triggers were missing their cells.
@@ -561,8 +561,14 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
     conn.execute(&format!("UPDATE obsync_self SET hlc = {HLC}"), [])?;
     let (dev, mut counter, hlc): (i64, i64, i64) =
         conn.query_row("SELECT dev, counter, hlc FROM obsync_self", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let task_cols = cell_cols(conn, "task")?;
+    let claim_cols = ["agent", "agent_session", "agent_claim"];
+    let grouped_claim = claim_cols.iter().all(|name| task_cols.iter().any(|col| col == name));
     for t in TABLES {
         for c in cell_cols(conn, t)? {
+            if t == "task" && grouped_claim && claim_cols.contains(&c.as_str()) {
+                continue;
+            }
             let missing = format!(
                 "FROM {t} AS x WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = '{c}')",
                 rid(t, "x")
@@ -578,6 +584,28 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
                 )?;
                 counter += n;
             }
+        }
+    }
+    if grouped_claim {
+        let ids: Vec<String> = conn
+            .prepare(
+                "SELECT t.id FROM task t WHERE NOT EXISTS (SELECT 1 FROM obsync_cell c \
+                 WHERE c.tbl = 'task' AND c.row_id = t.id AND c.col IN ('agent', 'agent_session', 'agent_claim') \
+                 GROUP BY c.row_id HAVING count(*) = 3 AND min(c.hlc) = max(c.hlc) AND min(c.dev) = max(c.dev) \
+                 AND max(c.counter) - min(c.counter) = 2)",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut insert = conn.prepare_cached(
+            "INSERT INTO obsync_cell (tbl, row_id, col, hlc, dev, counter) \
+             SELECT 'task', ?1, v.col, ?2, ?3, ?4 + v.i FROM \
+                (SELECT 'agent' AS col, 1 AS i UNION ALL SELECT 'agent_session', 2 UNION ALL SELECT 'agent_claim', 3) v \
+             WHERE true ON CONFLICT (tbl, row_id, col) DO UPDATE SET \
+                hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter",
+        )?;
+        for id in ids {
+            insert.execute(params![id, hlc, dev, counter])?;
+            counter += 3;
         }
     }
     conn.execute("UPDATE obsync_self SET counter = ?1", [counter])?;
@@ -675,7 +703,9 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
                 bump(n, "")
             ),
         ));
-        for c in cols.iter().filter(|c| *c != "present") {
+        let claim_cols = ["agent", "agent_session", "agent_claim"];
+        let grouped_claim = t == "task" && claim_cols.iter().all(|name| cols.iter().any(|col| col == name));
+        for c in cols.iter().filter(|c| *c != "present" && !(grouped_claim && claim_cols.contains(&c.as_str()))) {
             out.push((
                 format!("obsync_{t}_u_{c}"),
                 format!(
@@ -683,6 +713,21 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
                      INSERT INTO obsync_cell SELECT '{t}', {}, '{c}', hlc, dev, counter FROM obsync_self WHERE applying = 0 {upsert}; END",
                     bump(1, ""),
                     rid(t, "NEW")
+                ),
+            ));
+        }
+        if grouped_claim {
+            out.push((
+                "obsync_task_u_claim".into(),
+                format!(
+                    "CREATE TRIGGER obsync_task_u_claim AFTER UPDATE OF agent, agent_session, agent_claim ON task \
+                     WHEN OLD.agent IS NOT NEW.agent OR OLD.agent_session IS NOT NEW.agent_session \
+                          OR OLD.agent_claim IS NOT NEW.agent_claim BEGIN {} \
+                     INSERT INTO obsync_cell SELECT 'task', NEW.id, v.col, s.hlc, s.dev, s.counter - 3 + v.i \
+                     FROM obsync_self s, (SELECT 'agent' AS col, 1 AS i UNION ALL \
+                          SELECT 'agent_session', 2 UNION ALL SELECT 'agent_claim', 3) v \
+                     WHERE s.applying = 0 {upsert}; END",
+                    bump(3, "")
                 ),
             ));
         }

@@ -481,6 +481,174 @@ fn rule9_status_follows_the_lane() {
 }
 
 #[test]
+fn an_agent_claim_made_on_one_store_reaches_the_other() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let claimed = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "agent claim");
+    let seen = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((seen.agent.as_str(), seen.agent_session), ("claude", crate::AgentSession::Working));
+    assert_eq!((seen.status, seen.agent_claim), (claimed.status, claimed.agent_claim));
+    // The other PC now refuses a second agent, and its release comes back the same way.
+    assert!(p.b.claim_task(id.clone(), "codex".into(), None, false).is_err());
+    p.b.release_task(id.clone(), None, None).unwrap();
+    converge(&p.a, &p.b, "agent release");
+    let back = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((back.agent.as_str(), back.agent_session), ("claude", crate::AgentSession::Idle));
+}
+
+#[test]
+fn disconnected_agents_can_both_claim_the_same_task() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let a = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    let b = p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    assert_ne!(a.agent_claim, b.agent_claim);
+    let claims = [(a.agent, a.agent_claim), (b.agent, b.agent_claim)];
+    converge(&p.a, &p.b, "concurrent agent claims");
+    let a = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    let b = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((&a.agent, a.agent_session, &a.agent_claim), (&b.agent, b.agent_session, &b.agent_claim));
+    assert!(claims.contains(&(a.agent, a.agent_claim)), "the surviving owner and key must be from the same claim");
+}
+
+#[test]
+fn concurrent_claims_keep_the_owner_and_key_together() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    p.a.release_task(id.clone(), None, None).unwrap();
+    converge(&p.a, &p.b, "released claim");
+    let other = p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    tick();
+    let resumed = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "concurrent claims");
+    let seen = db::task(&p.a.connection(), &id).unwrap();
+    assert!(
+        (seen.agent == other.agent && seen.agent_claim == other.agent_claim)
+            || (seen.agent == resumed.agent && seen.agent_claim == resumed.agent_claim),
+        "claim owner and key came from different claims"
+    );
+}
+
+#[test]
+fn concurrent_release_and_takeover_keep_claim_fields_together() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let first = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "initial claim");
+    let other = p.b.claim_task(id.clone(), "codex".into(), None, true).unwrap();
+    tick();
+    let released = p.a.release_task(id.clone(), Some("claude".into()), Some(first.agent_claim)).unwrap();
+    converge(&p.a, &p.b, "concurrent release and takeover");
+    let seen = db::task(&p.a.connection(), &id).unwrap();
+    let fields = |t: &crate::TaskItem| (t.agent.clone(), t.agent_session, t.agent_claim.clone());
+    assert!(fields(&seen) == fields(&released) || fields(&seen) == fields(&other));
+}
+
+#[test]
+fn claim_fields_have_one_stamp_and_travel_in_one_page() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    let conn = p.a.connection();
+    let stamps: Vec<(i64, i64, i64)> = conn
+        .prepare(
+            "SELECT hlc, dev, counter FROM obsync_cell WHERE tbl = 'task' AND row_id = ?1 \
+                  AND col IN ('agent', 'agent_session', 'agent_claim') ORDER BY counter",
+        )
+        .unwrap()
+        .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stamps.len(), 3);
+    assert!(
+        stamps.windows(2).all(|pair| pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1 && pair[0].2 + 1 == pair[1].2)
+    );
+    let epoch: String = conn.query_row("SELECT epoch FROM obsync_relay_clock", [], |row| row.get(0)).unwrap();
+    let first: i64 = conn.query_row("SELECT min(seq) FROM obsync_relay_cell WHERE tbl = 'task' AND row_id = ?1 AND col IN ('agent', 'agent_session', 'agent_claim')", [&id], |row| row.get(0)).unwrap();
+    let before_claim =
+        serde_json::to_string(&std::collections::BTreeMap::from([(super::relay_key("a", &epoch), first - 1)])).unwrap();
+    let (json, _) = super::changes::changes_page(&conn, &before_claim, 1).unwrap();
+    let page: super::ChangeSet = serde_json::from_str(&json).unwrap();
+    let claim_cells = page
+        .cells
+        .iter()
+        .filter(|cell| {
+            cell.t == "task" && cell.r == id && ["agent", "agent_session", "agent_claim"].contains(&cell.c.as_str())
+        })
+        .count();
+    assert_eq!(claim_cells, 3, "claim was split across pages");
+}
+
+#[test]
+fn changed_capture_rules_replace_triggers_on_existing_stores() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    seed(&s);
+    s.sync_enable("x".into()).unwrap();
+    let conn = s.connection();
+    conn.execute_batch(
+        "DROP TRIGGER obsync_task_u_claim; \
+        DELETE FROM obsync_cell WHERE tbl = 'task' AND col = 'agent_claim' AND row_id = (SELECT id FROM task LIMIT 1); \
+        UPDATE obsync_self SET stamp = (SELECT group_concat(type || name || sql, char(10)) FROM \
+            (SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') ORDER BY name))",
+    )
+    .unwrap();
+    drop(conn);
+    drop(s);
+    let reopened = open(&path);
+    assert_eq!(
+        count(&reopened, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'obsync_task_u_claim'"),
+        1
+    );
+    assert_eq!(
+        count(
+            &reopened,
+            "SELECT count(*) FROM task t WHERE NOT EXISTS (SELECT 1 FROM obsync_cell c \
+        WHERE c.tbl = 'task' AND c.row_id = t.id AND c.col IN ('agent', 'agent_session', 'agent_claim') \
+        GROUP BY c.row_id HAVING count(*) = 3 AND min(c.hlc) = max(c.hlc) AND min(c.dev) = max(c.dev) \
+        AND max(c.counter) - min(c.counter) = 2)"
+        ),
+        0
+    );
+    let before = count(&reopened, "SELECT counter FROM obsync_self");
+    super::install(&reopened.connection()).unwrap();
+    assert_eq!(count(&reopened, "SELECT counter FROM obsync_self"), before, "valid groups must not be restamped");
+}
+
+#[test]
+fn concurrent_finish_and_claim_ends_the_claim() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    tick();
+    p.a.set_task_status(id.clone(), TaskStatus::Done).unwrap();
+    converge(&p.a, &p.b, "concurrent finish and claim");
+    for store in [&p.a, &p.b] {
+        let task = store.tasks(first_project(store)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.status, TaskStatus::Done);
+        assert!(!task.agent_session.holds(), "finished task still held: {task:?}");
+    }
+}
+
+#[test]
+fn concurrent_archive_and_claim_ends_the_claim() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    p.a.archive_task(id.clone()).unwrap();
+    converge(&p.a, &p.b, "concurrent archive and claim");
+    for store in [&p.a, &p.b] {
+        let task = db::task(&store.connection(), &id).unwrap();
+        assert!(task.archived_at.is_some());
+        assert!(!task.agent_session.holds(), "archived task still held: {task:?}");
+    }
+}
+
+#[test]
 fn rule10_a_title_that_loses_is_kept_in_history() {
     let p = pair();
     let mut t = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
@@ -545,8 +713,8 @@ fn migrations_that_drop_a_column_or_rebuild_a_table_work_with_sync_on() {
     s.sync_enable("x".into()).unwrap();
     {
         let conn = s.connection();
-        let list: [db::Migration; 10] =
-            [noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
+        let list: [db::Migration; 12] =
+            [noop, noop, noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
         super::before_migrations(&conn, list.len()).unwrap();
         db::migrate(&conn, &list).unwrap();
         super::after_migrations(&conn).unwrap();
@@ -958,7 +1126,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -973,7 +1141,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (2, EXPECTED.to_string()),
+        (3, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1010,7 +1178,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 2);
+    assert_eq!(v["protocol"], 3);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1018,8 +1186,8 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
-    let e = x::check_hello(br#"{"protocol":1,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(1), this one speaks 2"), "{e}");
+    let e = x::check_hello(br#"{"protocol":2,"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("speaks sync protocol Some(2), this one speaks 3"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");
