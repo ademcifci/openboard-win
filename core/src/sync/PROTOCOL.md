@@ -286,7 +286,8 @@ parents with children, and the vector must not claim counters the page did not c
 page applies. Changes that cannot be built or safely resolved cause the transaction to fail, so a later item cannot
 hide them. A page can include supplemental cells for a new row, its parents and its current order; those extras do
 not advance the forwarding receipt. The cut also keeps cells with the same original stamp together. The limit counts
-items, not bytes; the server rejects request bodies over 8 MiB.
+items, but both client requests and server responses shrink their pages to fit 8 MiB. A single change or indivisible
+group that cannot fit is rejected with `413`; neither side silently advances past it.
 
 The old origin-counter vector could not distinguish observing a later change from receiving every earlier change.
 A forwarding counter is owned by the store that emits the page, not by the original writer; every accepted metadata
