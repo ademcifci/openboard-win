@@ -22,6 +22,7 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
 openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
+              [--agent claude] [--session working]
               [--blocked | --unblocked]             open work items in board order (--all adds done,
                                                     --archived lists the archived ones instead,
                                                     --unblocked only open items with no open blocker,
@@ -33,6 +34,11 @@ openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--typ
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--agent-session blocked | working --agent claude --claim KEY]
+openboard claim WEB-12 --agent claude [--force]     take it before you start: moves it to In Progress;
+                                                    prints the claim KEY, yours alone
+openboard release WEB-12 [--agent claude --claim KEY]
+                                                    hand it back unfinished, for another agent
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
@@ -60,18 +66,37 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
-`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`,
-`restore_task`, `link_tasks`, `unlink_tasks` (`id`, `kind`, `target`; `list_tasks` also takes
-`blocked: true | false`). They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
+`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`,
+`release_task`, `archive_task`, `restore_task`, `link_tasks`, `unlink_tasks` (`id`, `kind`, `target`;
+`list_tasks` also takes `blocked: true | false`, `agent`, `session`). They take the same fields as the
+command, in snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `agent_session`). There
+is no delete tool: archive instead, which the user
 can undo in the app.
+
+## Claiming work
+
+When more than one agent works on a board, claim an item before you start, so no other agent takes
+it. `claim_task` with your agent name (`claude`, `codex`; letters, digits, `.`, `-`, `_`) moves the
+item to In Progress and marks it `working` for you; task details show who holds it. The answer has a
+`claim` key, given only to you: keep it for as long as you hold the item, and never use a key you
+didn't get from your own claim. Another session with the same agent name has its own key, so it
+can't take or change your claim. If another agent or session holds the item, the claim is refused:
+pick another item. Set `agent_session` to `blocked` (with your `agent` and `claim`) when you're stuck
+and keep the item; claiming it again with your `claim`, or setting `working`, goes on. When you
+finish, move it to `done`, which ends the claim; to stop without finishing, `release_task` it with
+your `agent` and `claim`. `force` takes over an item another agent or session left behind (a lost
+key included); use it only when the user asks. To see what you hold, list your items with `agent`
+and `session`.
+
+Claims are atomic only within one store. PCs that have not synced can both claim the same item;
+a later sync resolves the conflicting fields, but cannot stop both agents from starting work.
 
 ## Good habits
 
 - Read before you write: `show` the task, or `tasks` the lane, so you don't duplicate work.
 - Keep titles short and put detail in notes. Add what you did with `append_notes`.
 - Before starting work, `tasks WEB --unblocked` lists what nothing is holding up.
-- Move a task to `doing` when you start it and to `done` when it's finished.
+- Claim a task (or move it to `doing`) when you start it and move it to `done` when it's finished.
 - The data is the user's own. To get rid of a duplicate or dropped item, archive it; delete only
   when the user asks.
 
@@ -93,9 +118,10 @@ is kept in `mac-reference/` (see its README) to read, not to edit or build; do n
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`, `restore_task`, `link_tasks`, `unlink_tasks`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_tasks`, `unlink_tasks`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `windows/` the app: WinUI 3 (`OpenBoard.Win`) over the same Rust core through a small C interface (`core/src/ffi.rs`, called from `OpenBoard.Core`), not UniFFI. It is native to Windows, not a copy of the Mac app (`CLAUDE.md`). `windows/PARITY.md` lists every feature, where it lives and how it is tested; `windows/README.md` has the build, test and release commands. Where things are: `MainWindow.xaml(.cs)` the shell, title bar, sidebar and palette routing; `AppSession.cs` shared state and the store poll; `BoardPage*.cs` board, list, card menu and drag; `TaskPanelPage` the panel; `LiveMarkdownNotesControl`, `MarkdownPreview`, `ChecklistText`, `ListContinuation` the notes; `ShellNoticeBar` the title-bar notice; `Themes/` and `Design/` the styles. Release: `windows/VERSION`, `package.ps1 [-Installer] [-Msi]`, `installer/` (Inno Setup and WiX).
 - `samples/sample-data.json` is an export file with test data (5 projects, cycles, modules, labels). A Rust test imports it, so keep it in step with the export format.
+- Agent claims: a task's `agent` and `agent_session` (`working`, `blocked`, `idle`, or empty) change only through `claim_task`, `release_task`, and `set_agent_session` in `store.rs`, which take an expected owner (agent name and claim key) and check it inside the transaction. The claim key (`agent_claim`, made by `claim_task` and cleared when the claim ends) tells apart two sessions with one agent name; only the `claim_task` answer shows it, and it is never exported or sent over the C ABI. Every agent is its own process with its own connection, so the store opens its connection with `BEGIN IMMEDIATE` as the default: a write transaction takes the file's write lock before it reads, and a store method that changes tasks, lanes, or their order reads what it changes inside its transaction. `upsert_task` leaves both columns alone on an existing row, so a save from an older copy can't undo a claim. Every path that finishes or archives a task (moves, lane retypes and deletes, archive) ends its claim through `end_claim_if_finished`. Import keeps a claim live in the store, brings a file's held claims in as `idle`, and drops invalid names. The Windows interface for showing and releasing claims is still to be added.
 - Lanes: every project has one Backlog lane plus board lanes typed To Do, In Progress, or Done. A task's status is always its lane's type; Rust keeps them in sync.
 - `mac-reference/` the original Mac app, its website and its Mac-only build and test scripts, archived. Nothing in `windows/` or `core/` depends on it; its code map is `mac-reference/AGENTS.md`.
 

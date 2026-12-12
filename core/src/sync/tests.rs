@@ -481,6 +481,67 @@ fn rule9_status_follows_the_lane() {
 }
 
 #[test]
+fn an_agent_claim_made_on_one_store_reaches_the_other() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let claimed = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "agent claim");
+    let seen = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((seen.agent.as_str(), seen.agent_session), ("claude", crate::AgentSession::Working));
+    assert_eq!((seen.status, seen.agent_claim), (claimed.status, claimed.agent_claim));
+    // The other PC now refuses a second agent, and its release comes back the same way.
+    assert!(p.b.claim_task(id.clone(), "codex".into(), None, false).is_err());
+    p.b.release_task(id.clone(), None, None).unwrap();
+    converge(&p.a, &p.b, "agent release");
+    let back = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((back.agent.as_str(), back.agent_session), ("claude", crate::AgentSession::Idle));
+}
+
+#[test]
+fn disconnected_agents_can_both_claim_the_same_task() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let a = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    let b = p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    assert_ne!(a.agent_claim, b.agent_claim);
+    let claims = [(a.agent, a.agent_claim), (b.agent, b.agent_claim)];
+    converge(&p.a, &p.b, "concurrent agent claims");
+    let a = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    let b = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((&a.agent, a.agent_session, &a.agent_claim), (&b.agent, b.agent_session, &b.agent_claim));
+    assert!(claims.contains(&(a.agent, a.agent_claim)), "the surviving owner and key must be from the same claim");
+}
+
+#[test]
+fn concurrent_finish_and_claim_ends_the_claim() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    tick();
+    p.a.set_task_status(id.clone(), TaskStatus::Done).unwrap();
+    converge(&p.a, &p.b, "concurrent finish and claim");
+    for store in [&p.a, &p.b] {
+        let task = store.tasks(first_project(store)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.status, TaskStatus::Done);
+        assert!(!task.agent_session.holds(), "finished task still held: {task:?}");
+    }
+}
+
+#[test]
+fn concurrent_archive_and_claim_ends_the_claim() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    p.a.archive_task(id.clone()).unwrap();
+    converge(&p.a, &p.b, "concurrent archive and claim");
+    for store in [&p.a, &p.b] {
+        let task = db::task(&store.connection(), &id).unwrap();
+        assert!(task.archived_at.is_some());
+        assert!(!task.agent_session.holds(), "archived task still held: {task:?}");
+    }
+}
+
+#[test]
 fn rule10_a_title_that_loses_is_kept_in_history() {
     let p = pair();
     let mut t = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
@@ -545,8 +606,8 @@ fn migrations_that_drop_a_column_or_rebuild_a_table_work_with_sync_on() {
     s.sync_enable("x".into()).unwrap();
     {
         let conn = s.connection();
-        let list: [db::Migration; 10] =
-            [noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
+        let list: [db::Migration; 12] =
+            [noop, noop, noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
         super::before_migrations(&conn, list.len()).unwrap();
         db::migrate(&conn, &list).unwrap();
         super::after_migrations(&conn).unwrap();
@@ -958,7 +1019,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]

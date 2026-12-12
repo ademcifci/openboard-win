@@ -717,6 +717,13 @@ fn fix_status(tx: &Connection) -> Result<(), CoreError> {
         let status = db::lane(tx, &lane)?.status;
         db::upsert_task(tx, &db::task(tx, &task)?.with_status(status))?;
     }
+    let finished: Vec<String> = tx
+        .prepare("SELECT id FROM task WHERE (status = 'done' OR archived_at IS NOT NULL) AND agent_session != ''")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in finished {
+        crate::store::end_claim_if_finished(tx, &db::task(tx, &id)?)?;
+    }
     Ok(())
 }
 

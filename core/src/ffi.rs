@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ProjectStore;
 use crate::error::CoreError;
-use crate::model::{Lane, LinkKind, Priority, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date};
+use crate::model::{AgentSession, Lane, LinkKind, Priority, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date};
 use crate::paths;
 use crate::transfer::ImportMode;
 
@@ -650,6 +650,75 @@ pub unsafe extern "C" fn openboard_restore_task(
         })());
         drop(store);
         out
+    }))
+}
+
+/// Reads a nullable argument: null means none. Invalid UTF-8 is an error the caller gets back as null.
+unsafe fn nullable(raw: *const c_char) -> Result<Option<String>, CoreError> {
+    unsafe { optional_arg(raw) }.map_err(|_| CoreError::invalid("argument is not valid UTF-8"))
+}
+
+/// Gives a task to an agent; returns the task. The claim key is never serialized, so a caller that must
+/// resume a claim passes the key it already has in `claim` (null for none).
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `claim` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_claim_task(
+    path: *const c_char,
+    task_id: *const c_char,
+    agent: *const c_char,
+    claim: *const c_char,
+    force: bool,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let id = string_from_raw(task_id).map_err(|_| CoreError::invalid("invalid task"))?;
+            let agent = string_from_raw(agent).map_err(|_| CoreError::invalid("invalid agent"))?;
+            json_string(&store.claim_task(id, agent, nullable(claim)?, force)?)
+        })
+    }))
+}
+
+/// Hands a task back (idle); returns the task. Null `agent` and `claim` release whoever holds it.
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `agent` and `claim` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_release_task(
+    path: *const c_char,
+    task_id: *const c_char,
+    agent: *const c_char,
+    claim: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let id = string_from_raw(task_id).map_err(|_| CoreError::invalid("invalid task"))?;
+            json_string(&store.release_task(id, nullable(agent)?, nullable(claim)?)?)
+        })
+    }))
+}
+
+/// Marks a held task `working` or `blocked`; returns the task.
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `agent` and `claim` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_set_agent_session(
+    path: *const c_char,
+    task_id: *const c_char,
+    session: *const c_char,
+    agent: *const c_char,
+    claim: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let id = string_from_raw(task_id).map_err(|_| CoreError::invalid("invalid task"))?;
+            let session = string_from_raw(session).map_err(|_| CoreError::invalid("invalid session"))?;
+            let session = AgentSession::parse(session.trim())
+                .ok_or_else(|| CoreError::invalid("session must be working or blocked"))?;
+            json_string(&store.set_agent_session(id, session, nullable(agent)?, nullable(claim)?)?)
+        })
     }))
 }
 
@@ -2039,6 +2108,37 @@ mod tests {
         let after = board_version(&path, &project.id);
         assert_ne!(after, first, "a commit from another connection must change the version");
         assert_eq!(board_version(&path, &project.id), after, "and it must settle again once nothing else writes");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claim_block_and_release_through_the_c_interface() {
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("Claims".to_string()).unwrap();
+        let lane_id = store.lanes(project.id.clone()).unwrap()[0].id.clone();
+        let task = store.create_task(lane_id, "Ship".to_string(), true).unwrap();
+        drop(store);
+        let call = |raw: *mut c_char| -> serde_json::Value {
+            let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+            unsafe { openboard_string_free(raw) };
+            serde_json::from_str(&text).unwrap()
+        };
+        let id = CString::new(task.id).unwrap();
+        let agent = CString::new("Claude").unwrap();
+        let null = std::ptr::null();
+        let claimed = call(unsafe { openboard_claim_task(path.as_ptr(), id.as_ptr(), agent.as_ptr(), null, false) });
+        assert_eq!((claimed["agent"].as_str(), claimed["agent_session"].as_str()), (Some("claude"), Some("working")));
+        assert!(claimed.get("agent_claim").is_none(), "the claim key must not cross the C interface");
+        let other = CString::new("codex").unwrap();
+        let refused = call(unsafe { openboard_claim_task(path.as_ptr(), id.as_ptr(), other.as_ptr(), null, false) });
+        assert!(refused["error"].is_string(), "{refused}");
+        let blocked = CString::new("blocked").unwrap();
+        let state =
+            call(unsafe { openboard_set_agent_session(path.as_ptr(), id.as_ptr(), blocked.as_ptr(), null, null) });
+        assert_eq!(state["agent_session"], "blocked");
+        let released = call(unsafe { openboard_release_task(path.as_ptr(), id.as_ptr(), null, null) });
+        assert_eq!((released["agent"].as_str(), released["agent_session"].as_str()), (Some("claude"), Some("idle")));
         let _ = std::fs::remove_dir_all(dir);
     }
 
