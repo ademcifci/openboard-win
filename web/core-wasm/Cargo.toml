@@ -10,12 +10,13 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-openboard-core = { path = "../../core" }
+openboard-core = { path = "../../core", features = ["sync-http"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
 sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 serde_json = "1"
+uuid = { version = "1", features = ["v4", "js"] }
 
 [profile.release]
 codegen-units = 1

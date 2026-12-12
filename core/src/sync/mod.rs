@@ -137,7 +137,7 @@ fn enabled(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
+pub(crate) fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
     if !enabled(conn)? {
         return Ok(None);
     }

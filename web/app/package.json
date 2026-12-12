@@ -6,7 +6,8 @@
     "wasm": "cd ../core-wasm && cargo build --release --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/openboard_core_wasm.wasm",
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
-    "spike-check": "node spike-check.mjs"
+    "spike-check": "node spike-check.mjs",
+    "sync-check": "node sync-check.mjs"
   },
   "dependencies": {
     "lit-html": "^3.3.3"

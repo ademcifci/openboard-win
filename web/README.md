@@ -7,7 +7,8 @@ From `core/`, run `cargo run --features serve -- --store <store-path> serve`. Th
 least 20 characters, or copy the generated secret printed on first startup. Keep the store outside the web root.
 Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
 a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
-API and authenticated WebSocket notices. Browser sync and iroh server support are still under development.
+API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
+its local store. The full board interface and iroh server support are still under development.
 
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
@@ -34,6 +35,10 @@ npm run preview     # http://localhost:4173, plain static server
 `npm install` then `npx playwright install firefox`, `npm run build`, `npm run spike-check`. It serves `dist/` with
 `vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
 Edge (installed) and Firefox (Playwright's).
+
+For the sync check, build the native server (`cargo build --features serve` in `core/`), run `npm run wasm` and
+`npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
+stores, setup, sign-in, synchronization in both directions and persistence after reload.
 
 ## Results (Windows 11, 2026-12-11)
 | Browser | Version | Keeps data across reload | Export JSON |

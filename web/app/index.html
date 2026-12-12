@@ -9,6 +9,20 @@
 <main>
   <h1>OpenBoard web spike</h1>
   <p id="status" role="status">Loading...</p>
+  <section aria-labelledby="sync-heading">
+    <h2 id="sync-heading">Sync</h2>
+    <p id="sync-status" role="status">Not signed in</p>
+    <form id="sync-form">
+      <label for="sync-name">Device name</label>
+      <input id="sync-name" value="Web browser" required>
+      <label for="sync-code">Setup secret or sign-in code</label>
+      <input id="sync-code" type="password" autocomplete="one-time-code" required>
+      <button type="submit" value="login">Sign in</button>
+      <button type="submit" value="claim">Set up server</button>
+    </form>
+    <button id="sync-signout" type="button" hidden>Sign out</button>
+    <p id="sync-setup" hidden></p>
+  </section>
   <form id="project-form">
     <label for="project-name">Project name</label>
     <input id="project-name" required>

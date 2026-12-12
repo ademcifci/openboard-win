@@ -9,6 +9,7 @@ use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
 use wasm_bindgen::prelude::*;
 
 thread_local! { static STORE: RefCell<Option<Arc<ProjectStore>>> = const { RefCell::new(None) }; }
+thread_local! { static SYNC: RefCell<Option<openboard_core::sync_http::ClientSync>> = const { RefCell::new(None) }; }
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
@@ -17,28 +18,48 @@ fn err(e: impl std::fmt::Display) -> JsError {
 /// Installs the OPFS SyncAccessHandle-pool VFS (no COOP/COEP needed) as SQLite's default, then opens the store.
 #[wasm_bindgen]
 pub async fn open(name: String) -> Result<(), JsError> {
-    install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true).await.map_err(err)?;
+    install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
+        .await
+        .map_err(err)?;
     let store = ProjectStore::open(name).map_err(err)?;
     STORE.with(|s| *s.borrow_mut() = Some(store));
     Ok(())
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, JsError> {
-    args.get(key).and_then(Value::as_str).ok_or_else(|| err(format!("missing {key}")))
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| err(format!("missing {key}")))
 }
 
 #[wasm_bindgen]
 pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
-    let store = STORE.with(|s| s.borrow().clone()).ok_or_else(|| err("open() first"))?;
+    let store = STORE
+        .with(|s| s.borrow().clone())
+        .ok_or_else(|| err("open() first"))?;
     let args: Value = serde_json::from_str(args_json).map_err(err)?;
     let out = match op {
         "projects" => serde_json::to_string(&store.projects(false).map_err(err)?),
-        "create_project" => serde_json::to_string(&store.create_project(text(&args, "name")?.into()).map_err(err)?),
-        "tasks" => serde_json::to_string(&store.tasks(text(&args, "project_id")?.into()).map_err(err)?),
+        "create_project" => serde_json::to_string(
+            &store
+                .create_project(text(&args, "name")?.into())
+                .map_err(err)?,
+        ),
+        "tasks" => serde_json::to_string(
+            &store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
         "create_task" => {
-            let lanes = store.lanes(text(&args, "project_id")?.into()).map_err(err)?;
+            let lanes = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?;
             let lane = lanes.first().ok_or_else(|| err("project has no lane"))?;
-            serde_json::to_string(&store.create_task(lane.id.clone(), text(&args, "title")?.into(), false).map_err(err)?)
+            serde_json::to_string(
+                &store
+                    .create_task(lane.id.clone(), text(&args, "title")?.into(), false)
+                    .map_err(err)?,
+            )
         }
         "update_task_title" => {
             let task = store
@@ -48,7 +69,57 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .find(|t| t.id == text(&args, "id").unwrap_or_default())
                 .ok_or_else(|| err("no such task"))?;
             let title = text(&args, "title")?.into();
-            serde_json::to_string(&store.update_task(openboard_core::TaskItem { title, ..task }).map_err(err)?)
+            serde_json::to_string(
+                &store
+                    .update_task(openboard_core::TaskItem { title, ..task })
+                    .map_err(err)?,
+            )
+        }
+        "sync_identity" => {
+            let id = match store.sync_device().map_err(err)? {
+                Some(id) => id,
+                None => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    store.sync_enable(id.clone()).map_err(err)?;
+                    id
+                }
+            };
+            serde_json::to_string(&id)
+        }
+        "sync_begin" => {
+            let session = openboard_core::sync_http::ClientSync::new(
+                &store,
+                text(&args, "server")?,
+                text(&args, "token")?,
+            )
+            .map_err(err)?;
+            SYNC.with(|s| *s.borrow_mut() = Some(session));
+            return Ok("{}".into());
+        }
+        "sync_request" => {
+            let request = SYNC.with(|s| {
+                s.borrow_mut()
+                    .as_mut()
+                    .ok_or_else(|| err("sync_begin first"))?
+                    .next_request(&store)
+                    .map_err(err)
+            })?;
+            serde_json::to_string(&request)
+        }
+        "sync_accept" => {
+            let response = serde_json::from_value(args).map_err(err)?;
+            let done = SYNC.with(|s| {
+                s.borrow_mut()
+                    .as_mut()
+                    .ok_or_else(|| err("sync_begin first"))?
+                    .accept(&store, response)
+                    .map_err(err)
+            })?;
+            serde_json::to_string(&done)
+        }
+        "sync_end" => {
+            SYNC.with(|s| *s.borrow_mut() = None);
+            return Ok("{}".into());
         }
         "export_json" => return store.export_json().map_err(err),
         _ => return Err(err(json!({ "unknown_op": op }))),

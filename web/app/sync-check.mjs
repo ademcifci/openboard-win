@@ -1,0 +1,69 @@
+﻿import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createHmac } from "node:crypto";
+import { chromium, firefox } from "playwright";
+
+const dir = await mkdtemp(join(tmpdir(), "openboard-web-sync-"));
+const secret = "a sufficiently long setup secret";
+const port = 18787;
+const executable = resolve(`../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const server = spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
+let errors = "";
+server.stderr.on("data", (data) => { errors += data; });
+let browser;
+function totp(base32) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const char of base32) bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const hash = createHmac("sha1", key).update(counter).digest();
+  const offset = hash[hash.length - 1] & 15;
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+try {
+  const origin = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
+  browser = target === "firefox"
+    ? await firefox.launch({ headless: true })
+    : await chromium.launch({ channel: target, headless: true });
+  const a = await (await browser.newContext()).newPage();
+  const b = await (await browser.newContext()).newPage();
+  for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
+  await a.goto(origin);
+  await a.getByLabel("Setup secret or sign-in code").fill(secret);
+  await a.getByRole("button", { name: "Set up server" }).click();
+  await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
+  await a.getByLabel("Project name").fill("Synced project");
+  await a.getByRole("button", { name: "Create project" }).click();
+  await a.getByText("Synced project", { exact: false }).waitFor();
+  await b.goto(origin);
+  await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
+  await b.getByRole("button", { name: "Sign in", exact: true }).click();
+  await b.getByText("Synced project", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Created in browser two");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
+  await b.reload();
+  await b.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
+  console.log(`PASS ${target}: two browser stores sign in, sync in both directions and survive reload`);
+} catch (error) {
+  console.error(error);
+  console.error("Server:", errors);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  if (server.exitCode === null) {
+    const stopped = new Promise((r) => server.once("exit", r));
+    server.kill();
+    await stopped;
+  }
+  await rm(dir, { recursive: true, force: true });
+}
