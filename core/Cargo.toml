@@ -26,7 +26,7 @@ sync-http = ["dep:hmac", "dep:sha1", "dep:sha2", "dep:data-encoding", "dep:subtl
 # The desktop as a client of an HTTP sync server (sync/client.rs, `openboard sync server`). Implies sync-net: the
 # credential store, the background loop and the CLI it plugs into live there. Not for wasm (the browser uses fetch).
 sync-http-client = ["sync-http", "sync-net", "dep:ureq", "dep:rustls"]
-sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring"]
+sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring", "dep:windows-sys"]
 serve = ["sync-http", "dep:axum", "dep:tokio"]
 # Optional desktop-peer transport for the web server.
 serve-iroh = ["serve", "sync-net"]
@@ -71,6 +71,9 @@ web-time = "1"
 # The OS credential store holds the sync key. Elsewhere a key file is used instead (see sync/net.rs).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 keyring = { version = "4.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 [profile.release]
 codegen-units = 1

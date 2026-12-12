@@ -78,8 +78,14 @@ pub(crate) fn key_user(store_path: &str) -> String {
     std::fs::canonicalize(store_path).map_or_else(|_| store_path.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
+// Keep the existing entry names and serialize the short Windows credential calls across processes.
+#[cfg(windows)]
+mod credential_lock;
+
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn read_key(service: &str, user: &str) -> Result<Option<Vec<u8>>, CoreError> {
+    #[cfg(windows)]
+    let _guard = credential_lock::lock()?;
     match keyring::Entry::new(service, user).map_err(net)?.inner.get_secret() {
         Ok(bytes) => Ok(Some(bytes)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -89,11 +95,15 @@ pub(crate) fn read_key(service: &str, user: &str) -> Result<Option<Vec<u8>>, Cor
 
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn write_key(service: &str, user: &str, bytes: &[u8]) -> Result<(), CoreError> {
+    #[cfg(windows)]
+    let _guard = credential_lock::lock()?;
     keyring::Entry::new(service, user).map_err(net)?.inner.set_secret(bytes).map_err(net)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn forget_user(service: &str, user: &str) -> Result<(), CoreError> {
+    #[cfg(windows)]
+    let _guard = credential_lock::lock()?;
     match keyring::Entry::new(service, user).map_err(net)?.inner.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(net(e)),
