@@ -15,7 +15,8 @@ can be archived and restored, and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.
-With a task focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes.
+Board cards can be dragged between lanes. With a task focused, arrow keys move between cards, F2 opens its editor and
+Ctrl+[ or Ctrl+] moves it between lanes.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.

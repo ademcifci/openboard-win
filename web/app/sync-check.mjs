@@ -220,6 +220,10 @@ try {
   });
   await a.keyboard.press(arrow);
   if (!(await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Changed elsewhere/ }).evaluate((button) => document.activeElement === button))) throw new Error("Arrow key did not move focus between task cards");
+  await focusedCard.dragTo(a.locator('#board section[aria-label="Backlog"]'));
+  await b.locator('#board section[aria-label="Backlog"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
+  await focusedCard.dragTo(a.locator('#board section[aria-label="Review renamed"]'));
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor();
   await focusedCard.focus();
   await a.keyboard.press("F2");
   await a.locator("#task-detail").getByLabel("Title", { exact: true }).waitFor();

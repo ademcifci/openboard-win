@@ -36,6 +36,7 @@ let projectId = sessionStorage.getItem("openboard.selectedProject") ?? "";
 let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
+let draggedTask: Task | undefined;
 let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
@@ -310,6 +311,16 @@ async function refresh() {
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const moveTask = async (task: Task, lane: Lane) => {
+    if (!current || editing || task.lane_id === lane.id) return;
+    $("board-status").textContent = "";
+    try {
+      await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task,
+        changes: { id: `${current.key}-${task.number}`, status: lane.name } });
+      $("board-status").textContent = `${task.title} moved to ${lane.name}.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; }
+  };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
     if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
@@ -339,13 +350,11 @@ async function refresh() {
     const next = lanes[index + (event.key === "]" ? 1 : -1)];
     if (index < 0 || !next) return;
     event.preventDefault();
-    try {
-      await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task,
-        changes: { id: `${current.key}-${task.number}`, status: next.name } });
-      await refresh(); void syncNow();
-    } catch (error) { $("status").textContent = `Could not move task: ${(error as Error).message}`; }
+    await moveTask(task, next);
   };
-  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} aria-keyshortcuts="F2 Control+[ Control+]"
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Control+[ Control+]"
+    @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
+    @dragend=${() => { draggedTask = undefined; }}
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   const moveProject = async (project: Project, index: number) => {
     try {
@@ -456,7 +465,9 @@ async function refresh() {
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
   render(view === "list" ? repeat(tasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
-  render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
+  render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
+    @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name}</h3><ul>
     ${repeat(tasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
