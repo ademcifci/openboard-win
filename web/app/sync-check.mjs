@@ -182,6 +182,15 @@ try {
   await b.getByRole("button", { name: "Save task" }).click();
   await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
   if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Moving a task to another lane lost keyboard focus");
+  await a.keyboard.press("Control+[");
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ state: "detached" });
+  if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Keyboard lane move lost focus");
+  await a.keyboard.press("Control+]");
+  await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor();
+  await a.keyboard.press("F2");
+  await a.locator("#task-detail").getByLabel("Title", { exact: true }).waitFor();
+  if (!(await a.locator("#task-detail").getByLabel("Title", { exact: true }).evaluate((input) => document.activeElement === input))) throw new Error("F2 did not focus the task title");
+  await a.getByRole("button", { name: "Cancel edit" }).click();
   await a.getByRole("button", { name: "List", exact: true }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();

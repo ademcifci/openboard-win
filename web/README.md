@@ -14,6 +14,7 @@ and tasks (`Ctrl+K` focuses it). Project name, key and notes can be edited with 
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.
+With a task focused, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
 On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made

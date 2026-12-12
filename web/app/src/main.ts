@@ -257,7 +257,26 @@ async function refresh() {
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; void refresh(); } };
-  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
+  const taskKey = async (event: KeyboardEvent, task: Task) => {
+    if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "F2" && !event.ctrlKey) {
+      event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
+      editTask(task, current, lanes, labels, modules);
+      $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus(); return;
+    }
+    if (!event.ctrlKey || (event.key !== "[" && event.key !== "]")) return;
+    const index = lanes.findIndex((lane) => lane.id === task.lane_id);
+    const next = lanes[index + (event.key === "]" ? 1 : -1)];
+    if (index < 0 || !next) return;
+    event.preventDefault();
+    try {
+      await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task,
+        changes: { id: `${current.key}-${task.number}`, status: next.name } });
+      await refresh(); void syncNow();
+    } catch (error) { $("status").textContent = `Could not move task: ${(error as Error).message}`; }
+  };
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} aria-keyshortcuts="F2 Control+[ Control+]"
+    @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   $("project-setup").hidden = !current;
