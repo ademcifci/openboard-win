@@ -278,8 +278,17 @@ async function refresh() {
   };
   const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} aria-keyshortcuts="F2 Control+[ Control+]"
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
-  render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
+  const moveProject = async (project: Project, index: number) => {
+    try {
+      await call("move_project", { id: project.id, index, expected: projects.map((item) => item.id) });
+      $("project-archive-status").textContent = `${project.name} moved.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
+  };
+  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button>
+    <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>Up</button>
+    <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>Down</button></li>`), $("projects"));
   const setProjectArchived = async (project: Project, archived: boolean) => {
     if (archived && (editing || projectEdits.has(project.id))) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
     try {

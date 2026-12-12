@@ -224,6 +224,8 @@ try {
   await a.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Restore project Another project" }).click();
   await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Move Another project up" }).click();
+  await a.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent === "Another project", null, { timeout: 30000 });
   await b.getByRole("button", { name: "Another project", exact: true }).click();
   await b.getByRole("button", { name: "Edit project" }).click();
   await b.locator("#project-editor").getByLabel("Project notes").fill("Draft while archived elsewhere");

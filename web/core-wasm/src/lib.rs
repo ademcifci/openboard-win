@@ -92,6 +92,32 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
     let out = match op {
         "projects" => serde_json::to_string(&store.projects(false).map_err(err)?),
         "projects_all" => serde_json::to_string(&store.projects(true).map_err(err)?),
+        "move_project" => {
+            let projects = store.projects(false).map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing project order"))?,
+            )
+            .map_err(err)?;
+            if projects
+                .iter()
+                .map(|project| &project.id)
+                .ne(expected.iter())
+            {
+                return Err(err("Project order changed elsewhere. Try again."));
+            }
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| err("invalid project position"))?;
+            serde_json::to_string(
+                &store
+                    .move_project(text(&args, "id")?.into(), index)
+                    .map_err(err)?,
+            )
+        }
         "set_project_archived" => {
             let id = text(&args, "id")?;
             let project = store
