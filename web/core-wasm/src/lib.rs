@@ -65,6 +65,46 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .modules(text(&args, "project_id")?.into())
                 .map_err(err)?,
         ),
+        "agent_update_task" => {
+            let task = store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|task| task.id == text(&args, "task_uuid").unwrap_or_default())
+                .ok_or_else(|| err("This task no longer exists."))?;
+            let current = serde_json::to_value(task).map_err(err)?;
+            let expected = args
+                .get("expected")
+                .ok_or_else(|| err("missing expected task"))?;
+            let changes = args
+                .get("changes")
+                .and_then(Value::as_object)
+                .ok_or_else(|| err("missing changes"))?;
+            for field in changes.keys().filter(|field| field.as_str() != "id") {
+                let stored = match field.as_str() {
+                    "status" => "lane_id",
+                    "type" => "kind",
+                    "due" => "due_date",
+                    "labels" => "label_ids",
+                    "module" => "module_id",
+                    "title" | "notes" | "priority" => field.as_str(),
+                    _ => return Err(err("unsupported task field")),
+                };
+                if current.get(stored) != expected.get(stored) {
+                    return Err(err(
+                        "This task changed elsewhere while you were editing. Cancel and reopen it to review the new values.",
+                    ));
+                }
+            }
+            serde_json::to_string(
+                &openboard_core::agent::call(
+                    &store,
+                    "update_task",
+                    &Value::Object(changes.clone()),
+                )
+                .map_err(err)?,
+            )
+        }
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())

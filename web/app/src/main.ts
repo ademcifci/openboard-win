@@ -20,6 +20,7 @@ let projectId = "";
 let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
+let editing = false;
 type Project = { id: string; name: string; key: string };
 type Lane = { id: string; name: string };
 type Task = { id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
@@ -123,10 +124,10 @@ async function refresh() {
   const [tasks, lanes, labels, modules]: [Task[], Lane[], Named[], Named[]] = projectId
     ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args)])
     : [[], [], [], []];
-  const openTask = (task: Task) => { selectedTask = task.id; void refresh(); };
+  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; void refresh(); } };
   const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { projectId = p.id; selectedTask = ""; void refresh(); }}>${p.name}</button></li>`), $("projects"));
+    @click=${() => { if (!editing) { projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
     ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
@@ -135,20 +136,64 @@ async function refresh() {
   $("list-view").setAttribute("aria-pressed", String(view === "list"));
   $("board-view").setAttribute("aria-pressed", String(view === "board"));
   const task = tasks.find((t) => t.id === selectedTask);
-  $("task-detail").hidden = !task;
-  render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
+  if (!editing) $("task-detail").hidden = !task;
+  if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
     <dt>Priority</dt><dd>${task.priority}</dd><dt>Type</dt><dd>${task.kind}</dd>
     <dt>Due</dt><dd>${task.due_date ?? "None"}</dd>
     <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
     <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
   if (first) {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));
   }
+}
+
+function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], modules: Named[]) {
+  editing = true;
+  const cancel = () => { editing = false; void refresh(); };
+  const save = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const values = new FormData(form);
+    const changes: Record<string, unknown> = { id: `${project.key}-${task.number}` };
+    const change = (name: string, old: string | null | undefined) => {
+      const value = String(values.get(name) ?? "");
+      if (value !== (old ?? "")) changes[name] = value;
+    };
+    change("title", task.title); change("notes", task.notes); change("priority", task.priority);
+    change("type", task.kind); change("due", task.due_date);
+    change("status", lanes.find((lane) => lane.id === task.lane_id)?.name);
+    change("module", modules.find((module) => module.id === task.module_id)?.name);
+    const chosenLabels = values.getAll("labels").map(String).sort();
+    const oldLabels = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).sort();
+    if (JSON.stringify(chosenLabels) !== JSON.stringify(oldLabels)) changes.labels = chosenLabels;
+    try {
+      if (Object.keys(changes).length > 1) await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes });
+      editing = false;
+      await refresh();
+      void syncNow();
+    } catch (error) {
+      const status = form.querySelector<HTMLElement>("[role=alert]");
+      if (status) status.textContent = (error as Error).message;
+    }
+  };
+  render(html`<h2>Edit ${project.key}-${task.number}</h2>
+    <form @submit=${save}>
+      <label>Title <input name="title" .value=${task.title} required></label>
+      <label>Notes <textarea name="notes" .value=${task.notes}></textarea></label>
+      <label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
+      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${value}</option>`)}</select></label>
+      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${value}</option>`)}</select></label>
+      <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>
+      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label>
+      <label>Labels <select name="labels" multiple>${labels.map((label) => html`<option value=${label.name} ?selected=${task.label_ids.includes(label.id)}>${label.name}</option>`)}</select></label>
+      <p role="alert"></p><button type="submit">Save task</button><button type="button" @click=${cancel}>Cancel edit</button>
+    </form>`, $("task-detail"));
 }
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
