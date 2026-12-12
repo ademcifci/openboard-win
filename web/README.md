@@ -64,6 +64,15 @@ For the sync check, build the native server (`cargo build --features serve` in `
 `npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
 stores, setup, sign-in, synchronization in both directions and persistence after reload.
 
+For a Windows Hyper-V cross-machine check, build `core/` with `cargo build --features serve,sync-http-client`, build
+the web assets, and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\two-vm-check.ps1` from `web/app/`.
+It defaults to VMs `Win 11 Dev VM` and `Win 11 Dev VM 2` (override with `-BrowserVmName` and `-DesktopVmName`). Both
+need signed-in desktops, Hyper-V PowerShell Direct access and the saved VM credential at
+`%LOCALAPPDATA%\OpenBoard-dev\vm-cred.xml`; the browser VM also needs Edge. The test stages temporary stores and
+uses a temporary firewall rule restricted to the desktop VM. A test-only TCP tunnel carries synthetic data between
+the VMs without TLS, so run it only on a trusted test network. It checks the browser and desktop sync service, not the
+Windows app's UI or an HTTPS reverse proxy. The reported times use the VMs' clocks and are approximate.
+
 ## Results (Windows 11, 2026-12-11)
 | Browser | Version | Keeps data across reload | Export JSON |
 |---|---|---|---|
