@@ -12,6 +12,69 @@ use super::*;
 const SERVICE: &str = "OpenBoard sync (unit test)";
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(windows)]
+#[test]
+fn concurrent_credential_operations_keep_test_entries_separate() {
+    let service = format!("OpenBoard concurrent credential test {}", uuid::Uuid::new_v4());
+    let users: Vec<_> = (0..8)
+        .map(|index| format!(r"\\?\C:\Users\test\Temp\openboard-{}\{index}.sqlite#server", std::process::id()))
+        .collect();
+    let barrier = Arc::new(std::sync::Barrier::new(users.len()));
+    let threads: Vec<_> = users
+        .iter()
+        .enumerate()
+        .map(|(index, user)| {
+            let (service, user, barrier) = (service.clone(), user.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..20 {
+                    if write_key(&service, &user, &[index as u8]).is_err()
+                        || read_key(&service, &user).ok().flatten() != Some(vec![index as u8])
+                    {
+                        return false;
+                    }
+                }
+                forget_user(&service, &user).is_ok()
+            })
+        })
+        .collect();
+    let results: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap_or(false)).collect();
+    // Clean every unique test entry even when an assertion fails.
+    for user in &users {
+        let _ = forget_user(&service, user);
+    }
+    assert!(results.into_iter().all(|ok| ok));
+    for user in &users {
+        assert!(read_key(&service, user).unwrap().is_none());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn credential_lock_coordinates_processes() {
+    const CHILD: &str = "OPENBOARD_TEST_CREDENTIAL_LOCK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        concurrent_credential_operations_keep_test_entries_separate();
+        return;
+    }
+    let executable = std::env::current_exe().unwrap();
+    let children: Vec<_> = (0..4)
+        .map(|_| {
+            std::process::Command::new(&executable)
+                .args(["--exact", "sync::net::tests::credential_lock_coordinates_processes"])
+                .env(CHILD, "1")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let outputs: Vec<_> = children.into_iter().map(|child| child.wait_with_output().unwrap()).collect();
+    for output in outputs {
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+}
+
 struct Files(Vec<PathBuf>);
 
 impl Drop for Files {
