@@ -25,7 +25,7 @@ let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
 type Project = { id: string; name: string; key: string };
-type Lane = { id: string; name: string };
+type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
@@ -220,9 +220,36 @@ async function refresh() {
     @click=${() => { if (!editing) { projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   $("project-setup").hidden = !current;
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
-  render(lanes.map((lane) => html`<li>${lane.name}</li>`), $("lane-list"));
-  render(labels.map((label) => html`<li>${label.name}</li>`), $("label-list"));
-  render(modules.map((module) => html`<li>${module.name}</li>`), $("module-list"));
+  const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
+    const args: Record<string, string> = { project_id: projectId, id: item.id, expected_name: item.name };
+    if (remove) {
+      if (kind === "lane") {
+        const alternatives = lanes.filter((lane) => lane.id !== item.id);
+        const choice = window.prompt(`Move tasks to which lane? ${alternatives.map((lane) => lane.name).join(", ")}`);
+        if (choice === null) return;
+        const matches = alternatives.filter((lane) => lane.name === choice.trim());
+        if (matches.length !== 1) { $("project-setup-status").textContent = "Choose one existing lane by its exact name."; return; }
+        args.move_to = matches[0].id;
+      }
+      const consequence = kind === "lane" ? "Tasks will move to the selected lane." : `It will be removed from tasks.`;
+      if (!window.confirm(`Delete ${kind} “${item.name}”? ${consequence}`)) return;
+    } else {
+      const name = window.prompt(`Rename ${kind}`, item.name);
+      if (name === null || name === item.name) return;
+      args.name = name;
+    }
+    try {
+      await call(`${remove ? "delete" : "rename"}_${kind}`, args);
+      $("project-setup-status").textContent = remove ? "Deleted." : "Renamed.";
+      await refresh(); void syncNow();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+  };
+  const manageButtons = (kind: "lane" | "label" | "module", item: Named, canDelete = true) => html`
+    <button type="button" aria-label=${`Rename ${item.name}`} @click=${() => manage(kind, item, false)}>Rename</button>
+    ${canDelete ? html`<button type="button" aria-label=${`Delete ${item.name}`} @click=${() => manage(kind, item, true)}>Delete</button>` : null}`;
+  render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}</li>`), $("lane-list"));
+  render(labels.map((label) => html`<li>${label.name} ${manageButtons("label", label)}</li>`), $("label-list"));
+  render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}</li>`), $("module-list"));
   render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
     ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));

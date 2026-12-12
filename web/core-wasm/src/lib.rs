@@ -211,6 +211,77 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 )
                 .map_err(err)?,
         ),
+        "rename_lane" | "delete_lane" => {
+            let lane = store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|lane| lane.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Lane no longer exists."))?;
+            if lane.name != text(&args, "expected_name")? {
+                return Err(err("The lane changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_lane" {
+                serde_json::to_string(
+                    &store
+                        .rename_lane(lane.id, text(&args, "name")?.into())
+                        .map_err(err)?,
+                )
+            } else {
+                store
+                    .delete_lane(lane.id, text(&args, "move_to")?.into())
+                    .map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
+        "rename_label" | "delete_label" => {
+            let label = store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|label| label.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Label no longer exists."))?;
+            if label.name != text(&args, "expected_name")? {
+                return Err(err("The label changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_label" {
+                serde_json::to_string(
+                    &store
+                        .update_label(openboard_core::TaskLabel {
+                            name: text(&args, "name")?.into(),
+                            ..label
+                        })
+                        .map_err(err)?,
+                )
+            } else {
+                store.delete_label(label.id).map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
+        "rename_module" | "delete_module" => {
+            let module = store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|module| module.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Module no longer exists."))?;
+            if module.name != text(&args, "expected_name")? {
+                return Err(err("The module changed elsewhere. Refresh and try again."));
+            }
+            if op == "rename_module" {
+                serde_json::to_string(
+                    &store
+                        .update_module(openboard_core::Module {
+                            name: text(&args, "name")?.into(),
+                            ..module
+                        })
+                        .map_err(err)?,
+                )
+            } else {
+                store.delete_module(module.id).map_err(err)?;
+                return Ok("{}".into());
+            }
+        }
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())

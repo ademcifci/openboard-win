@@ -56,9 +56,18 @@ try {
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
   await b.locator("#label-list").getByText("Web label").waitFor();
+  await b.getByRole("button", { name: "Export JSON" }).click();
+  await b.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
+  const exported = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+  if (exported.labels.find((label) => label.name === "Web label")?.color !== "indigo") throw new Error("Label color is not a desktop-compatible token");
   await b.getByLabel("Module name").fill("Web module");
   await b.getByRole("button", { name: "Add module" }).click();
   await b.locator("#module-list").getByText("Web module").waitFor();
+  for (const [oldName, newName] of [["Review web", "Review renamed"], ["Web label", "Label renamed"], ["Web module", "Module renamed"]]) {
+    b.once("dialog", (dialog) => dialog.accept(newName));
+    await b.getByRole("button", { name: `Rename ${oldName}` }).click();
+    await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
+  }
   await b.getByLabel("Task title").fill("Created in browser two");
   await b.getByRole("button", { name: "Add task" }).click();
   await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
@@ -71,14 +80,14 @@ try {
   await b.getByRole("button", { name: "Edit task" }).click();
   await b.getByLabel("Title", { exact: true }).fill("Edited in browser two");
   await b.getByLabel("Notes", { exact: true }).fill("Shared notes");
-  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review web" });
-  await b.locator("#task-detail").getByLabel("Module").selectOption({ label: "Web module" });
-  await b.locator("#task-detail").getByLabel("Labels").selectOption({ label: "Web label" });
+  await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
+  await b.locator("#task-detail").getByLabel("Module").selectOption({ label: "Module renamed" });
+  await b.locator("#task-detail").getByLabel("Labels").selectOption({ label: "Label renamed" });
   await b.getByRole("button", { name: "Save task" }).click();
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
-  await a.getByRole("complementary", { name: "Task details" }).getByText("Web label").waitFor();
-  await a.getByRole("complementary", { name: "Task details" }).getByText("Web module").waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
   await a.getByRole("button", { name: "Edit task" }).click();
   await a.getByLabel("Title", { exact: true }).fill("An unfinished edit");
   await b.getByRole("button", { name: "Edit task" }).click();
@@ -110,6 +119,18 @@ try {
   await b.getByRole("button", { name: `Remove link to ${linkedId}` }).click();
   await a.getByRole("complementary", { name: "Task details" }).getByText(`blocks: ${linkedId}`, { exact: false }).waitFor({ state: "detached", timeout: 30000 });
   await b.getByRole("button", { name: "Close details" }).click();
+  for (const name of ["Label renamed", "Module renamed"]) {
+    b.once("dialog", (dialog) => dialog.accept());
+    await b.getByRole("button", { name: `Delete ${name}` }).click();
+    await b.getByRole("button", { name: `Delete ${name}` }).waitFor({ state: "detached" });
+  }
+  const laneDialog = async (dialog) => {
+    if (dialog.type() === "prompt") await dialog.accept("Backlog");
+    else { await dialog.accept(); b.off("dialog", laneDialog); }
+  };
+  b.on("dialog", laneDialog);
+  await b.getByRole("button", { name: "Delete Review renamed" }).click();
+  await b.getByRole("button", { name: "Delete Review renamed" }).waitFor({ state: "detached" });
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();
