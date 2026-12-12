@@ -231,6 +231,41 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .map_err(err)?,
             )
         }
+        "move_task_edge" => {
+            let project_id = text(&args, "project_id")?;
+            let lane_id = text(&args, "lane_id")?;
+            let task_id = text(&args, "id")?;
+            let tasks = store.tasks(project_id.into()).map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing task order"))?,
+            )
+            .map_err(err)?;
+            let actual: Vec<&str> = tasks
+                .iter()
+                .filter(|task| task.lane_id == lane_id)
+                .map(|task| task.id.as_str())
+                .collect();
+            if actual
+                .iter()
+                .copied()
+                .ne(expected.iter().map(String::as_str))
+                || !actual.contains(&task_id)
+            {
+                return Err(err("Task order changed elsewhere. Try again."));
+            }
+            let index = match text(&args, "edge")? {
+                "top" => 0,
+                "bottom" => u32::MAX,
+                _ => return Err(err("invalid task position")),
+            };
+            serde_json::to_string(
+                &store
+                    .move_task(task_id.into(), lane_id.into(), index)
+                    .map_err(err)?,
+            )
+        }
         "search" => serde_json::to_string(
             &store
                 .search(text(&args, "query")?.into(), 100)

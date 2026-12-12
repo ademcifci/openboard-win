@@ -305,7 +305,7 @@ async function refresh() {
     if (editing) return;
     try {
       await call(restore ? "restore_task" : "archive_task", { id: task.id });
-      selectedTask = "";
+      if (selectedTask === task.id) selectedTask = "";
       await refresh();
       void syncNow();
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
@@ -501,6 +501,15 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { linkError = (error as Error).message; await refresh(); }
   };
+  const moveTaskEdge = async (edge: "top" | "bottom") => {
+    if (!task || !current || editing) return;
+    try {
+      await call("move_task_edge", { project_id: current.id, lane_id: task.lane_id, id: task.id, edge,
+        expected: tasks.filter((item) => item.lane_id === task.lane_id).map((item) => item.id) });
+      $("board-status").textContent = `${task.title} moved to the ${edge} of its lane.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not reorder task: ${(error as Error).message}`; }
+  };
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
@@ -522,6 +531,8 @@ async function refresh() {
       <button type="submit">Add link</button><span role="alert">${linkError}</span>
     </form>
     <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+    <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
+    <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
     <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
