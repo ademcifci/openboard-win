@@ -1,4 +1,4 @@
-# OpenBoard on the web (W0 spike)
+# OpenBoard on the web
 
 ## Local sync listener (under development)
 
@@ -14,6 +14,7 @@ and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key 
 can be archived and restored, and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
 edited, deleted and assigned to tasks. Board lanes can be reordered.
+Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.

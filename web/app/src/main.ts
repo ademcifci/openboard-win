@@ -50,6 +50,7 @@ type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
 type Cycle = Named & { start_date: string; end_date: string };
+type Pin = { id: string; kind: "task" | "cycle" | "module"; item_id: string };
 const cycleEdits = new Map<string, { name: string; start_date: string; end_date: string; baseline: Cycle }>();
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
 type TaskChange = { at: number; field: string; old_value: string; new_value: string };
@@ -301,9 +302,9 @@ async function refresh() {
   sessionStorage.setItem("openboard.selectedProject", projectId);
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules, cycles, archived]: [Task[], Lane[], Label[], Module[], Cycle[], Task[]] = projectId
-    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("archived_tasks", args)])
-    : [[], [], [], [], [], []];
+  const [tasks, lanes, labels, modules, cycles, pins, archived]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[]] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("pins", args), call("archived_tasks", args)])
+    : [[], [], [], [], [], [], []];
   if (version !== refreshVersion) return;
   const typeFilter = $<HTMLSelectElement>("filter-type").value;
   const priorityFilter = $<HTMLSelectElement>("filter-priority").value;
@@ -318,6 +319,17 @@ async function refresh() {
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
+  const togglePin = async (kind: Pin["kind"], id: string) => {
+    if (!current) return;
+    try { await call("set_pin", { project_id: current.id, kind, id, expected: pinned(kind, id) }); $("pins-status").textContent = "Pin updated."; await refresh(); void syncNow(); }
+    catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
+  };
+  const movePin = async (pin: Pin, index: number) => {
+    if (!current) return;
+    try { await call("move_pin", { project_id: current.id, id: pin.id, index, expected: pins.map((item) => item.id) }); $("pins-status").textContent = "Pin moved."; await refresh(); void syncNow(); }
+    catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
+  };
   const moveTask = async (task: Task, lane: Lane) => {
     if (!current || editing || task.lane_id === lane.id) return;
     $("board-status").textContent = "";
@@ -385,6 +397,23 @@ async function refresh() {
   render(allProjects.filter((project) => project.archived).map((project) => html`<li>${project.name}
     <button type="button" @click=${() => setProjectArchived(project, false)} aria-label=${`Restore project ${project.name}`}>Restore</button></li>`), $("archived-projects"));
   $("project-setup").hidden = !current;
+  $("pins-section").hidden = !current;
+  render(pins.map((pin, index) => {
+    const item = pin.kind === "task" ? tasks.find((task) => task.id === pin.item_id) : (pin.kind === "cycle" ? cycles : modules).find((item) => item.id === pin.item_id);
+    const name = item ? ("title" in item ? item.title : item.name) : "Unavailable item";
+    return html`<li><button type="button" ?disabled=${!item} @click=${() => {
+      if (!item) return;
+      if (pin.kind === "task") openTask(item as Task);
+      else {
+        $<HTMLDetailsElement>("project-setup").open = true;
+        $(pin.kind === "cycle" ? "cycle-list" : "module-list")
+          .querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(pin.item_id)}"] button`)?.focus();
+      }
+    }}>${name}</button>
+    <button type="button" aria-label=${`Move ${name} pin up`} ?disabled=${index === 0} @click=${() => movePin(pin, index - 1)}>Up</button>
+    <button type="button" aria-label=${`Move ${name} pin down`} ?disabled=${index === pins.length - 1} @click=${() => movePin(pin, index + 1)}>Down</button>
+    ${item ? html`<button type="button" aria-label=${`Unpin ${name}`} @click=${() => togglePin(pin.kind, pin.item_id)}>Unpin</button>` : null}</li>`;
+  }), $("pins"));
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
   $("project-archive").hidden = !current;
   $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
@@ -475,13 +504,15 @@ async function refresh() {
       <label>Color for ${label.name} <select .value=${propertyDrafts.get(label.id) ?? label.color} @change=${(event: Event) => changed(label.id, label.color, event)}>
         ${colors.includes(label.color) ? null : html`<option value=${label.color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === label.color}>${label.color}</option>`}
         ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${color}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
-  render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}
+  render(modules.map((module) => html`<li data-item-id=${module.id}>${module.name} ${manageButtons("module", module)}
+    <button type="button" aria-label=${`${pinned("module", module.id) ? "Unpin" : "Pin"} ${module.name}`} @click=${() => togglePin("module", module.id)}>${pinned("module", module.id) ? "Unpin" : "Pin"}</button>
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
       <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
   render(cycles.map((cycle) => {
     const draft = cycleEdits.get(cycle.id);
     const expected = (base: Cycle) => ({ expected_name: base.name, expected_start_date: base.start_date, expected_end_date: base.end_date });
-    return html`<li>${cycle.name} (${cycle.start_date} – ${cycle.end_date})
+    return html`<li data-item-id=${cycle.id}>${cycle.name} (${cycle.start_date} – ${cycle.end_date})
+      <button type="button" aria-label=${`${pinned("cycle", cycle.id) ? "Unpin" : "Pin"} ${cycle.name}`} @click=${() => togglePin("cycle", cycle.id)}>${pinned("cycle", cycle.id) ? "Unpin" : "Pin"}</button>
       ${draft ? html`<form @submit=${async (event: SubmitEvent) => {
         event.preventDefault();
         await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
@@ -576,6 +607,7 @@ async function refresh() {
       <button type="submit">Add link</button><span role="alert">${linkError}</span>
     </form>
     <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+    <button type="button" @click=${() => togglePin("task", task.id)}>${pinned("task", task.id) ? "Unpin task" : "Pin task"}</button>
     <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
     <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
     <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>

@@ -196,6 +196,79 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .cycles(text(&args, "project_id")?.into())
                 .map_err(err)?,
         ),
+        "pins" => {
+            serde_json::to_string(&store.pins(text(&args, "project_id")?.into()).map_err(err)?)
+        }
+        "set_pin" => {
+            let project = text(&args, "project_id")?;
+            let item_id = text(&args, "id")?;
+            let kind: openboard_core::PinKind = serde_json::from_value(
+                args.get("kind")
+                    .cloned()
+                    .ok_or_else(|| err("missing pin kind"))?,
+            )
+            .map_err(err)?;
+            let exists = match kind {
+                openboard_core::PinKind::Task => store
+                    .tasks(project.into())
+                    .map_err(err)?
+                    .iter()
+                    .any(|item| item.id == item_id),
+                openboard_core::PinKind::Cycle => store
+                    .cycles(project.into())
+                    .map_err(err)?
+                    .iter()
+                    .any(|item| item.id == item_id),
+                openboard_core::PinKind::Module => store
+                    .modules(project.into())
+                    .map_err(err)?
+                    .iter()
+                    .any(|item| item.id == item_id),
+            };
+            if !exists {
+                return Err(err("The item no longer exists in this project."));
+            }
+            let present = store
+                .pins(project.into())
+                .map_err(err)?
+                .iter()
+                .any(|pin| pin.kind == kind && pin.item_id == item_id);
+            let expected = args
+                .get("expected")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| err("missing expected pin state"))?;
+            if present != expected {
+                return Err(err("The pin changed elsewhere. Refresh and try again."));
+            }
+            if present {
+                store.unpin_item(kind, item_id.into()).map_err(err)?;
+            } else {
+                store.pin_item(kind, item_id.into()).map_err(err)?;
+            }
+            return Ok("{}".into());
+        }
+        "move_pin" => {
+            let pins = store.pins(text(&args, "project_id")?.into()).map_err(err)?;
+            let expected: Vec<String> = serde_json::from_value(
+                args.get("expected")
+                    .cloned()
+                    .ok_or_else(|| err("missing pin order"))?,
+            )
+            .map_err(err)?;
+            if pins.iter().map(|pin| &pin.id).ne(expected.iter()) {
+                return Err(err("Pin order changed elsewhere. Try again."));
+            }
+            let id = text(&args, "id")?;
+            if !pins.iter().any(|pin| pin.id == id) {
+                return Err(err("Pin no longer exists."));
+            }
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| err("invalid pin position"))?;
+            serde_json::to_string(&store.move_pin(id.into(), index).map_err(err)?)
+        }
         "create_cycle" => serde_json::to_string(
             &store
                 .create_cycle(

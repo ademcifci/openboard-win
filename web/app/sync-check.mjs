@@ -133,6 +133,17 @@ try {
   const moduleRow = b.locator("#module-list li").filter({ hasText: "Module renamed" });
   await moduleRow.getByLabel("Description for Module renamed").fill("Module details");
   await moduleRow.getByRole("button", { name: "Save description" }).click();
+  await b.locator("#cycle-list").getByRole("button", { name: "Pin Cycle renamed" }).click();
+  await b.locator("#module-list").getByRole("button", { name: "Pin Module renamed" }).click();
+  await b.locator("#pins").getByRole("button", { name: "Move Module renamed pin up" }).click();
+  await b.waitForFunction(() => document.querySelector('#pins li:first-child button')?.textContent === 'Module renamed');
+  await a.waitForFunction(() => document.querySelector('#pins li:first-child button')?.textContent === 'Module renamed', null, { timeout: 30000 });
+  await b.locator("#pins").getByRole("button", { name: "Module renamed", exact: true }).click();
+  await b.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Rename Module renamed');
+  await b.locator("#pins").getByRole("button", { name: "Cycle renamed", exact: true }).click();
+  await b.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Pin Cycle renamed' || document.activeElement?.getAttribute('aria-label') === 'Unpin Cycle renamed');
+  await b.locator("#pins").getByRole("button", { name: "Unpin Module renamed" }).click();
+  await a.waitForFunction(() => !document.querySelector('#pins')?.textContent.includes('Module renamed'), null, { timeout: 30000 });
   await b.getByLabel("Task title").fill("   ");
   await b.getByRole("button", { name: "Add task" }).click();
   await b.getByText("Could not create task", { exact: false }).waitFor();
@@ -176,6 +187,10 @@ try {
     const select = document.querySelector('#task-detail select');
     return select && select.selectedOptions[0]?.textContent === 'Cycle renamed';
   }, null, { timeout: 30000 });
+  await b.getByRole("button", { name: "Pin task", exact: true }).click();
+  await a.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).waitFor({ timeout: 30000 });
+  await b.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).click();
+  await a.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).waitFor({ state: "hidden", timeout: 30000 });
   await b.getByRole("button", { name: "Edit cycle Cycle renamed" }).click();
   await b.getByLabel("Name for Cycle renamed").fill("Unfinished cycle draft");
   await a.getByText("Manage Synced project", { exact: true }).click();
@@ -195,6 +210,7 @@ try {
     const select = document.querySelector('#task-detail select');
     return select && select.selectedOptions[0]?.textContent === 'None' && select.options.length === 1;
   }, null, { timeout: 30000 });
+  if (await a.locator("#pins").getByRole("button", { name: /Cycle changed remotely/ }).count()) throw new Error("Deleting a cycle left its pin");
   await a.getByRole("heading", { name: /Edited in browser two/ }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed", { exact: true }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed", { exact: true }).waitFor();
