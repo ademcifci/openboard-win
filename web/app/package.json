@@ -7,7 +7,9 @@
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "spike-check": "node spike-check.mjs",
-    "sync-check": "node sync-check.mjs"
+    "sync-check": "node sync-check.mjs",
+    "php-adapter-check": "node php-adapter-check.mjs",
+    "php-scale-check": "node php-scale-check.mjs"
   },
   "dependencies": {
     "lit-html": "^3.3.3"

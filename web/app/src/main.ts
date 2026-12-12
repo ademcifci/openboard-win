@@ -94,6 +94,7 @@ async function connectNotices() {
   const token = syncToken;
   try {
     const response = await fetch("/v1/ticket", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (response.status === 404 || response.status === 405) return; // Hosts without WebSockets use the regular poll.
     if (!response.ok) throw new Error("Could not open change notifications.");
     const { ticket } = await response.json();
     if (syncToken !== token) return;
@@ -111,9 +112,12 @@ async function connectNotices() {
 
 function setSignedIn(signedIn: boolean) {
   $<HTMLFormElement>("sync-form").hidden = signedIn;
+  $("sync-now").hidden = !signedIn || !!signoutStage;
   $("sync-signout").hidden = !signedIn;
   $("sync-status").textContent = signedIn ? "Connecting…" : "Not signed in";
 }
+
+$("sync-now").onclick = () => { void syncNow(); };
 
 $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
   event.preventDefault();
@@ -155,6 +159,7 @@ $("sync-signout").onclick = async () => {
       localStorage.setItem("openboard.sync.signout", "revoke");
       signoutStage = "revoke";
       main.dataset.signout = "";
+      $("sync-now").hidden = true;
     }
     if (signoutStage === "revoke") {
       const device = await call("sync_identity");

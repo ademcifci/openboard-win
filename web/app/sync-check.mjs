@@ -9,7 +9,12 @@ const dir = await mkdtemp(join(tmpdir(), "openboard-web-sync-"));
 const secret = "a sufficiently long setup secret";
 const port = 18787;
 const executable = resolve(`../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
-const server = spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
+const phpHost = process.env.OPENBOARD_TEST_HOST === "php";
+const server = phpHost
+  ? spawn("php", ["-S", `127.0.0.1:${port}`, "-t", resolve("dist"), resolve("../shared-hosting/dev-router.php")], {
+      env: { ...process.env, OPENBOARD_BINARY: executable, OPENBOARD_STORE: join(dir, "store.sqlite"), OPENBOARD_SETUP_SECRET: secret, OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" }, stdio: ["ignore", "ignore", "pipe"],
+    })
+  : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
 let browser;
@@ -35,6 +40,7 @@ try {
     : await chromium.launch({ channel: target, headless: true });
   const a = await (await browser.newContext()).newPage();
   const b = await (await browser.newContext()).newPage();
+  if (phpHost) for (const page of [a, b]) await page.addInitScript(() => setInterval(() => document.querySelector("#sync-now")?.click(), 2000));
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
   await a.goto(origin);
   await a.getByLabel("Setup secret or sign-in code").fill(secret);
@@ -153,7 +159,7 @@ try {
   await b.getByText("Not signed in", { exact: true }).waitFor({ timeout: 30000 });
   await b.getByText("0 projects, 0 tasks", { exact: true }).waitFor({ timeout: 30000 });
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
-  console.log(`PASS ${target}: two browser stores sign in, sync in both directions and survive reload`);
+  console.log(`PASS ${target}${phpHost ? " via PHP" : ""}: two browser stores sign in, sync in both directions and survive reload`);
 } catch (error) {
   console.error(error);
   console.error("Server:", errors);

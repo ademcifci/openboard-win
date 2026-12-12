@@ -21,6 +21,9 @@ desktop pairing code to the terminal on startup; it expires after ten minutes. R
 code. Treat the code as a secret. The desktop-peer identity is stored in the OS credential store, or beside the store
 on platforms without a credential-store backend.
 
+The [shared-hosting adapter](shared-hosting/README.md) and [Cloudflare feasibility check](CLOUDFLARE.md) describe
+their respective host checks and current limitations.
+
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
 
