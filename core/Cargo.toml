@@ -29,12 +29,16 @@ sync-http-client = ["sync-http", "sync-net", "dep:ureq", "dep:rustls"]
 sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring"]
 serve = ["sync-http", "dep:axum", "dep:tokio"]
 
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+
 [dependencies]
 iroh = { version = "1.6", optional = true, default-features = false, features = ["tls-ring"] }
 # Local-network-only sync: finds the other PCs by mDNS when relays and n0's DNS are off.
 iroh-mdns-address-lookup = { version = "0.6", optional = true }
 tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "time", "sync", "io-util", "net", "signal", "macros"] }
-axum = { version = "0.8.9", optional = true, default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8.9", optional = true, default-features = false, features = ["http1", "tokio", "ws"] }
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
 # compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
 # sync-http: TOTP (RFC 6238) and token hashing.

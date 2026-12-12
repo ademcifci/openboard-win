@@ -166,7 +166,7 @@ not encrypted by OpenBoard beyond that.
 
 **Built (feature `sync-http`, `sync/http.rs`):** 4.2 to 4.4, 4.6 to 4.8, with `handle` for the server and `client_sync`
 for the client, neither with network code. **Built (W2b):** the desktop client (4.2 note). **W3 in progress:**
-`openboard serve` exposes the HTTP handler on loopback; static files, WebSocket notices and iroh support remain.
+`openboard serve` exposes the HTTP handler and authenticated WebSocket notices on loopback; static files and iroh support remain.
 Lines marked *Built:* record what W2a settled that the proposal left open. The reason: a browser cannot speak iroh, so a web client needs
 a transport it can use, and an always-on peer (a small server holding a copy of the board) needs one that proxies and
 firewalls pass. The conversation from `exchange.rs` is reused; only the transport changes.
@@ -301,7 +301,8 @@ request it again; old conflict ancestry is discarded because it can no longer be
 changes the client may not have; carrying no data, so nothing needs authorising per message. On receipt the client
 calls `POST /v1/sync`. Browsers cannot set headers on a WebSocket, so the token travels as a one-time ticket:
 `POST /v1/ticket` (bearer token) returns `{"ticket": "<opaque>"}`, valid for 60 seconds and one use, passed as
-`?ticket=`. Without the WebSocket a client polls (for example every 60 s, as the desktop service does).
+`?ticket=`. The server sends an initial notice after sampling its clock to close the connection race, and checks
+revocation while the socket is open. Without the WebSocket a client polls (for example every 60 s, as the desktop service does).
 
 ### 4.6 Signing out
 
