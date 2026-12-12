@@ -17,7 +17,8 @@ module description can also be edited; other management controls are still in pr
 to a lane chosen by the user.
 With a task focused, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
-Signed-in devices can be listed and other devices signed out from the Sync section.
+Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
+rotated there; add the replacement key to an authenticator before signing out.
 An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
 On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made
 offline sync when the connection returns. The local database is held by one tab at a time; another tab reports that

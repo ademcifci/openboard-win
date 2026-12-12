@@ -171,6 +171,26 @@ async function refreshDevices() {
 }
 $("devices-refresh").onclick = () => { void refreshDevices(); };
 $<HTMLDetailsElement>("sync-devices").ontoggle = () => { if ($<HTMLDetailsElement>("sync-devices").open) void refreshDevices(); };
+$("sync-rotate").onclick = async () => {
+  if (!syncToken || signoutStage || !window.confirm("Rotate the sign-in key? The old authenticator key will stop working. Add the new key before signing out.")) return;
+  const button = $<HTMLButtonElement>("sync-rotate");
+  const signoutButton = $<HTMLButtonElement>("sync-signout");
+  const token = syncToken;
+  button.disabled = true;
+  signoutButton.disabled = true;
+  try {
+    const response = await fetch("/v1/totp/rotate", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!response.ok) throw new Error("The server did not confirm the new key.");
+    const result: { totp: string } = await response.json();
+    const secret = new URL(result.totp).searchParams.get("secret");
+    if (!secret) throw new Error("The server did not return a valid key.");
+    if (syncToken !== token || signoutStage) return;
+    $("sync-setup").textContent = `Add this setup key to your authenticator app: ${secret}`;
+    $("sync-setup").hidden = false;
+    $("devices-status").textContent = "The old sign-in key no longer works.";
+  } catch (error) { $("devices-status").textContent = `${(error as Error).message} The key may have changed; retry while still signed in.`; }
+  finally { button.disabled = false; signoutButton.disabled = false; }
+};
 
 $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
   event.preventDefault();

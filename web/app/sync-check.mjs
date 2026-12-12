@@ -69,6 +69,18 @@ try {
   await temporaryDevice.getByRole("button", { name: "Sync now" }).click();
   await temporaryDevice.getByText("Sync failed", { exact: false }).waitFor();
   await temporaryContext.close();
+  a.once("dialog", (dialog) => dialog.accept());
+  await a.getByRole("button", { name: "Rotate sign-in key" }).click();
+  await a.getByText("The old sign-in key no longer works.").waitFor();
+  const rotatedSetup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
+  if (!rotatedSetup || rotatedSetup === setup) throw new Error("Rotation did not provide a new setup key");
+  const rotatedContext = await browser.newContext();
+  const rotatedDevice = await rotatedContext.newPage();
+  await rotatedDevice.goto(origin);
+  await rotatedDevice.getByLabel("Setup secret or sign-in code").fill(totp(rotatedSetup));
+  await rotatedDevice.getByRole("button", { name: "Sign in", exact: true }).click();
+  await rotatedDevice.getByRole("button", { name: "Sync now" }).waitFor();
+  await rotatedContext.close();
   await b.getByText("Manage Synced project", { exact: true }).click();
   await b.getByLabel("Lane name").fill("Review web");
   await b.getByLabel("Lane status").selectOption("doing");
