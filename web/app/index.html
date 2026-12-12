@@ -80,6 +80,10 @@
     <p id="task-create-error" role="alert"></p>
   </form>
   <h2>Tasks</h2>
+  <div role="group" aria-label="Filter tasks">
+    <label>Filter by type <select id="filter-type"><option value="">All types</option><option value="task">Task</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="improvement">Improvement</option></select></label>
+    <label>Filter by priority <select id="filter-priority"><option value="">All priorities</option><option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+  </div>
   <p>Use arrow keys to move between tasks, F2 to edit, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
   <p id="board-status" role="status"></p>
   <div role="group" aria-label="Task view">

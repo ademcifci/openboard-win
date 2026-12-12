@@ -302,6 +302,9 @@ async function refresh() {
     ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
     : [[], [], [], [], []];
   if (version !== refreshVersion) return;
+  const typeFilter = $<HTMLSelectElement>("filter-type").value;
+  const priorityFilter = $<HTMLSelectElement>("filter-priority").value;
+  const visibleTasks = tasks.filter((task) => (!typeFilter || task.kind === typeFilter) && (!priorityFilter || task.priority === priorityFilter));
   const setArchive = async (task: Task, restore: boolean) => {
     if (editing) return;
     try {
@@ -475,11 +478,11 @@ async function refresh() {
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
-  render(view === "list" ? repeat(tasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
+  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
     @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name}</h3><ul>
-    ${repeat(tasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
@@ -597,6 +600,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
+for (const id of ["filter-type", "filter-priority"]) $(id).onchange = () => { void refresh(); };
 
 for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"]] as const) {
   $<HTMLFormElement>(formId).onsubmit = async (event) => {
