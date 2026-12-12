@@ -404,9 +404,30 @@ fn sync(conn: &Connection, me: &str, body: &str, page: usize) -> Result<String, 
     if b.device != me {
         return Err(fail(400, "bad_request", "The device id is not the one this sign-in belongs to."));
     }
-    let (changes, more) = changes_page(conn, &json!(b.vector).to_string(), page)?;
+    let theirs = json!(b.vector).to_string();
+    let mut page_limit = page.max(1);
+    let (changes, more) = loop {
+        let (changes, more) = changes_page(conn, &theirs, page_limit)?;
+        let reply =
+            format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?);
+        if reply.len() <= MAX_BODY {
+            break (changes, more);
+        }
+        if page_limit == 1 {
+            return Err(fail(
+                413,
+                "too_large",
+                "A sync change is too large for the server. Reduce its size and try again.",
+            ));
+        }
+        page_limit = (page_limit / 2).max(1);
+    };
     apply(conn, &serde_json::to_string(&b.changes).expect("a change set serializes"))?;
-    Ok(format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?))
+    let reply = format!(r#"{{"protocol":{PROTOCOL},"vector":{},"changes":{changes},"more":{more}}}"#, vector(conn)?);
+    if reply.len() > MAX_BODY {
+        return Err(fail(413, "too_large", "The sync response is too large. Try syncing again."));
+    }
+    Ok(reply)
 }
 
 /// `openboard sync http`: one request as JSON on stdin (`{"method", "path", "bearer", "body"}`, body a string), the

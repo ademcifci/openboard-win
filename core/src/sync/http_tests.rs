@@ -358,6 +358,40 @@ fn large_notes_fit_under_the_http_request_limit() {
 }
 
 #[test]
+fn large_notes_fit_under_the_http_response_limit() {
+    let (server, _fs) = server();
+    let (client, _fc) = peer("large-download");
+    let token = claimed(&server, "large-download");
+    let project = server.create_project("Large download".into()).unwrap();
+    let lane = server.lanes(project.id.clone()).unwrap()[0].id.clone();
+    let note = "x".repeat(256 * 1024);
+    for n in 0..55 {
+        let task = server.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
+        server.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+    }
+    let initial = super::changes::changes_page(&server.connection(), &client.sync_vector().unwrap(), 1000).unwrap().0;
+    assert!(initial.len() > 8 * 1024 * 1024, "the test must exercise response page reduction");
+    let mut pages = 0;
+    client_sync_with(
+        &client,
+        "http://server.test",
+        &token,
+        |request| {
+            pages += 1;
+            let response = handle_with(&server, NOW, &request, 1000);
+            assert!(response.body.len() <= 8 * 1024 * 1024, "response exceeded the HTTP limit");
+            Ok(response)
+        },
+        1000,
+    )
+    .unwrap();
+    assert!(pages > 1);
+    let tasks = client.tasks(project.id).unwrap();
+    assert_eq!(tasks.len(), 55);
+    assert!(tasks.iter().all(|task| task.notes == note));
+}
+
+#[test]
 fn a_local_edit_during_a_request_is_sent_before_sync_returns() {
     let (server, _fs) = server();
     let (client, _fc) = peer("in-flight");
