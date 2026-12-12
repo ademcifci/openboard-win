@@ -47,6 +47,19 @@
   </form>
   <h2>Projects</h2>
   <ul id="projects"></ul>
+  <details id="project-setup"><summary>Manage project</summary>
+    <h3>Lanes</h3><ul id="lane-list"></ul>
+    <form id="lane-form"><label>Lane name <input name="name" required></label>
+      <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
+      <button>Add lane</button></form>
+    <h3>Labels</h3><ul id="label-list"></ul>
+    <form id="label-form"><label>Label name <input name="name" required></label>
+      <label>Label color <input name="color" type="color" value="#4767B2"></label><button>Add label</button></form>
+    <h3>Modules</h3><ul id="module-list"></ul>
+    <form id="module-form"><label>Module name <input name="name" required></label>
+      <label>Module description <input name="description"></label><button>Add module</button></form>
+    <p id="project-setup-status" role="status"></p>
+  </details>
   <form id="task-form">
     <label for="task-title">Task title</label>
     <input id="task-title" required>

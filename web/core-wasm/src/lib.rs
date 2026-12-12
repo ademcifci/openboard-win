@@ -125,6 +125,41 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
         "link_tasks" | "unlink_tasks" => {
             serde_json::to_string(&openboard_core::agent::call(&store, op, &args).map_err(err)?)
         }
+        "create_lane" => {
+            let status = serde_json::from_value(
+                args.get("status")
+                    .cloned()
+                    .ok_or_else(|| err("missing status"))?,
+            )
+            .map_err(err)?;
+            serde_json::to_string(
+                &store
+                    .create_lane(
+                        text(&args, "project_id")?.into(),
+                        text(&args, "name")?.into(),
+                        status,
+                    )
+                    .map_err(err)?,
+            )
+        }
+        "create_label" => serde_json::to_string(
+            &store
+                .create_label(
+                    text(&args, "project_id")?.into(),
+                    text(&args, "name")?.into(),
+                    text(&args, "color")?.into(),
+                )
+                .map_err(err)?,
+        ),
+        "create_module" => serde_json::to_string(
+            &store
+                .create_module(
+                    text(&args, "project_id")?.into(),
+                    text(&args, "name")?.into(),
+                    text(&args, "description")?.into(),
+                )
+                .map_err(err)?,
+        ),
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())

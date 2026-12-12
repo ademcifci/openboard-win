@@ -67,15 +67,20 @@ let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
 let socket: WebSocket | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let syncing: Promise<void> | undefined;
+let syncAgain = false;
 
 async function syncNow() {
   if (!syncToken || !window.isSecureContext) return;
+  if (syncing) { syncAgain = true; await syncing; return; }
   syncing ??= call("sync_once", { token: syncToken }).then(async () => {
     $("sync-status").textContent = "Synced";
     await refresh();
   }).catch((error) => {
     $("sync-status").textContent = `Sync failed: ${error.message}`;
-  }).finally(() => { syncing = undefined; });
+  }).finally(() => {
+    syncing = undefined;
+    if (syncAgain) { syncAgain = false; void syncNow(); }
+  });
   await syncing;
 }
 
@@ -175,6 +180,11 @@ async function refresh() {
   const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
     @click=${() => { if (!editing) { projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
+  $("project-setup").hidden = !current;
+  $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
+  render(lanes.map((lane) => html`<li>${lane.name}</li>`), $("lane-list"));
+  render(labels.map((label) => html`<li>${label.name}</li>`), $("label-list"));
+  render(modules.map((module) => html`<li>${module.name}</li>`), $("module-list"));
   render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
     ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
@@ -271,6 +281,21 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
+
+for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"]] as const) {
+  $<HTMLFormElement>(formId).onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!projectId) return;
+    const values = Object.fromEntries(new FormData(form));
+    try {
+      await call(operation, { project_id: projectId, ...values });
+      form.reset();
+      $("project-setup-status").textContent = "Added.";
+      await refresh(); void syncNow();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+  };
+}
 
 $("project-form").onsubmit = async (e) => {
   e.preventDefault();
