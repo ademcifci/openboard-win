@@ -973,7 +973,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (1, EXPECTED.to_string()),
+        (2, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1010,7 +1010,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 1);
+    assert_eq!(v["protocol"], 2);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1018,8 +1018,8 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
-    let e = x::check_hello(br#"{"protocol":2,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(2), this one speaks 1"), "{e}");
+    let e = x::check_hello(br#"{"protocol":1,"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("speaks sync protocol Some(1), this one speaks 2"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");
@@ -1087,10 +1087,131 @@ fn pages_bring_a_parent_made_on_one_device_before_its_child_made_on_another() {
     assert_eq!(pull(&a, &c, 4), 1); // nothing left
 }
 
-// Pending pagination regressions: these tests document failures on main; no fix is included yet.
+#[test]
+fn existing_sync_store_replays_remote_changes_and_clears_cached_server_vector() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    s.sync_enable("local".into()).unwrap();
+    s.create_project("Existing".into()).unwrap();
+    s.connection().execute_batch("INSERT INTO obsync_device (id) VALUES ('remote'); UPDATE obsync_cell SET dev = (SELECT n FROM obsync_device WHERE id = 'remote'), counter = 99 WHERE tbl = 'project' AND col = 'present'; DROP TABLE obsync_seen; CREATE TABLE obsync_http_server (server TEXT PRIMARY KEY, vector TEXT NOT NULL); INSERT INTO obsync_http_server VALUES ('server', '{\"remote\":99}');").unwrap();
+    drop(s);
+    let reopened = open(&path);
+    assert_eq!(count(&reopened, "SELECT count(*) FROM obsync_http_server"), 0);
+    let vector: serde_json::Value = serde_json::from_str(&reopened.sync_vector().unwrap()).unwrap();
+    assert!(vector.get("remote").is_none());
+    assert!(vector.get("local").is_some());
+}
+
+#[test]
+fn upgraded_relay_can_forward_data_from_an_offline_origin() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let (c, _fc) = peer("c");
+    converge(&a, &b, "baseline b");
+    converge(&a, &c, "baseline c");
+    let project = a.create_project("Offline origin".into()).unwrap();
+    converge(&a, &b, "origin and relay");
+    let path = std::path::PathBuf::from(b.path());
+    b.connection().execute_batch("DROP TRIGGER obrelay_cell_insert; DROP TRIGGER obrelay_cell_update; DROP TRIGGER obrelay_cell_delete; DROP TRIGGER obrelay_causal_update; DROP TRIGGER obrelay_tomb_insert; DROP TRIGGER obrelay_tomb_update; DROP TRIGGER obrelay_tomb_delete; DROP TABLE obsync_relay_cell; DROP TABLE obsync_relay_tomb; DROP TABLE obsync_relay_clock; DROP TABLE obsync_causal; DROP TABLE obsync_seen").unwrap();
+    drop(b);
+    let b = open(&path);
+    c.connection().execute("INSERT INTO obsync_seen VALUES ('a', 999999999) ON CONFLICT(device) DO UPDATE SET counter=excluded.counter", []).unwrap();
+    pull(&b, &c, 1000);
+    assert!(c.projects(false).unwrap().iter().any(|p| p.id == project.id));
+}
+
+#[test]
+fn a_missing_relay_trigger_is_repaired_and_changes_are_resent() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    converge(&a, &b, "baseline");
+    let path = std::path::PathBuf::from(a.path());
+    let mut task = a.tasks(first_project(&a)).unwrap()[0].clone();
+    a.connection().execute_batch("DROP TRIGGER obrelay_cell_update").unwrap();
+    task.title = "edited while relay trigger was missing".into();
+    a.update_task(task.clone()).unwrap();
+    drop(a);
+    let reopened = open(&path);
+    pull(&reopened, &b, 1000);
+    assert!(b.tasks(first_project(&b)).unwrap().iter().any(|t| t.id == task.id && t.title == task.title));
+}
+
+#[test]
+fn a_changed_relay_trigger_is_repaired_and_changes_are_resent() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    converge(&a, &b, "baseline");
+    let path = std::path::PathBuf::from(a.path());
+    let mut task = a.tasks(first_project(&a)).unwrap()[0].clone();
+    a.connection().execute_batch("DROP TRIGGER obrelay_cell_update; CREATE TRIGGER obrelay_cell_update AFTER UPDATE ON obsync_cell BEGIN SELECT 1; END;").unwrap();
+    task.title = "edited with a broken relay trigger".into();
+    a.update_task(task.clone()).unwrap();
+    drop(a);
+    let reopened = open(&path);
+    pull(&reopened, &b, 1000);
+    assert!(b.tasks(first_project(&b)).unwrap().iter().any(|t| t.id == task.id && t.title == task.title));
+}
+
+#[test]
+fn paged_new_task_moved_to_a_later_new_lane() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let project = a.create_project("Example".into()).unwrap();
+    let first = a.lanes(project.id.clone()).unwrap()[0].id.clone();
+    let task = a.create_task(first, "Moved".into(), false).unwrap();
+    let later = a.create_lane(project.id, "Later".into(), TaskStatus::Doing).unwrap();
+    a.move_task(task.id, later.id, 0).unwrap();
+    pull(&a, &b, 1);
+    converge(&a, &b, "later parent");
+}
+
+#[test]
+fn a_relay_must_not_acknowledge_beyond_its_received_prefix() {
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let (c, _fc) = peer("c");
+    converge(&a, &b, "relay baseline b");
+    converge(&a, &c, "relay baseline c");
+    let project = a.create_project("Relay".into()).unwrap();
+    let first = a.lanes(project.id.clone()).unwrap()[0].id.clone();
+    for n in 0..8 {
+        a.create_task(first.clone(), format!("Task {n}"), false).unwrap();
+    }
+    let mut saw_supplement = false;
+    for _ in 0..400 {
+        let (json, more) = super::changes::changes_page(&a.connection(), &b.sync_vector().unwrap(), 1).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let top = value["through"].as_object().unwrap().values().next().and_then(|v| v.as_i64()).unwrap_or(0);
+        saw_supplement = value["cells"].as_array().unwrap().iter().any(|cell| {
+            let seq: i64 = a
+                .connection()
+                .query_row(
+                    "SELECT seq FROM obsync_relay_cell WHERE tbl = ?1 AND row_id = ?2 AND col = ?3",
+                    rusqlite::params![cell["t"].as_str(), cell["r"].as_str(), cell["c"].as_str()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            seq > top
+        });
+        b.sync_apply(json).unwrap();
+        if saw_supplement || !more {
+            break;
+        }
+    }
+    assert!(saw_supplement);
+    pull(&b, &c, 1);
+    pull(&a, &b, 1);
+    pull(&b, &c, 1);
+    assert_eq!(count(&c, &format!("SELECT count(*) FROM task WHERE project_id = '{}'", project.id)), 8);
+    converge(&a, &b, "relay source");
+    converge(&a, &c, "relay destination");
+}
+
 #[test]
 fn paged_move_does_not_repeat_a_losing_order() {
     let p = pair();
+    converge(&p.a, &p.b, "paging baseline");
     let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
     p.a.set_task_status(id, TaskStatus::Doing).unwrap();
     for _ in 0..20 {
@@ -1109,14 +1230,38 @@ fn paged_move_does_not_repeat_a_losing_order() {
 }
 
 #[test]
+fn cells_with_one_stamp_are_not_split_across_pages() {
+    let p = pair();
+    converge(&p.a, &p.b, "baseline");
+    let mut task = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
+    task.title = "Group title".into();
+    task.notes = "Group notes".into();
+    p.a.update_task(task.clone()).unwrap();
+    p.a.connection().execute("UPDATE obsync_cell SET hlc=(SELECT hlc FROM obsync_self), dev=(SELECT dev FROM obsync_self) WHERE tbl='task' AND row_id=?1 AND col IN ('title','notes')", [&task.id]).unwrap();
+    for _ in 0..100 {
+        let (json, more) = super::changes::changes_page(&p.a.connection(), &p.b.sync_vector().unwrap(), 1).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let cells = value["cells"].as_array().unwrap();
+        let title = cells.iter().any(|c| c["r"] == task.id && c["c"] == "title");
+        let notes = cells.iter().any(|c| c["r"] == task.id && c["c"] == "notes");
+        assert_eq!(title, notes, "a shared stamp must stay together");
+        p.b.sync_apply(json).unwrap();
+        if title {
+            return;
+        }
+        assert!(more, "the grouped fields did not arrive");
+    }
+    panic!("the grouped fields did not arrive");
+}
+
+#[test]
 fn skipped_cells_do_not_advance_the_received_counter() {
     let p = pair();
     let json = serde_json::json!({ "vector": {}, "cells": [
         { "t": "task", "r": "missing", "c": "title", "v": "x", "h": 1, "d": "remote", "n": 50 }
     ], "orders": [], "tombstones": [] })
     .to_string();
-    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
-    assert_eq!(summary["skipped"], 1);
+    assert!(p.b.sync_apply(json).is_err());
     let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
     assert!(vector.get("remote").is_none());
 }
@@ -1131,8 +1276,7 @@ fn a_skipped_cell_is_not_acknowledged_by_a_later_accepted_cell() {
         { "t": "task", "r": id, "c": "title", "v": "accepted", "h": h + 2, "d": "remote", "n": 51 }
     ], "orders": [], "tombstones": [] })
     .to_string();
-    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
-    assert_eq!(summary["skipped"], 1);
+    assert!(p.b.sync_apply(json).is_err());
     let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
     assert!(vector.get("remote").is_none(), "a later accepted cell acknowledged the skipped one: {vector}");
 }
@@ -1174,10 +1318,94 @@ fn a_missing_history_parent_does_not_advance_the_received_counter() {
         })
         .collect();
     let json = serde_json::json!({ "vector": {}, "cells": cells, "orders": [], "tombstones": [] }).to_string();
-    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
-    assert_eq!(summary["orphans_removed"], 1, "{summary}");
+    assert!(p.b.sync_apply(json).is_err());
     let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
     assert!(vector.get("remote").is_none(), "an orphan with a missing parent was acknowledged: {vector}");
+}
+
+#[test]
+fn a_deleted_link_endpoint_does_not_hide_another_missing_endpoint() {
+    let p = pair();
+    let deleted = p.b.tasks(first_project(&p.b)).unwrap()[0].id.clone();
+    p.b.delete_task(deleted.clone()).unwrap();
+    let h: i64 = p.b.connection().query_row("SELECT hlc FROM obsync_self", [], |r| r.get(0)).unwrap();
+    let fields = [
+        ("present", serde_json::Value::Null),
+        ("kind", serde_json::json!("relates")),
+        ("source_id", serde_json::json!(deleted)),
+        ("target_item", serde_json::json!("unknown-task")),
+        ("target_ref", serde_json::Value::Null),
+        ("created_at", serde_json::json!(1)),
+    ];
+    let cells: Vec<_> = fields
+        .into_iter()
+        .enumerate()
+        .map(|(i, (c, v))| {
+            serde_json::json!({
+                "t": "item_link", "r": "remote-link", "c": c, "v": v, "h": h + i as i64 + 1,
+                "d": "remote", "n": i + 1
+            })
+        })
+        .collect();
+    let json = serde_json::json!({ "vector": {}, "cells": cells, "orders": [], "tombstones": [] }).to_string();
+    assert!(p.b.sync_apply(json).is_err());
+    let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
+    assert!(vector.get("remote").is_none());
+}
+
+#[test]
+fn sequential_title_edits_do_not_create_a_false_conflict() {
+    let p = pair();
+    converge(&p.a, &p.b, "baseline");
+    let mut task = p.b.tasks(first_project(&p.b)).unwrap()[0].clone();
+    task.title = "first".into();
+    p.b.update_task(task.clone()).unwrap();
+    converge(&p.a, &p.b, "first edit");
+    let mut on_a = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == task.id).unwrap();
+    on_a.title = "second".into();
+    p.a.update_task(on_a).unwrap();
+    converge(&p.a, &p.b, "second edit");
+    assert_eq!(count(&p.b, "SELECT count(*) FROM task_change WHERE field = 'title replaced by sync'"), 0);
+}
+
+#[test]
+fn a_relay_can_recover_a_writers_missing_row() {
+    let p = pair();
+    converge(&p.a, &p.b, "baseline");
+    let project = p.a.create_project("Recover me".into()).unwrap();
+    let outgoing = p.a.sync_changes_since(p.b.sync_vector().unwrap()).unwrap();
+    p.b.sync_apply(outgoing).unwrap();
+    {
+        let conn = p.a.connection();
+        conn.execute("UPDATE obsync_self SET applying = 1", []).unwrap();
+        conn.execute("DELETE FROM project WHERE id = ?1", [&project.id]).unwrap();
+        conn.execute("UPDATE obsync_self SET applying = 0", []).unwrap();
+    }
+    let reply = p.b.sync_changes_since(p.a.sync_vector().unwrap()).unwrap();
+    p.a.sync_apply(reply).unwrap();
+    assert!(p.a.projects(false).unwrap().iter().any(|p| p.id == project.id));
+}
+
+#[test]
+fn an_unrelated_high_counter_does_not_hide_a_real_title_conflict() {
+    let p = pair();
+    converge(&p.a, &p.b, "baseline");
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let mut local = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    local.title = "local".into();
+    p.b.update_task(local).unwrap();
+    tick();
+    let mut remote = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
+    remote.title = "remote".into();
+    p.a.update_task(remote).unwrap();
+    let json = p.a.sync_changes_since(p.b.sync_vector().unwrap()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    value["vector"]["b"] = serde_json::json!(999999999);
+    p.b.sync_apply(value.to_string()).unwrap();
+    assert_eq!(
+        count(&p.b, "SELECT count(*) FROM task_change WHERE field = 'title replaced by sync' AND old_value = 'local'"),
+        1
+    );
 }
 
 #[test]

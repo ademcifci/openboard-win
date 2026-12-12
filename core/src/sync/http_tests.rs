@@ -171,14 +171,14 @@ fn errors_use_the_documented_statuses() {
     let (s, _f) = server();
     let a = claimed(&s, "a");
     let sync = |body: Value| call(&s, NOW, "POST", "/v1/sync", Some(&a), body);
-    let (status, v) = sync(json!({ "protocol": 2, "device": "a", "vector": {}, "changes": {} }));
-    assert_eq!((status, v["error"]["code"].as_str(), v["protocol"].as_u64()), (409, Some("protocol"), Some(1)));
+    let (status, v) = sync(json!({ "protocol": 1, "device": "a", "vector": {}, "changes": {} }));
+    assert_eq!((status, v["error"]["code"].as_str(), v["protocol"].as_u64()), (409, Some("protocol"), Some(2)));
     assert!(v["error"]["message"].as_str().unwrap().contains("Update OpenBoard"));
-    assert_eq!(sync(json!({ "protocol": 1, "device": "a" })).0, 400);
+    assert_eq!(sync(json!({ "protocol": 2, "device": "a" })).0, 400);
     let empty = json!({ "vector": {}, "cells": [], "orders": [], "tombstones": [] });
-    let (status, v) = sync(json!({ "protocol": 1, "device": "b", "vector": {}, "changes": empty }));
+    let (status, v) = sync(json!({ "protocol": 2, "device": "b", "vector": {}, "changes": empty }));
     assert_eq!((status, v["error"]["code"].as_str()), (400, Some("bad_request")));
-    let (status, v) = sync(json!({ "protocol": 1, "device": "a", "vector": {}, "changes": empty }));
+    let (status, v) = sync(json!({ "protocol": 2, "device": "a", "vector": {}, "changes": empty }));
     assert_eq!(status, 200, "{v}");
     assert_eq!(call(&s, NOW, "GET", "/v1/sync", Some(&a), json!({})).0, 404);
     assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
@@ -334,6 +334,53 @@ fn a_big_store_syncs_in_many_pages() {
     assert!(down > 20, "{down}");
     assert_eq!(dump(&b), dump(&a));
     assert_eq!(count_tasks(&b), count_tasks(&a));
+}
+
+#[test]
+fn large_notes_fit_under_the_http_request_limit() {
+    let (server, _fs) = server();
+    let (client, _fc) = peer("large-notes");
+    let token = claimed(&server, "large-notes");
+    let project = client.create_project("Large notes".into()).unwrap();
+    let lane = client.lanes(project.id.clone()).unwrap()[0].id.clone();
+    let note = "x".repeat(256 * 1024);
+    for n in 0..55 {
+        let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
+        client.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+    }
+    let initial = super::changes::changes_page(&client.connection(), &server.sync_vector().unwrap(), 1000).unwrap().0;
+    assert!(initial.len() > 8 * 1024 * 1024, "the test must exercise page reduction");
+    let requests = sync_via(&client, &server, &token, 1000);
+    assert!(requests > 1);
+    let tasks = server.tasks(project.id).unwrap();
+    assert_eq!(tasks.len(), 55);
+    assert!(tasks.iter().all(|t| t.notes == note));
+}
+
+#[test]
+fn a_local_edit_during_a_request_is_sent_before_sync_returns() {
+    let (server, _fs) = server();
+    let (client, _fc) = peer("in-flight");
+    let token = claimed(&server, "in-flight");
+    sync_via(&client, &server, &token, 1000);
+    let project = client.projects(false).unwrap()[0].id.clone();
+    let lane = client.lanes(project.clone()).unwrap()[0].id.clone();
+    let mut first = true;
+    client_sync_with(
+        &client,
+        "http://server.test",
+        &token,
+        |request| {
+            if first {
+                first = false;
+                client.create_task(lane.clone(), "Added in flight".into(), false).unwrap();
+            }
+            Ok(handle_with(&server, NOW, &request, 1000))
+        },
+        1000,
+    )
+    .unwrap();
+    assert!(server.tasks(project).unwrap().iter().any(|t| t.title == "Added in flight"));
 }
 
 #[test]

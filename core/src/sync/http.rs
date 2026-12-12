@@ -500,14 +500,26 @@ pub(crate) fn client_sync_with(
             .optional()?;
         (own_device(&conn)?.unwrap_or_default(), theirs.unwrap_or_else(|| "{}".to_string()))
     };
+    let mut page_limit = page.max(1);
     for _ in 0..MAX_ROUNDS {
-        let (changes, more, mine) = {
+        let (body, more, sent_clock) = loop {
             let conn = store.connection();
-            let (changes, more) = changes_page(&conn, &theirs, page)?;
-            (changes, more, vector(&conn)?)
+            let sent_clock: (String, i64) =
+                conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (changes, more) = changes_page(&conn, &theirs, page_limit)?;
+            let mine = vector(&conn)?;
+            let body =
+                format!(r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#, json!(device));
+            if body.len() <= MAX_BODY {
+                break (body, more, sent_clock);
+            }
+            if page_limit == 1 {
+                return Err(CoreError::invalid(
+                    "A sync change is too large for the server. Reduce its size and try again.",
+                ));
+            }
+            page_limit = (page_limit / 2).max(1);
         };
-        let body =
-            format!(r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#, json!(device));
         let sent = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(token.into()), body };
         let r = send(sent)?;
         if r.status != 200 {
@@ -532,7 +544,9 @@ pub(crate) fn client_sync_with(
             "INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)",
             params![server, theirs],
         )?;
-        if !more && !reply.more {
+        let current_clock: (String, i64) =
+            conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if !more && !reply.more && current_clock == sent_clock {
             return Ok(());
         }
     }

@@ -49,6 +49,8 @@ type Stamp = (i64, String);
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ChangeSet {
     pub vector: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<BTreeMap<String, i64>>,
     pub cells: Vec<Cell>,
     pub orders: Vec<Order>,
     pub tombstones: Vec<Tomb>,
@@ -63,6 +65,8 @@ pub(crate) struct Cell {
     pub h: i64,
     pub d: String,
     pub n: i64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen: BTreeMap<String, i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -149,7 +153,99 @@ CREATE TABLE IF NOT EXISTS obsync_device (n INTEGER PRIMARY KEY, id TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS obsync_self (dev INTEGER NOT NULL, counter INTEGER NOT NULL, hlc INTEGER NOT NULL, applying INTEGER NOT NULL DEFAULT 0, stamp TEXT);
 CREATE TABLE IF NOT EXISTS obsync_cell (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS obsync_tombstone (tbl TEXT NOT NULL, row_id TEXT NOT NULL, hlc INTEGER NOT NULL, dev INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_seen (device TEXT PRIMARY KEY, counter INTEGER NOT NULL) WITHOUT ROWID;
 ";
+
+// Metadata keeps the original conflict stamp, while each store numbers the current values it can forward.
+// shortcut: a relay may echo the first full sync back to its source; add verified inventories when transfer cost matters.
+const RELAY_SQL: &str = "
+CREATE TABLE obsync_relay_clock (epoch TEXT NOT NULL, counter INTEGER NOT NULL);
+INSERT INTO obsync_relay_clock VALUES (lower(hex(randomblob(16))), 0);
+CREATE TABLE obsync_relay_cell (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col)) WITHOUT ROWID;
+CREATE TABLE obsync_relay_tomb (tbl TEXT NOT NULL, row_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (tbl, row_id)) WITHOUT ROWID;
+CREATE TABLE obsync_causal (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, device TEXT NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col, device)) WITHOUT ROWID;
+CREATE INDEX obsync_relay_cell_seq ON obsync_relay_cell (seq);
+CREATE INDEX obsync_relay_tomb_seq ON obsync_relay_tomb (seq);
+INSERT INTO obsync_relay_cell SELECT tbl, row_id, col, row_number() OVER (ORDER BY hlc, dev, counter, tbl, row_id, col) FROM obsync_cell;
+UPDATE obsync_relay_clock SET counter = (SELECT count(*) FROM obsync_relay_cell);
+INSERT INTO obsync_relay_tomb SELECT tbl, row_id, (SELECT counter FROM obsync_relay_clock) + row_number() OVER (ORDER BY hlc, dev, counter, tbl, row_id) FROM obsync_tombstone;
+UPDATE obsync_relay_clock SET counter = counter + (SELECT count(*) FROM obsync_relay_tomb);
+CREATE TRIGGER obrelay_cell_insert AFTER INSERT ON obsync_cell BEGIN
+  UPDATE obsync_relay_clock SET counter = counter + 1;
+  INSERT INTO obsync_relay_cell VALUES (NEW.tbl, NEW.row_id, NEW.col, (SELECT counter FROM obsync_relay_clock)) ON CONFLICT(tbl, row_id, col) DO UPDATE SET seq = excluded.seq;
+END;
+CREATE TRIGGER obrelay_cell_update AFTER UPDATE ON obsync_cell WHEN OLD.hlc != NEW.hlc OR OLD.dev != NEW.dev OR OLD.counter != NEW.counter BEGIN
+  UPDATE obsync_relay_clock SET counter = counter + 1;
+  INSERT INTO obsync_relay_cell VALUES (NEW.tbl, NEW.row_id, NEW.col, (SELECT counter FROM obsync_relay_clock)) ON CONFLICT(tbl, row_id, col) DO UPDATE SET seq = excluded.seq;
+END;
+CREATE TRIGGER obrelay_cell_delete AFTER DELETE ON obsync_cell BEGIN
+  DELETE FROM obsync_relay_cell WHERE tbl = OLD.tbl AND row_id = OLD.row_id AND col = OLD.col;
+  DELETE FROM obsync_causal WHERE tbl = OLD.tbl AND row_id = OLD.row_id AND col = OLD.col;
+END;
+CREATE TRIGGER obrelay_causal_update AFTER UPDATE ON obsync_cell
+WHEN (SELECT applying FROM obsync_self) = 0 AND (OLD.hlc != NEW.hlc OR OLD.dev != NEW.dev OR OLD.counter != NEW.counter) BEGIN
+  INSERT INTO obsync_causal SELECT OLD.tbl, OLD.row_id, OLD.col, id, OLD.counter FROM obsync_device WHERE n = OLD.dev
+  ON CONFLICT(tbl, row_id, col, device) DO UPDATE SET counter = max(counter, excluded.counter);
+END;
+CREATE TRIGGER obrelay_tomb_insert AFTER INSERT ON obsync_tombstone BEGIN
+  UPDATE obsync_relay_clock SET counter = counter + 1;
+  INSERT INTO obsync_relay_tomb VALUES (NEW.tbl, NEW.row_id, (SELECT counter FROM obsync_relay_clock)) ON CONFLICT(tbl, row_id) DO UPDATE SET seq = excluded.seq;
+END;
+CREATE TRIGGER obrelay_tomb_update AFTER UPDATE ON obsync_tombstone WHEN OLD.hlc != NEW.hlc OR OLD.dev != NEW.dev OR OLD.counter != NEW.counter BEGIN
+  UPDATE obsync_relay_clock SET counter = counter + 1;
+  INSERT INTO obsync_relay_tomb VALUES (NEW.tbl, NEW.row_id, (SELECT counter FROM obsync_relay_clock)) ON CONFLICT(tbl, row_id) DO UPDATE SET seq = excluded.seq;
+END;
+CREATE TRIGGER obrelay_tomb_delete AFTER DELETE ON obsync_tombstone BEGIN
+  DELETE FROM obsync_relay_tomb WHERE tbl = OLD.tbl AND row_id = OLD.row_id;
+END;
+";
+
+const RELAY_PREFIX: &str = "@openboard-relay:";
+fn relay_key(device: &str, epoch: &str) -> String {
+    format!("{RELAY_PREFIX}{device}:{epoch}")
+}
+
+fn relay_healthy(conn: &Connection) -> Result<bool, CoreError> {
+    let present: bool = conn.query_row(
+        "SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('obsync_relay_clock','obsync_relay_cell','obsync_relay_tomb','obsync_causal')) = 4
+            AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('obrelay_cell_insert','obrelay_cell_update','obrelay_cell_delete','obrelay_causal_update','obrelay_tomb_insert','obrelay_tomb_update','obrelay_tomb_delete')) = 7",
+        [],
+        |r| r.get(0),
+    )?;
+    if !present {
+        return Ok(false);
+    }
+    for part in RELAY_SQL.split("CREATE TRIGGER ").skip(1) {
+        let Some((body, _)) = part.split_once("\nEND;") else {
+            return Ok(false);
+        };
+        let Some(name) = body.split_whitespace().next() else {
+            return Ok(false);
+        };
+        let sql: String =
+            conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1", [name], |r| r.get(0))?;
+        if sql != format!("CREATE TRIGGER {body}\nEND") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn ensure_relay(conn: &Connection) -> Result<(), CoreError> {
+    if !relay_healthy(conn)? {
+        let collision: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM obsync_device WHERE substr(id, 1, ?1) = ?2)",
+            rusqlite::params![RELAY_PREFIX.len() as i64, RELAY_PREFIX],
+            |r| r.get(0),
+        )?;
+        if collision {
+            return Err(CoreError::invalid("A saved sync device id uses a reserved prefix."));
+        }
+        conn.execute_batch("DROP TRIGGER IF EXISTS obrelay_cell_insert; DROP TRIGGER IF EXISTS obrelay_cell_update; DROP TRIGGER IF EXISTS obrelay_cell_delete; DROP TRIGGER IF EXISTS obrelay_causal_update; DROP TRIGGER IF EXISTS obrelay_tomb_insert; DROP TRIGGER IF EXISTS obrelay_tomb_update; DROP TRIGGER IF EXISTS obrelay_tomb_delete; DROP TABLE IF EXISTS obsync_relay_cell; DROP TABLE IF EXISTS obsync_relay_tomb; DROP TABLE IF EXISTS obsync_relay_clock; DROP TABLE IF EXISTS obsync_causal;")?;
+        conn.execute_batch(RELAY_SQL)?;
+    }
+    Ok(())
+}
 
 /// Paired devices and this device's display name (at most one row). Also created on demand for stores that enabled
 /// sync before M2.
@@ -168,6 +264,9 @@ pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
     if device.trim().is_empty() {
         return Err(CoreError::invalid("A sync device id can't be empty."));
     }
+    if device.starts_with(RELAY_PREFIX) {
+        return Err(CoreError::invalid("This sync device id is reserved."));
+    }
     if own_device(conn)?.is_some_and(|current| current != device) {
         return Err(CoreError::invalid("Sync is already on for this store with another device id."));
     }
@@ -180,7 +279,8 @@ pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
              WHERE NOT EXISTS (SELECT 1 FROM obsync_self)",
             [device],
         )?;
-        install(tx)
+        install(tx)?;
+        ensure_relay(tx)
     })
 }
 
@@ -191,12 +291,16 @@ pub(crate) fn rebind(conn: &Connection, device: &str) -> Result<(), CoreError> {
     if device.trim().is_empty() {
         return Err(CoreError::invalid("A sync device id can't be empty."));
     }
+    if device.starts_with(RELAY_PREFIX) {
+        return Err(CoreError::invalid("This sync device id is reserved."));
+    }
     if own_device(conn)?.as_deref() == Some(device) {
         return Ok(());
     }
     in_tx(conn, |tx| {
         tx.execute_batch(NET_SQL)?;
         tx.execute("INSERT OR IGNORE INTO obsync_device (id) VALUES (?1)", [device])?;
+        tx.execute("INSERT INTO obsync_seen SELECT d.id, s.counter FROM obsync_self s JOIN obsync_device d ON d.n = s.dev WHERE true ON CONFLICT(device) DO UPDATE SET counter = max(counter, excluded.counter)", [])?;
         // The counter restarts: counters are per device, and a device id seen for the first time has none yet.
         tx.execute(
             "UPDATE obsync_self SET dev = (SELECT n FROM obsync_device WHERE id = ?1),
@@ -216,7 +320,8 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
             tx.execute_batch(&format!("DROP TRIGGER {name}"))?;
         }
         tx.execute_batch(
-            "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty;
+            "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty; DROP TABLE IF EXISTS obsync_seen;
+             DROP TABLE IF EXISTS obsync_relay_cell; DROP TABLE IF EXISTS obsync_relay_tomb; DROP TABLE IF EXISTS obsync_relay_clock; DROP TABLE IF EXISTS obsync_causal;
              DROP TABLE IF EXISTS obsync_self; DROP TABLE IF EXISTS obsync_device; DROP TABLE IF EXISTS obsync_peer;
              DROP TABLE IF EXISTS obsync_name; DROP TABLE IF EXISTS obsync_setting;
              DROP TABLE IF EXISTS obsync_http_state; DROP TABLE IF EXISTS obsync_http_token; DROP TABLE IF EXISTS obsync_http_server;
@@ -302,6 +407,30 @@ pub(crate) fn after_migrations(conn: &Connection) -> Result<(), CoreError> {
         conn.query_row(&format!("SELECT stamp IS {SCHEMA_STAMP} FROM obsync_self"), [], |r| r.get(0))?;
     if current {
         return Ok(());
+    }
+    let seen_exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='obsync_seen')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !seen_exists {
+        in_tx(conn, |tx| {
+            tx.execute_batch(
+                "CREATE TABLE obsync_seen (device TEXT PRIMARY KEY, counter INTEGER NOT NULL) WITHOUT ROWID;",
+            )?;
+            let cache: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='obsync_http_server')",
+                [],
+                |r| r.get(0),
+            )?;
+            if cache {
+                tx.execute("DELETE FROM obsync_http_server", [])?;
+            }
+            Ok(())
+        })?;
+    }
+    if !relay_healthy(conn)? {
+        in_tx(conn, |tx| ensure_relay(tx))?;
     }
     if stale(conn)? { in_tx(conn, |tx| install(tx)) } else { in_tx(conn, |tx| save_stamp(tx)) }
 }
