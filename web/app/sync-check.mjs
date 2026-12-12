@@ -107,6 +107,18 @@ try {
   await b.getByLabel("Module name").fill("Web module");
   await b.getByRole("button", { name: "Add module" }).click();
   await b.locator("#module-list").getByText("Web module").waitFor();
+  await b.getByLabel("Cycle name", { exact: true }).fill("Web cycle");
+  await b.locator('#cycle-form input[name="start_date"]').fill("2026-12-01");
+  await b.locator('#cycle-form input[name="end_date"]').fill("2026-11-30");
+  await b.getByRole("button", { name: "Add cycle" }).click();
+  await b.getByText("A cycle must end on or after", { exact: false }).waitFor();
+  if (await b.getByLabel("Cycle name", { exact: true }).inputValue() !== "Web cycle") throw new Error("Invalid cycle draft was lost");
+  await b.locator('#cycle-form input[name="end_date"]').fill("2026-12-14");
+  await b.getByRole("button", { name: "Add cycle" }).click();
+  await b.getByRole("button", { name: "Edit cycle Web cycle" }).click();
+  await b.getByLabel("Name for Web cycle").fill("Cycle renamed");
+  await b.getByRole("button", { name: "Save cycle" }).click();
+  await b.getByRole("button", { name: "Edit cycle Cycle renamed" }).waitFor();
   for (const [oldName, newName] of [["Review web", "Review renamed"], ["Web label", "Label renamed"], ["Web module", "Module renamed"]]) {
     b.once("dialog", (dialog) => dialog.accept(newName));
     await b.getByRole("button", { name: `Rename ${oldName}` }).click();
@@ -157,13 +169,37 @@ try {
   await b.getByLabel("Filter by type").selectOption("");
   await b.getByLabel("Filter by priority").selectOption("");
   await b.getByRole("button", { name: "Board", exact: true }).click();
+  await b.locator('#task-detail select').first().selectOption({ label: "Cycle renamed" });
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
+  await a.waitForFunction(() => {
+    const select = document.querySelector('#task-detail select');
+    return select && select.selectedOptions[0]?.textContent === 'Cycle renamed';
+  }, null, { timeout: 30000 });
+  await b.getByRole("button", { name: "Edit cycle Cycle renamed" }).click();
+  await b.getByLabel("Name for Cycle renamed").fill("Unfinished cycle draft");
+  await a.getByText("Manage Synced project", { exact: true }).click();
+  await a.getByRole("button", { name: "Edit cycle Cycle renamed" }).click();
+  await a.getByLabel("Name for Cycle renamed").fill("Cycle changed remotely");
+  await a.getByRole("button", { name: "Save cycle" }).click();
+  await a.getByRole("button", { name: "Edit cycle Cycle changed remotely" }).waitFor();
+  await b.getByRole("button", { name: "Sync now" }).click();
+  await b.waitForFunction(() => document.querySelector("#cycle-list")?.textContent.includes("Cycle changed remotely"), null, { timeout: 30000 });
+  await b.getByRole("button", { name: "Save cycle" }).click();
+  await b.getByText("The cycle changed elsewhere", { exact: false }).waitFor();
+  if (await b.locator('#cycle-list input').first().inputValue() !== "Unfinished cycle draft") throw new Error("Cycle draft was lost after conflict");
+  await b.locator("#cycle-list").getByRole("button", { name: "Cancel" }).click();
+  b.once("dialog", (dialog) => dialog.accept());
+  await b.getByRole("button", { name: "Delete cycle Cycle changed remotely" }).click();
+  await a.waitForFunction(() => {
+    const select = document.querySelector('#task-detail select');
+    return select && select.selectedOptions[0]?.textContent === 'None' && select.options.length === 1;
+  }, null, { timeout: 30000 });
+  await a.getByRole("heading", { name: /Edited in browser two/ }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed", { exact: true }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed", { exact: true }).waitFor();
   await a.getByText("History", { exact: true }).click();
   await a.locator("#task-history").getByText("Created in browser two", { exact: false }).waitFor();
-  await a.getByText("Manage Synced project", { exact: true }).click();
   await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
   await a.getByRole("button", { name: "Edit project" }).click();
   await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");

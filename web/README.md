@@ -12,7 +12,8 @@ its local store. Projects can be selected and tasks viewed by list or lane with 
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, and blocks, relates and evidence links can be
-added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered.
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
+edited, deleted and assigned to tasks. Board lanes can be reordered.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.

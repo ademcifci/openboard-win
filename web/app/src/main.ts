@@ -41,13 +41,16 @@ let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
+let cycleError = "";
 type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
+type Cycle = Named & { start_date: string; end_date: string };
+const cycleEdits = new Map<string, { name: string; start_date: string; end_date: string; baseline: Cycle }>();
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
 type TaskChange = { at: number; field: string; old_value: string; new_value: string };
 const propertyDrafts = new Map<string, string>();
@@ -298,9 +301,9 @@ async function refresh() {
   sessionStorage.setItem("openboard.selectedProject", projectId);
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Label[], Module[], Task[]] = projectId
-    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
-    : [[], [], [], [], []];
+  const [tasks, lanes, labels, modules, cycles, archived]: [Task[], Lane[], Label[], Module[], Cycle[], Task[]] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("archived_tasks", args)])
+    : [[], [], [], [], [], []];
   if (version !== refreshVersion) return;
   const typeFilter = $<HTMLSelectElement>("filter-type").value;
   const priorityFilter = $<HTMLSelectElement>("filter-priority").value;
@@ -314,7 +317,7 @@ async function refresh() {
       void syncNow();
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
-  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
   const moveTask = async (task: Task, lane: Lane) => {
     if (!current || editing || task.lane_id === lane.id) return;
     $("board-status").textContent = "";
@@ -475,6 +478,30 @@ async function refresh() {
   render(modules.map((module) => html`<li>${module.name} ${manageButtons("module", module)}
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
       <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
+  render(cycles.map((cycle) => {
+    const draft = cycleEdits.get(cycle.id);
+    const expected = (base: Cycle) => ({ expected_name: base.name, expected_start_date: base.start_date, expected_end_date: base.end_date });
+    return html`<li>${cycle.name} (${cycle.start_date} – ${cycle.end_date})
+      ${draft ? html`<form @submit=${async (event: SubmitEvent) => {
+        event.preventDefault();
+        await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
+          try {
+            await call("update_cycle", { project_id: current!.id, id: cycle.id, ...expected(draft.baseline), name: draft.name, start_date: draft.start_date, end_date: draft.end_date });
+            cycleEdits.delete(cycle.id); $("project-setup-status").textContent = "Cycle saved."; await refresh(); void syncNow();
+          } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+        });
+      }}>
+        <label>Name for ${cycle.name} <input required .value=${draft.name} @input=${(e: Event) => { draft.name = (e.target as HTMLInputElement).value; }}></label>
+        <label>Start date for ${cycle.name} <input type="date" required .value=${draft.start_date} @input=${(e: Event) => { draft.start_date = (e.target as HTMLInputElement).value; }}></label>
+        <label>End date for ${cycle.name} <input type="date" required .value=${draft.end_date} @input=${(e: Event) => { draft.end_date = (e.target as HTMLInputElement).value; }}></label>
+        <button>Save cycle</button><button type="button" @click=${() => { cycleEdits.delete(cycle.id); void refresh(); }}>Cancel</button>
+      </form>` : html`<button type="button" aria-label=${`Edit cycle ${cycle.name}`} @click=${() => { cycleEdits.set(cycle.id, { ...cycle, baseline: cycle }); void refresh(); }}>Edit</button>
+        <button type="button" aria-label=${`Delete cycle ${cycle.name}`} @click=${async () => {
+          if (!window.confirm(`Delete cycle “${cycle.name}”? Its tasks will remain.`)) return;
+          try { await call("delete_cycle", { project_id: current!.id, id: cycle.id, ...expected(cycle) }); $("project-setup-status").textContent = "Cycle deleted."; await refresh(); void syncNow(); }
+          catch (error) { $("project-setup-status").textContent = (error as Error).message; }
+        }}>Delete</button>`}</li>`;
+  }), $("cycle-list"));
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
@@ -522,6 +549,12 @@ async function refresh() {
     <dt>Due</dt><dd>${task.due_date ?? "None"}</dd>
     <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
+    <label>Cycle <select .value=${task.cycle_id ?? ""} @change=${async (event: Event) => {
+      const select = event.target as HTMLSelectElement;
+      const cycleId = select.value; select.disabled = true;
+      try { await call("set_task_cycle", { project_id: current!.id, id: task.id, expected: task.cycle_id ?? null, cycle_id: cycleId }); if (selectedTask === task.id) cycleError = ""; await refresh(); void syncNow(); }
+      catch (error) { if (selectedTask === task.id) cycleError = (error as Error).message; await refresh(); }
+    }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></label><p role="alert">${cycleError}</p>
     <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
     <details id="task-history"><summary>History</summary>
       ${history.length ? html`<ol>${history.map((change) => {
@@ -602,7 +635,7 @@ $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
 for (const id of ["filter-type", "filter-priority"]) $(id).onchange = () => { void refresh(); };
 
-for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"]] as const) {
+for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"], ["cycle-form", "create_cycle"]] as const) {
   $<HTMLFormElement>(formId).onsubmit = async (event) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;

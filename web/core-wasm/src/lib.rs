@@ -191,6 +191,80 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .modules(text(&args, "project_id")?.into())
                 .map_err(err)?,
         ),
+        "cycles" => serde_json::to_string(
+            &store
+                .cycles(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "create_cycle" => serde_json::to_string(
+            &store
+                .create_cycle(
+                    text(&args, "project_id")?.into(),
+                    text(&args, "name")?.into(),
+                    text(&args, "start_date")?.into(),
+                    text(&args, "end_date")?.into(),
+                )
+                .map_err(err)?,
+        ),
+        "update_cycle" | "delete_cycle" => {
+            let cycle = store
+                .cycles(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|cycle| cycle.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Cycle no longer exists."))?;
+            if cycle.name != text(&args, "expected_name")?
+                || cycle.start_date != text(&args, "expected_start_date")?
+                || cycle.end_date != text(&args, "expected_end_date")?
+            {
+                return Err(err("The cycle changed elsewhere. Refresh and try again."));
+            }
+            if op == "delete_cycle" {
+                store.delete_cycle(cycle.id).map_err(err)?;
+                return Ok("{}".into());
+            }
+            serde_json::to_string(
+                &store
+                    .update_cycle(openboard_core::Cycle {
+                        name: text(&args, "name")?.into(),
+                        start_date: text(&args, "start_date")?.into(),
+                        end_date: text(&args, "end_date")?.into(),
+                        ..cycle
+                    })
+                    .map_err(err)?,
+            )
+        }
+        "set_task_cycle" => {
+            let task = store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|task| task.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("This task no longer exists."))?;
+            let expected = match args.get("expected") {
+                Some(Value::Null) => None,
+                Some(Value::String(id)) => Some(id.as_str()),
+                _ => return Err(err("missing expected cycle")),
+            };
+            if task.cycle_id.as_deref() != expected {
+                return Err(err(
+                    "The task's cycle changed elsewhere. Refresh and try again.",
+                ));
+            }
+            let cycle_id = text(&args, "cycle_id")?;
+            serde_json::to_string(
+                &store
+                    .update_task(openboard_core::TaskItem {
+                        cycle_id: if cycle_id.is_empty() {
+                            None
+                        } else {
+                            Some(cycle_id.into())
+                        },
+                        ..task
+                    })
+                    .map_err(err)?,
+            )
+        }
         "task_history" => {
             serde_json::to_string(&store.task_history(text(&args, "id")?.into()).map_err(err)?)
         }
