@@ -40,6 +40,10 @@
     </form>
     <button id="sync-now" type="button" hidden>Sync now</button>
     <button id="sync-signout" type="button" hidden>Sign out and remove local data</button>
+    <details id="sync-devices" hidden><summary>Signed-in devices</summary>
+      <button id="devices-refresh" type="button">Refresh devices</button>
+      <p id="devices-status" role="status"></p><ul id="devices-list"></ul>
+    </details>
     <p id="sync-setup" hidden></p>
   </section>
   <form id="project-form">

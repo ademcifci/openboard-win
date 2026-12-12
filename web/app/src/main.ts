@@ -64,6 +64,7 @@ async function search() {
     const open = (project: string, task = "") => {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
       projectSelectionVersion++; projectId = project; selectedTask = task;
+      $("task-detail").hidden = true;
       $<HTMLInputElement>("search").value = "";
       void search(); void refresh();
     };
@@ -137,10 +138,39 @@ function setSignedIn(signedIn: boolean) {
   $<HTMLFormElement>("sync-form").hidden = signedIn;
   $("sync-now").hidden = !signedIn || !!signoutStage;
   $("sync-signout").hidden = !signedIn;
+  $("sync-devices").hidden = !signedIn || !!signoutStage;
   $("sync-status").textContent = signedIn ? "Connecting…" : "Not signed in";
 }
 
 $("sync-now").onclick = () => { void syncNow(); };
+
+async function refreshDevices() {
+  const token = syncToken;
+  if (!token || signoutStage) return;
+  try {
+    const [response, me] = await Promise.all([
+      fetch("/v1/devices", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
+    ]);
+    if (!response.ok) throw new Error("Could not load signed-in devices.");
+    const result: { devices: { device: string; name: string }[] } = await response.json();
+    if (token !== syncToken || signoutStage) return;
+    render(result.devices.map((device) => html`<li>${device.name}${device.device === me ? " (this device)" : html`
+      <button type="button" aria-label=${`Sign out ${device.name}`} @click=${async (event: Event) => {
+        if (!window.confirm(`Sign out ${device.name}? Its unsynced changes will stay on that device until it signs in again.`)) return;
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        try {
+          const revoked = await fetch(`/v1/devices/${encodeURIComponent(device.device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+          if (!revoked.ok) throw new Error("Could not sign out the device.");
+          $("devices-status").textContent = `${device.name} signed out.`;
+          await refreshDevices();
+        } catch (error) { $("devices-status").textContent = (error as Error).message; }
+        finally { button.disabled = false; }
+      }}>Sign out</button>`}</li>`), $("devices-list"));
+  } catch (error) { if (token === syncToken) $("devices-status").textContent = (error as Error).message; }
+}
+$("devices-refresh").onclick = () => { void refreshDevices(); };
+$<HTMLDetailsElement>("sync-devices").ontoggle = () => { if ($<HTMLDetailsElement>("sync-devices").open) void refreshDevices(); };
 
 $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
   event.preventDefault();
@@ -183,6 +213,7 @@ $("sync-signout").onclick = async () => {
       signoutStage = "revoke";
       main.dataset.signout = "";
       $("sync-now").hidden = true;
+      $("sync-devices").hidden = true;
     }
     if (signoutStage === "revoke") {
       const device = await call("sync_identity");
@@ -257,7 +288,7 @@ async function refresh() {
       void syncNow();
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
-  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
     if (event.key === "F2" && !event.ctrlKey) {
@@ -286,7 +317,7 @@ async function refresh() {
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
   render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button>
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; void refresh(); } }}>${p.name}</button>
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>Up</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>Down</button></li>`), $("projects"));
   const setProjectArchived = async (project: Project, archived: boolean) => {

@@ -19,13 +19,13 @@ let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
 let browser;
 let a, b;
-function totp(base32) {
+function totp(base32, offsetSteps = 0) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   let bits = "";
   for (const char of base32) bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
   const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offsetSteps));
   const hash = createHmac("sha1", key).update(counter).digest();
   const offset = hash[hash.length - 1] & 15;
   return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
@@ -54,6 +54,21 @@ try {
   await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
   await b.getByRole("button", { name: "Sign in", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
+  const temporaryContext = await browser.newContext();
+  const temporaryDevice = await temporaryContext.newPage();
+  await temporaryDevice.goto(origin);
+  await temporaryDevice.getByLabel("Device name").fill("Temporary test device");
+  await temporaryDevice.getByLabel("Setup secret or sign-in code").fill(totp(setup, 1));
+  await temporaryDevice.getByRole("button", { name: "Sign in", exact: true }).click();
+  await temporaryDevice.getByRole("button", { name: "Sync now" }).waitFor();
+  await a.getByText("Signed-in devices", { exact: true }).click();
+  await a.getByRole("button", { name: "Sign out Temporary test device" }).waitFor();
+  a.once("dialog", (dialog) => dialog.accept());
+  await a.getByRole("button", { name: "Sign out Temporary test device" }).click();
+  await a.getByText("Temporary test device signed out.").waitFor();
+  await temporaryDevice.getByRole("button", { name: "Sync now" }).click();
+  await temporaryDevice.getByText("Sync failed", { exact: false }).waitFor();
+  await temporaryContext.close();
   await b.getByText("Manage Synced project", { exact: true }).click();
   await b.getByLabel("Lane name").fill("Review web");
   await b.getByLabel("Lane status").selectOption("doing");
@@ -194,6 +209,7 @@ try {
   await a.getByRole("button", { name: "List", exact: true }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Changed elsewhere/ }).waitFor();
   await b.getByLabel("Link target").fill(linkedId);
   await b.getByRole("button", { name: "Add link" }).click();
   await b.getByRole("button", { name: `Remove link to ${linkedId}` }).waitFor();
