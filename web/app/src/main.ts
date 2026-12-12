@@ -39,7 +39,8 @@ let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
-type Project = { id: string; name: string; key: string };
+type Project = { id: string; name: string; key: string; notes: string };
+const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
@@ -250,6 +251,24 @@ async function refresh() {
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   $("project-setup").hidden = !current;
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
+  const projectDraft = current && projectEdits.get(current.id);
+  render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
+    projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, baseline: current }); void refresh();
+  }}>Edit project</button>` : html`<form @submit=${async (event: SubmitEvent) => {
+    event.preventDefault();
+    await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
+      try {
+        await call("update_project_fields", { id: current.id, name: projectDraft.name, key: projectDraft.key, notes: projectDraft.notes,
+          expected_name: projectDraft.baseline.name, expected_key: projectDraft.baseline.key, expected_notes: projectDraft.baseline.notes });
+        projectEdits.delete(current.id); $("project-edit-error").textContent = ""; await refresh(); void syncNow();
+      } catch (error) { $("project-edit-error").textContent = (error as Error).message; }
+    });
+  }}>
+    <label>Project name <input required .value=${projectDraft.name} @input=${(event: Event) => { projectDraft.name = (event.target as HTMLInputElement).value; }}></label>
+    <label>Project key <input required .value=${projectDraft.key} @input=${(event: Event) => { projectDraft.key = (event.target as HTMLInputElement).value; }}></label>
+    <label>Project notes <textarea .value=${projectDraft.notes} @input=${(event: Event) => { projectDraft.notes = (event.target as HTMLTextAreaElement).value; }}></textarea></label>
+    <button>Save project</button><button type="button" @click=${() => { projectEdits.delete(current.id); $("project-edit-error").textContent = ""; void refresh(); }}>Cancel</button>
+  </form>`, $("project-editor"));
   const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
     const args: Record<string, string> = { project_id: projectId, id: item.id, expected_name: item.name };
     if (remove) {

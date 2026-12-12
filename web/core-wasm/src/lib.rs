@@ -91,6 +91,33 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
     let args: Value = serde_json::from_str(args_json).map_err(err)?;
     let out = match op {
         "projects" => serde_json::to_string(&store.projects(false).map_err(err)?),
+        "update_project_fields" => {
+            let id = text(&args, "id")?;
+            let project = store
+                .projects(false)
+                .map_err(err)?
+                .into_iter()
+                .find(|project| project.id == id)
+                .ok_or_else(|| err("Project no longer exists."))?;
+            if project.name != text(&args, "expected_name")?
+                || project.key != text(&args, "expected_key")?
+                || project.notes != text(&args, "expected_notes")?
+            {
+                return Err(err(
+                    "The project changed elsewhere. Copy your edits and reopen the form.",
+                ));
+            }
+            serde_json::to_string(
+                &store
+                    .update_project(openboard_core::Project {
+                        name: text(&args, "name")?.into(),
+                        key: text(&args, "key")?.into(),
+                        notes: text(&args, "notes")?.into(),
+                        ..project
+                    })
+                    .map_err(err)?,
+            )
+        }
         "create_project" => serde_json::to_string(
             &store
                 .create_project(text(&args, "name")?.into())

@@ -109,6 +109,36 @@ try {
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
   await a.getByText("Manage Synced project", { exact: true }).click();
+  await a.getByRole("button", { name: "Edit project" }).click();
+  await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");
+  await a.getByRole("button", { name: "Save project" }).click();
+  let projectSynced = false;
+  for (let attempt = 0; attempt < 30 && !projectSynced; attempt++) {
+    await b.getByRole("button", { name: "Sync now" }).click();
+    await b.getByRole("button", { name: "Export JSON" }).click();
+    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes");
+    if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!projectSynced) throw new Error("Project notes did not sync to the second browser");
+  await b.getByRole("button", { name: "Edit project" }).click();
+  await b.locator("#project-editor").getByLabel("Project notes").fill("Unfinished project draft");
+  await a.getByRole("button", { name: "Edit project" }).click();
+  await a.locator("#project-editor").getByLabel("Project notes").fill("Project changed elsewhere");
+  await a.getByRole("button", { name: "Save project" }).click();
+  let changedProjectSynced = false;
+  for (let attempt = 0; attempt < 30 && !changedProjectSynced; attempt++) {
+    await b.getByRole("button", { name: "Sync now" }).click();
+    await b.getByRole("button", { name: "Export JSON" }).click();
+    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    changedProjectSynced = snapshot.projects.some((project) => project.notes === "Project changed elsewhere");
+    if (!changedProjectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!changedProjectSynced) throw new Error("Conflicting project change did not sync");
+  await b.getByRole("button", { name: "Save project" }).click();
+  await b.getByText("The project changed elsewhere", { exact: false }).waitFor();
+  if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Unfinished project draft") throw new Error("Project draft was lost after conflict");
+  await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
   await a.waitForFunction(() => [...document.querySelectorAll("#label-list select")].some((select) => select.value === "green"));
   await a.waitForFunction(() => [...document.querySelectorAll("#module-list input")].some((input) => input.value === "Module details"));
   await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.querySelector("select")?.value === "done"));
