@@ -73,8 +73,20 @@ fn main() {
     let synced = Instant::now();
     sync_http::client_sync(&client, "php-local", token, |request| Ok(send(request))).unwrap();
     let server = ProjectStore::open(args[3].clone()).unwrap();
-    let total: usize = server.projects(false).unwrap().iter().map(|p| server.tasks(p.id.clone()).unwrap().len()).sum();
-    assert_eq!(total, 5000);
+    let mut found = std::collections::BTreeSet::new();
+    for project in server.projects(false).unwrap() {
+        for task in server.tasks(project.id).unwrap() {
+            let parts = task.title.strip_prefix("Task ").and_then(|s| s.strip_suffix(" edited")).unwrap();
+            let (p, n) = parts.split_once('-').unwrap();
+            let p: usize = p.parse().unwrap();
+            let n: usize = n.parse().unwrap();
+            assert!(p < 5 && n < 1000 && found.insert((p, n)), "unexpected or duplicate task");
+            assert_eq!(project.name, format!("Project {p}"), "project for task {p}-{n}");
+            let expected = if p == 0 && n < 20 { big.clone() } else { format!("{note} {n}") };
+            assert_eq!(task.notes, expected, "notes for task {p}-{n}");
+        }
+    }
+    assert_eq!(found.len(), 5000);
     println!(
         "PASS PHP 5,000-task first sync: {requests} requests, {:.1} MB sent, {:.1} MB received, {:.1?}",
         sent as f64 / 1e6,
