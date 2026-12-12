@@ -393,9 +393,7 @@ public sealed class SyncDialog : ContentDialog
     private void UpdateServerCodeExpiry()
     {
         if (_serverCodeExpires is not { } expires) return;
-        var seconds = Math.Max(0, (int)Math.Ceiling((expires - DateTimeOffset.UtcNow).TotalSeconds));
-        _serverCodeExpiry.Text = seconds == 0 ? "Code expired. Choose Show sign-in code for a fresh code."
-            : $"Code expires in {seconds} seconds.";
+        _serverCodeExpiry.Text = SyncText.ServerCodeExpiry(expires, DateTimeOffset.UtcNow);
     }
 
     private async Task ServerForgetAsync()

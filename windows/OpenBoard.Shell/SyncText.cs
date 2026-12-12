@@ -19,6 +19,13 @@ public static class SyncText
         return $"Last synced {Ago((int)age.TotalDays, "day")}";
     }
 
+    public static string ServerCodeExpiry(DateTimeOffset expires, DateTimeOffset now)
+    {
+        var seconds = Math.Max(0, (int)Math.Ceiling((expires - now).TotalSeconds));
+        return seconds == 0 ? "Code expired. Choose Show sign-in code for a fresh code."
+            : $"Code expires in {Count(seconds, "second")}.";
+    }
+
     public static string PairedWith(string name) => $"Paired with {name}";
 
     /// <summary>
