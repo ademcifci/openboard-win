@@ -77,7 +77,11 @@ try {
   await b.getByLabel("Search projects and tasks").fill("Shared notes");
   await b.locator("#search-results").getByRole("button", { name: /Changed elsewhere/ }).click();
   await b.getByRole("complementary", { name: "Task details" }).getByText("Shared notes").waitFor();
-  await b.getByRole("button", { name: "Close details" }).click();
+  await b.getByRole("button", { name: "Archive task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
+  await b.getByText("Archived tasks", { exact: true }).click();
+  await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();

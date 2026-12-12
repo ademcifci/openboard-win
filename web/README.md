@@ -10,7 +10,7 @@ a dedicated directory; keep stores, backups, secrets and configuration outside i
 API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
 its local store. Projects can be selected and tasks viewed by list or lane with a details panel. The task editor
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
-and tasks (`Ctrl+K` focuses it); other editing controls are still in progress.
+and tasks (`Ctrl+K` focuses it). Tasks can be archived and restored; other editing controls are still in progress.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another

@@ -155,9 +155,18 @@ async function refresh() {
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules]: [Task[], Lane[], Named[], Named[]] = projectId
-    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args)])
-    : [[], [], [], []];
+  const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Named[], Named[], Task[]] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
+    : [[], [], [], [], []];
+  const setArchive = async (task: Task, restore: boolean) => {
+    if (editing) return;
+    try {
+      await call(restore ? "restore_task" : "archive_task", { id: task.id });
+      selectedTask = "";
+      await refresh();
+      void syncNow();
+    } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
+  };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; void refresh(); } };
   const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
@@ -165,6 +174,8 @@ async function refresh() {
   render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
   render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
     ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+  render(archived.map((task) => html`<li>${current?.key}-${task.number} ${task.title}
+    <button type="button" @click=${() => setArchive(task, true)} aria-label=${`Restore ${task.title}`}>Restore</button></li>`), $("archived-tasks"));
   $("tasks").hidden = view !== "list";
   $("board").hidden = view !== "board";
   $("list-view").setAttribute("aria-pressed", String(view === "list"));
@@ -179,6 +190,7 @@ async function refresh() {
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
     <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
     <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+    <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
   if ($<HTMLInputElement>("search").value.trim()) void search();
