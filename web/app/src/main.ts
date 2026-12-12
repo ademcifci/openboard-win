@@ -16,7 +16,7 @@ const call = (op: string, args: object = {}) =>
   });
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-let projectId = "";
+let projectId = sessionStorage.getItem("openboard.selectedProject") ?? "";
 let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
@@ -30,6 +30,8 @@ type Task = { id: string; project_id: string; number: number; title: string; not
 type Named = { id: string; name: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
 let searchVersion = 0;
+let refreshVersion = 0;
+let projectSelectionVersion = 0;
 
 async function search() {
   const version = ++searchVersion;
@@ -40,7 +42,7 @@ async function search() {
     if (version !== searchVersion) return;
     const open = (project: string, task = "") => {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
-      projectId = project; selectedTask = task;
+      projectSelectionVersion++; projectId = project; selectedTask = task;
       $<HTMLInputElement>("search").value = "";
       void search(); void refresh();
     };
@@ -203,13 +205,17 @@ if (signoutStage) {
 setInterval(() => { void syncNow(); }, 60_000);
 
 async function refresh() {
+  const version = ++refreshVersion;
   const projects: Project[] = await call("projects");
+  if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
+  sessionStorage.setItem("openboard.selectedProject", projectId);
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
   const [tasks, lanes, labels, modules, archived]: [Task[], Lane[], Named[], Named[], Task[]] = projectId
     ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("archived_tasks", args)])
     : [[], [], [], [], []];
+  if (version !== refreshVersion) return;
   const setArchive = async (task: Task, restore: boolean) => {
     if (editing) return;
     try {
@@ -222,7 +228,7 @@ async function refresh() {
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; void refresh(); } };
   const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
   $("project-setup").hidden = !current;
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
   const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
@@ -266,6 +272,7 @@ async function refresh() {
   $("board-view").setAttribute("aria-pressed", String(view === "board"));
   const task = tasks.find((t) => t.id === selectedTask);
   const links: Link[] = task && !editing ? await call("links", { id: task.id }) : [];
+  if (version !== refreshVersion) return;
   const changeLink = async (operation: "link_tasks" | "unlink_tasks", kind: string, target: string, reverse = false) => {
     if (!task || !current) return;
     try {
@@ -370,7 +377,9 @@ for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", 
 $("project-form").onsubmit = async (e) => {
   e.preventDefault();
   const name = $<HTMLInputElement>("project-name");
-  projectId = (await call("create_project", { name: name.value })).id;
+  const selection = projectSelectionVersion;
+  const created = await call("create_project", { name: name.value });
+  if (selection === projectSelectionVersion) projectId = created.id;
   name.value = "";
   await refresh();
   void syncNow();
@@ -388,4 +397,6 @@ $("export").onclick = async () => {
 };
 
 navigator.storage?.persist?.();
+if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
+window.addEventListener("online", () => { void syncNow(); });
 if (!signoutStage) refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));

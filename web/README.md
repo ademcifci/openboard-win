@@ -15,6 +15,9 @@ added or removed. Project lanes, labels and modules can be created, renamed and 
 are still in progress. Deleting a lane moves its tasks to a lane chosen by the user.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
+On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made
+offline sync when the connection returns. The local database is held by one tab at a time; another tab reports that
+the store is in use. Browser storage can be cleared by the browser or user, so keep a tested server backup.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another

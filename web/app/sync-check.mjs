@@ -18,6 +18,7 @@ const server = phpHost
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
 let browser;
+let a, b;
 function totp(base32) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   let bits = "";
@@ -38,8 +39,8 @@ try {
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
     : await chromium.launch({ channel: target, headless: true });
-  const a = await (await browser.newContext()).newPage();
-  const b = await (await browser.newContext()).newPage();
+  a = await (await browser.newContext()).newPage();
+  b = await (await browser.newContext()).newPage();
   if (phpHost) for (const page of [a, b]) await page.addInitScript(() => setInterval(() => document.querySelector("#sync-now")?.click(), 2000));
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
   await a.goto(origin);
@@ -140,10 +141,28 @@ try {
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();
+  await b.getByRole("button", { name: "Another project", exact: true }).waitFor();
   await b.getByRole("button", { name: "Synced project", exact: true }).click();
+  await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent === "Synced project" && button.getAttribute("aria-current") === "true"));
   await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   await b.reload();
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
+  await b.evaluate(() => navigator.serviceWorker.ready);
+  await b.waitForFunction(() => !!navigator.serviceWorker.controller);
+  if (await b.evaluate(async () => !!(await caches.match("/v1/devices")))) throw new Error("The offline cache must not contain API responses");
+  const secondTab = await b.context().newPage();
+  await secondTab.goto(origin);
+  await secondTab.locator("#status").getByText("The local store is in use", { exact: false }).waitFor({ timeout: 20000 });
+  await secondTab.close();
+  await b.context().setOffline(true);
+  await b.reload();
+  await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Created offline");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor();
+  await b.context().setOffline(false);
+  await b.getByRole("button", { name: "Sync now" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor({ timeout: 30000 });
   await b.route("**/v1/sync", (route) => route.abort());
   await b.getByRole("button", { name: "Sign out and remove local data" }).click();
   await b.getByText("Sign out failed; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
@@ -162,6 +181,13 @@ try {
   console.log(`PASS ${target}${phpHost ? " via PHP" : ""}: two browser stores sign in, sync in both directions and survive reload`);
 } catch (error) {
   console.error(error);
+  if (b && !b.isClosed()) console.error("Browser state:", await b.evaluate(() => ({
+    status: document.querySelector("#status")?.textContent,
+    sync: document.querySelector("#sync-status")?.textContent,
+    projects: document.querySelector("#projects")?.textContent,
+    tasks: document.querySelector("#tasks")?.textContent,
+    selected: sessionStorage.getItem("openboard.selectedProject"),
+  })));
   console.error("Server:", errors);
   process.exitCode = 1;
 } finally {

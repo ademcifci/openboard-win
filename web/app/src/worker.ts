@@ -1,6 +1,17 @@
 import init, { open, call, forget_local } from "../../core-wasm/pkg/openboard_core_wasm.js";
 
-const ready = init().then(() => open("openboard.sqlite"));
+const ready = init().then(async () => {
+  // A navigation can start the new worker before the old worker releases its OPFS handles.
+  // Retry only that lock error; another still-open tab eventually gets a clear error.
+  for (let attempt = 0; ; attempt++) {
+    try { await open("openboard.sqlite"); return; }
+    catch (error) {
+      if (!String(error).includes("NoModificationAllowedError")) throw error;
+      if (attempt >= 39) throw new Error("The local store is in use. Close other OpenBoard tabs and try again.");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+});
 let syncing: Promise<void> | undefined;
 let erasing = false;
 
