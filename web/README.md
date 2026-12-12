@@ -9,7 +9,8 @@ Use an HTTPS reverse proxy for access from another device. Pass `--web-root <dir
 a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
 API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
 its local store. Projects can be selected and tasks viewed by list or lane with a details panel. The task editor
-supports title, notes, lane, priority, type, due date, module and labels; other editing controls are still in progress.
+supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
+and tasks (`Ctrl+K` focuses it); other editing controls are still in progress.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another

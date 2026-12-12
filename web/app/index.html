@@ -22,6 +22,10 @@
 <main>
   <h1>OpenBoard</h1>
   <p id="status" role="status">Loading...</p>
+  <label for="search">Search projects and tasks</label>
+  <input id="search" type="search" autocomplete="off" aria-describedby="search-status">
+  <p id="search-status" role="status"></p>
+  <ul id="search-results" aria-label="Search results"></ul>
   <section aria-labelledby="sync-heading">
     <h2 id="sync-heading">Sync</h2>
     <p id="sync-status" role="status">Not signed in</p>

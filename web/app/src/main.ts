@@ -23,8 +23,42 @@ let selectedTask = "";
 let editing = false;
 type Project = { id: string; name: string; key: string };
 type Lane = { id: string; name: string };
-type Task = { id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
+let searchVersion = 0;
+
+async function search() {
+  const version = ++searchVersion;
+  const query = $<HTMLInputElement>("search").value.trim();
+  if (!query) { render([], $("search-results")); $("search-status").textContent = ""; return; }
+  try {
+    const [found, projects]: [{ projects: Project[]; tasks: Task[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
+    if (version !== searchVersion) return;
+    const open = (project: string, task = "") => {
+      if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
+      projectId = project; selectedTask = task;
+      $<HTMLInputElement>("search").value = "";
+      void search(); void refresh();
+    };
+    render([
+      ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
+      ...found.tasks.map((task) => html`<li><button type="button" @click=${() => open(task.project_id, task.id)}>${projects.find((p) => p.id === task.project_id)?.key}-${task.number} ${task.title}</button></li>`),
+    ], $("search-results"));
+    $("search-status").textContent = `${found.projects.length + found.tasks.length} results`;
+  } catch (error) {
+    if (version === searchVersion) $("search-status").textContent = `Search failed: ${(error as Error).message}`;
+  }
+}
+
+$<HTMLInputElement>("search").oninput = () => { void search(); };
+$<HTMLInputElement>("search").onkeydown = (event) => {
+  if (event.key === "Escape") { $<HTMLInputElement>("search").value = ""; void search(); }
+};
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault(); $<HTMLInputElement>("search").focus();
+  }
+});
 let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
 let socket: WebSocket | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -147,6 +181,7 @@ async function refresh() {
     <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
+  if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));

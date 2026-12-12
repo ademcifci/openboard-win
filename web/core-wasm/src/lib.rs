@@ -105,6 +105,11 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .map_err(err)?,
             )
         }
+        "search" => serde_json::to_string(
+            &store
+                .search(text(&args, "query")?.into(), 100)
+                .map_err(err)?,
+        ),
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())
