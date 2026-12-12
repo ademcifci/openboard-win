@@ -8,7 +8,7 @@ least 20 characters, or copy the generated secret printed on first startup. Keep
 Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
 a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
 API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
-its local store. Projects can be selected and tasks viewed by list or lane with a details panel. The task editor
+its local store. Projects can be selected and tasks viewed by list or lane with a details and history panel. The task editor
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, and blocks, relates and evidence links can be

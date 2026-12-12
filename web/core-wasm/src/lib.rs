@@ -191,6 +191,9 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .modules(text(&args, "project_id")?.into())
                 .map_err(err)?,
         ),
+        "task_history" => {
+            serde_json::to_string(&store.task_history(text(&args, "id")?.into()).map_err(err)?)
+        }
         "agent_update_task" => {
             let task = store
                 .tasks(text(&args, "project_id")?.into())

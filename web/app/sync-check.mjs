@@ -141,8 +141,10 @@ try {
   await b.getByRole("button", { name: "Save task" }).click();
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
-  await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed").waitFor();
-  await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed").waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed", { exact: true }).waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed", { exact: true }).waitFor();
+  await a.getByText("History", { exact: true }).click();
+  await a.locator("#task-history").getByText("Created in browser two", { exact: false }).waitFor();
   await a.getByText("Manage Synced project", { exact: true }).click();
   await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
   await a.getByRole("button", { name: "Edit project" }).click();
@@ -191,7 +193,7 @@ try {
   await b.keyboard.press("Control+k");
   await b.getByLabel("Search projects and tasks").fill("Shared notes");
   await b.locator("#search-results").getByRole("button", { name: /Changed elsewhere/ }).click();
-  await b.getByRole("complementary", { name: "Task details" }).getByText("Shared notes").waitFor();
+  await b.getByRole("complementary", { name: "Task details" }).getByText("Shared notes", { exact: true }).waitFor();
   await b.getByRole("button", { name: "Archive task" }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
   await b.getByText("Archived tasks", { exact: true }).click();

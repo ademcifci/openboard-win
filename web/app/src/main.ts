@@ -49,6 +49,7 @@ type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
+type TaskChange = { at: number; field: string; old_value: string; new_value: string };
 const propertyDrafts = new Map<string, string>();
 const propertyBaselines = new Map<string, string>();
 let searchVersion = 0;
@@ -490,7 +491,8 @@ async function refresh() {
   $("list-view").setAttribute("aria-pressed", String(view === "list"));
   $("board-view").setAttribute("aria-pressed", String(view === "board"));
   const task = tasks.find((t) => t.id === selectedTask);
-  const links: Link[] = task && !editing ? await call("links", { id: task.id }) : [];
+  const [links, history]: [Link[], TaskChange[]] = task && !editing
+    ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id })]) : [[], []];
   if (version !== refreshVersion) return;
   const changeLink = async (operation: "link_tasks" | "unlink_tasks", kind: string, target: string, reverse = false) => {
     if (!task || !current) return;
@@ -518,6 +520,13 @@ async function refresh() {
     <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
     <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <details id="task-history"><summary>History</summary>
+      ${history.length ? html`<ol>${history.map((change) => {
+        const when = new Date(change.at);
+        return html`<li>${Number.isFinite(when.getTime()) ? html`<time datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : "Unknown date"}
+          <strong>${change.field}</strong> ${change.old_value ? html`${change.old_value} → ` : null}${change.new_value}</li>`;
+      })}</ol>` : html`<p>No history yet.</p>`}
+    </details>
     <h3>Links</h3><ul>${links.map((link) => {
       const target = link.kind === "evidence" ? link.target_ref : link.display_id;
       const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : link.kind;
