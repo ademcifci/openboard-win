@@ -412,8 +412,22 @@ fn an_existing_large_store_backfill_can_be_paged_without_restamping() {
     let first_page: Value = serde_json::from_str(&first).unwrap();
     let receipt = first_page["through"].as_object().unwrap().values().next().unwrap().as_i64().unwrap();
     assert_eq!(receipt, 1, "supplemental cells must not advance the acknowledged prefix");
-    let pages = sync_via(&client, &server, &token, 1000);
+    let mut pages = 0;
+    let mut sent = 0;
+    client_sync_with(
+        &client,
+        "http://server.test",
+        &token,
+        |request| {
+            pages += 1;
+            sent += request.body.len();
+            Ok(handle_with(&server, NOW, &request, 1000))
+        },
+        1000,
+    )
+    .unwrap();
     assert!(pages > 1);
+    assert!(sent < note.len() * 55 * 5 / 2, "backfill repeatedly sent the same notes: {sent} bytes");
     let tasks = server.tasks(project.id).unwrap();
     assert_eq!(tasks.len(), 55);
     assert!(tasks.iter().all(|task| task.notes == note));
