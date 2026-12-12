@@ -1,7 +1,6 @@
 # OpenBoard sync protocol
 
-Two parts. Parts 1 to 3 describe what exists in the code today (protocol 1, over iroh). Part 4 is a **proposal** for
-an HTTP binding, for review before it is built. Nothing in part 4 exists yet.
+Protocol 2 runs over iroh and the HTTP binding. All participating devices and servers must use the same protocol.
 
 The code: change capture and merge are in `apply.rs`, `changes.rs` and `mod.rs`; the conversation (what each side
 says and checks) is in `exchange.rs`; the iroh transport, pairing and unpair are in `net.rs` (feature `sync-net`).
@@ -20,24 +19,30 @@ set is JSON that carries cells between stores; a transport only moves it.
 | cell | One column of one row, with its value and the stamp of its last write. A `present` pseudo cell per row marks the row's incarnation. |
 | order cell | `sort_order` of tasks and lanes is not a per-row cell. One cell per lane holds its task ids in order (`lane_tasks`), one per project its lane ids (`project_lanes`). Like any cell it is stamped when the edit happens, not when it is next sent; its ids are read from the live rows when a change set is made. |
 | tombstone | The stamp of a delete, per row. |
-| vector | `{device: highest counter this store has}`. It tells a peer what to send. |
+| vector | Original writer counters for conflict context, plus `@openboard-relay:<device>:<epoch>` counters recording the received prefix of each store's forwarding sequence. |
 
 Change set (all fields required; a value `v` is JSON null, number or string; `present` cells carry null):
 
 ```json
-{ "vector": {"<device>": 12},
+{ "vector": {"<device>": 12, "@openboard-relay:<sender>:<epoch>": 40},
+  "through": {"@openboard-relay:<sender>:<epoch>": 20},
   "cells": [{"t": "task", "r": "<row id; composite keys joined by |>", "c": "title", "v": "x",
-             "h": 123, "d": "<device>", "n": 7}],
+             "h": 123, "d": "<device>", "n": 7, "seen": {"<device>": 4}}],
   "orders": [{"t": "lane_tasks" | "project_lanes", "r": "<lane or project id>", "ids": ["..."],
               "h": 123, "d": "<device>", "n": 8}],
   "tombstones": [{"t": "task", "r": "<row id>", "h": 123, "d": "<device>", "n": 9}] }
 ```
 
-`h` is the HLC, `d` the device, `n` the counter. `vector` is the sender's vector.
+`h` is the HLC, `d` the device, `n` the counter. `vector` is the sender's vector. `through` records the prefix of
+the sender's forwarding sequence included in this page; supplemental row or order cells may come from after it.
+The optional per-cell `seen` map records which earlier stamps of that same cell the writer had incorporated. It
+distinguishes a sequential text edit from a concurrent one without treating unrelated device counters as proof.
 
-`changes_since(vector)` returns every cell, order cell and tombstone whose counter is above the given vector's counter
-for its device (a device missing from the vector counts as 0). Values are read from the live rows when the change set
-is made. `apply(change set)` merges it and returns a summary JSON (`cells_applied`, `cells_lost`, `rows_inserted`,
+Each store numbers its locally held cell and tombstone updates in a forwarding sequence, including updates it received
+from others. `changes_since(vector)` sends its current entries after the recipient's forwarding counter for this store.
+The original stamps still decide conflicts. When an old store upgrades, its existing entries are given forwarding
+numbers and its cached HTTP vector is cleared, allowing the data to be forwarded even if its origin is offline.
+Values are read from live rows. `apply(change set)` merges it and returns a summary JSON (`cells_applied`, `cells_lost`, `rows_inserted`,
 `rows_deleted`, `tombstones`, `skipped`, `orphans_removed`, `renumbered`, `rescued`, `conflicts`, `clashes`,
 `failed`). Applying is one SQLite transaction.
 
@@ -59,7 +64,7 @@ Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenB
 a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol
 number: a test (`synced_schema_is_pinned_to_the_protocol`) fails when they change, as a reminder to bump `PROTOCOL`.
 
-## 2. Protocol 1 over iroh (exists)
+## 2. Protocol 2 over iroh
 
 One iroh endpoint per store, keyed by a secret key kept in the OS credential store. Two ALPNs:
 
@@ -85,7 +90,7 @@ exceed `MAX_MESSAGE` cannot sync (a known shortcut; see the paging question in p
 One bidirectional stream. The dialing side opens it; both sides then behave the same, so each can send before the
 other has finished reading.
 
-1. Each side sends `{"protocol": 1, "vector": {...}}` (Hello) with its vector.
+1. Each side sends `{"protocol": 2, "vector": {...}}` (Hello) with its vector.
 2. Each side reads the other's first frame and checks it (below). On failure the session ends with an error.
 3. Each side sends the change set for the other's vector, and reads the other's change set, at the same time
    (otherwise two large sets could fill each other's stream windows and both wait).
@@ -98,7 +103,7 @@ The first frame is checked in this order, with these user-facing texts:
 | Check | Text |
 | --- | --- |
 | `{"unpair": true}` | `The other device has unpaired this one.` |
-| `protocol` missing or not 1 | `The other device speaks sync protocol {theirs}, this one speaks 1. Update OpenBoard on both PCs.` |
+| `protocol` missing or not 2 | `The other device speaks sync protocol {theirs}, this one speaks 2. Update OpenBoard on both PCs.` |
 | not JSON of the expected shape | `The other device sent something this version does not understand: {reason}` |
 
 Timeouts: 20 s to connect, 30 minutes for a whole session (a vanished peer ends sooner by the connection's idle
@@ -141,7 +146,7 @@ Names from a peer are stripped of control characters and cut to 64 characters; a
 
 ### Version policy today
 
-`PROTOCOL` is 1. A different number is refused by both sides with the update message above. The wire format has no
+`PROTOCOL` is 2. A different number is refused by both sides with the update message above. The wire format has no
 other negotiation.
 
 ### Rust version
@@ -231,13 +236,13 @@ server on the same schedule as iroh peers (after a local change, every 60 s, bac
 `POST /v1/sync`
 
 ```json
-{ "protocol": 1, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
+{ "protocol": 2, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
 ```
 
 reply:
 
 ```json
-{ "protocol": 1, "vector": {"<device>": 15}, "changes": { ...change set... } }
+{ "protocol": 2, "vector": {"<device>": 15}, "changes": { ...change set... } }
 ```
 
 The server (1) checks `protocol` and that `device` is the token's device, (2) computes
@@ -274,19 +279,19 @@ parents with children, and the vector must not claim counters the page did not c
 - (b) Change `apply` so an orphan's stamp is not kept, so a later page can bring the parent and the child again.
   This changes core behaviour and needs its own tests.
 
-*Decided (2026-12-11): neither; cut by stamp.* A page holds the oldest pending items by HLC across all devices, up
-to a size limit, and the reply's `vector` claims only the counters the page carried. HLC is causal: a device that
-received a parent stamps anything it makes afterwards with a later HLC, so a parent always comes in an earlier page
-than its children, wherever they were made. On one device counters and HLC rise together, so every page is a prefix
-per device and the vector stays honest. `apply` is unchanged. W2 tests it with a parent made on one device and its
-child on another, split across pages; if that finds a hole, the fallback is (b).
+*Protocol 2:* pages follow the sender's own forwarding sequence. A page receipt advances only after the whole
+page applies. Changes that cannot be built or safely resolved cause the transaction to fail, so a later item cannot
+hide them. A page can include supplemental cells for a new row, its parents and its current order; those extras do
+not advance the forwarding receipt. The cut also keeps cells with the same original stamp together. The limit counts
+items, not bytes; the server rejects request bodies over 8 MiB.
 
-*Built (`changes_page`, `PAGE` = 1000 items; found by the first test):* a cut by HLC alone can fall between the
-cells of one row made in one go (its `present` cell and its columns are consecutive counters of one device). A
-page with only some of them cannot build the row, so nothing is recorded and the next request asks for the same
-page again: no progress. The cut therefore moves up past any run of one device's consecutive counters inside one
-row, so a page may run a little over the limit. The limit counts items, not bytes; the server refuses a body over
-8 MiB (`413`). The parent and child test passes with this and `apply` unchanged, so fallback (b) is not needed.
+The old origin-counter vector could not distinguish observing a later change from receiving every earlier change.
+A forwarding counter is owned by the store that emits the page, not by the original writer; every accepted metadata
+change gets a new local forwarding number. This also lets an upgraded relay send its retained data while its original
+writer is offline. Opening a pre-protocol-2 store builds this sequence from the retained cells and tombstones and clears
+its cached HTTP server vector. No migration can reconstruct an update that no surviving peer still has.
+If forwarding metadata or a capture trigger is missing, reopening rebuilds the sequence under a new epoch so peers
+request it again; old conflict ancestry is discarded because it can no longer be trusted.
 
 ### 4.5 WebSocket as a notice only
 

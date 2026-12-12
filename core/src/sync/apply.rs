@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::V
 use serde::Serialize;
 
 use super::{
-    ChangeSet, ORDERS, Stamp, TABLES, Tomb, bump, cell_cols, in_tx, keys, own_device, require_enabled, stamp,
-    where_keys,
+    ChangeSet, ORDERS, RELAY_PREFIX, Stamp, TABLES, Tomb, bump, cell_cols, in_tx, keys, own_device, require_enabled,
+    stamp, where_keys,
 };
 use crate::db;
 use crate::error::CoreError;
@@ -28,6 +28,8 @@ struct Summary {
     /// Pins and links dropped because another with the same target and a lower id exists.
     clashes: Vec<String>,
     failed: Vec<String>,
+    #[serde(skip)]
+    incomplete: bool,
 }
 
 #[derive(Serialize)]
@@ -49,6 +51,21 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
     let set: ChangeSet =
         serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Not a change set: {e}")))?;
     require_enabled(conn)?;
+    if set
+        .cells
+        .iter()
+        .map(|c| &c.d)
+        .chain(set.orders.iter().map(|o| &o.d))
+        .chain(set.tombstones.iter().map(|t| &t.d))
+        .any(|d| d.starts_with(RELAY_PREFIX))
+    {
+        return Err(CoreError::invalid("The other PC sent a reserved sync device id."));
+    }
+    if set.through.as_ref().is_some_and(|v| {
+        v.iter().any(|(d, n)| !d.starts_with(RELAY_PREFIX) || *n < 0 || *n > set.vector.get(d).copied().unwrap_or(0))
+    }) {
+        return Err(CoreError::invalid("The sync page receipt exceeds the sender's known changes."));
+    }
     // Names go into SQL below, so a change set from another device must name only what this store has.
     let mut columns = Columns::new();
     for t in TABLES {
@@ -56,6 +73,9 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
     }
     let row_ok = |t: &str, r: &str| r.split('|').count() == keys(t).len();
     for c in &set.cells {
+        if c.seen.iter().any(|(device, counter)| device.starts_with(RELAY_PREFIX) || *counter < 0) {
+            return Err(CoreError::invalid("The other PC sent invalid cell history."));
+        }
         let known = columns.get(c.t.as_str()).is_some_and(|cols| cols.contains(&c.c));
         if !known || !row_ok(&c.t, &c.r) {
             return Err(CoreError::invalid(format!(
@@ -78,7 +98,11 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
             o.t
         )));
     }
-    if set.cells.is_empty() && set.orders.is_empty() && set.tombstones.is_empty() {
+    if set.cells.is_empty()
+        && set.orders.is_empty()
+        && set.tombstones.is_empty()
+        && set.through.as_ref().is_none_or(|v| v.is_empty())
+    {
         // Writing nothing keeps `PRAGMA data_version` still, so two settled peers do not wake each other for ever.
         return Ok(serde_json::to_string(&Summary::default()).expect("a summary serializes"));
     }
@@ -136,6 +160,7 @@ fn local_tombstone(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
 /// Gives every cell of a row a fresh stamp, so a row that peers deleted is sent whole and is newer than the tombstone.
 fn restamp(tx: &Connection, t: &str, r: &str) -> Result<(), CoreError> {
     bump(tx, 1)?;
+    tx.execute("INSERT INTO obsync_causal SELECT c.tbl, c.row_id, c.col, d.id, c.counter FROM obsync_cell c JOIN obsync_device d ON d.n = c.dev WHERE c.tbl = ?1 AND c.row_id = ?2 ON CONFLICT(tbl, row_id, col, device) DO UPDATE SET counter = max(counter, excluded.counter)", params![t, r])?;
     tx.execute(
         "UPDATE obsync_cell SET hlc = (SELECT hlc FROM obsync_self), dev = (SELECT dev FROM obsync_self),
             counter = (SELECT counter FROM obsync_self) WHERE tbl = ?1 AND row_id = ?2",
@@ -246,18 +271,24 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
         rows.entry((order, c.r.as_str())).or_default().push(c);
     }
     for ((_, r), cells) in rows {
-        apply_row(tx, &set.vector, r, &cells, &mut s, &mut touched)?;
+        apply_row(tx, r, &cells, &mut s, &mut touched)?;
     }
 
     for o in &set.orders {
         let table = if o.t == "lane_tasks" { "lane" } else { "project" };
         let exists: bool =
             tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"), [&o.r], |r| r.get(0))?;
-        if exists && cell_stamp(tx, &o.t, &o.r, "order")?.is_none_or(|mine| mine < (o.h, o.d.clone())) {
-            put_cell(tx, &o.t, &o.r, "order", o.h, &o.d, o.n)?;
+        if !exists && tomb_stamp(tx, table, &o.r)?.is_none() {
+            s.incomplete = true;
+        }
+        let mine = cell_stamp(tx, &o.t, &o.r, "order")?;
+        if exists && mine.as_ref().is_none_or(|mine| *mine <= (o.h, o.d.clone())) {
+            if mine.as_ref().is_none_or(|mine| *mine < (o.h, o.d.clone())) {
+                put_cell(tx, &o.t, &o.r, "order", o.h, &o.d, o.n)?;
+                s.cells_applied += 1;
+            }
             touched.winners.insert((o.t.clone(), o.r.clone()), o.ids.clone());
             if o.t == "lane_tasks" { &mut touched.lanes } else { &mut touched.projects }.insert(o.r.clone());
-            s.cells_applied += 1;
         }
     }
 
@@ -272,6 +303,35 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
             break;
         }
         for (child, row, parent) in bad {
+            let exists: bool =
+                tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {child} WHERE rowid = ?1)"), [row], |r| r.get(0))?;
+            if !exists {
+                continue;
+            }
+            let mut fk = tx.prepare(&format!("PRAGMA foreign_key_list({child})"))?;
+            let refs = fk
+                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut deleted_parent = false;
+            let mut unknown_parent = false;
+            for (_, column) in refs.into_iter().filter(|(table, _)| table == &parent) {
+                let id: Option<String> = tx
+                    .query_row(&format!("SELECT {column} FROM {child} WHERE rowid = ?1"), [row], |r| r.get(0))
+                    .optional()?
+                    .flatten();
+                if let Some(id) = id
+                    && !row_exists(tx, &parent, &id)?
+                {
+                    if tomb_stamp(tx, &parent, &id)?.is_some() {
+                        deleted_parent = true;
+                    } else {
+                        unknown_parent = true;
+                    }
+                }
+            }
+            if !deleted_parent || unknown_parent {
+                s.incomplete = true;
+            }
             s.orphans_removed += 1;
             if child == "task" && (parent == "cycle" || parent == "module") {
                 tx.execute(&format!("UPDATE task SET {parent}_id = NULL WHERE rowid = ?1"), [row])?;
@@ -286,6 +346,18 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
     }
     for project in &touched.projects {
         normalize(tx, "project_lanes", project, &touched)?;
+    }
+
+    if s.incomplete || !s.failed.is_empty() {
+        return Err(CoreError::invalid(format!(
+            "The sync page could not be applied safely (missing data: {}, removed orphans: {}, errors: {:?}). No changes from this page were saved. Sync the other PCs, then try again.",
+            s.incomplete, s.orphans_removed, s.failed
+        )));
+    }
+    if let Some(through) = &set.through {
+        for (device, counter) in through {
+            tx.execute("INSERT INTO obsync_seen VALUES (?1, ?2) ON CONFLICT(device) DO UPDATE SET counter = max(counter, excluded.counter)", params![device, counter])?;
+        }
     }
 
     // From here on the writes are this device's own, so they are captured and travel to the peers.
@@ -323,7 +395,6 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
 
 fn apply_row(
     tx: &Connection,
-    vector: &BTreeMap<String, i64>,
     r: &str,
     cells: &[&super::Cell],
     s: &mut Summary,
@@ -340,11 +411,19 @@ fn apply_row(
         }
     }
     let parts: Vec<&str> = r.split('|').collect();
-    let record = |c: &super::Cell| put_cell(tx, t, r, &c.c, c.h, &c.d, c.n);
+    let record = |c: &super::Cell| -> Result<(), CoreError> {
+        put_cell(tx, t, r, &c.c, c.h, &c.d, c.n)?;
+        tx.execute("DELETE FROM obsync_causal WHERE tbl = ?1 AND row_id = ?2 AND col = ?3", params![t, r, c.c])?;
+        for (device, counter) in &c.seen {
+            tx.execute("INSERT INTO obsync_causal VALUES (?1, ?2, ?3, ?4, ?5)", params![t, r, c.c, device, counter])?;
+        }
+        Ok(())
+    };
 
     if !row_exists(tx, t, r)? {
         if present.is_none() {
             s.skipped += 1;
+            s.incomplete = true;
             return Ok(());
         }
         let mut values: BTreeMap<&str, Value> = BTreeMap::new();
@@ -433,7 +512,7 @@ fn apply_row(
                         |row| row.get(0),
                     )
                     .unwrap_or(i64::MAX);
-                vector.get(d).is_some_and(|v| *v >= counter)
+                c.seen.get(d).is_some_and(|v| *v >= counter)
             });
             if let (Value::Text(local), false) = (&old, seen) {
                 touched.conflicts.push((r.to_string(), c.c.clone(), local.clone()));
