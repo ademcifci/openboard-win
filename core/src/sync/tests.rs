@@ -513,6 +513,110 @@ fn disconnected_agents_can_both_claim_the_same_task() {
 }
 
 #[test]
+fn concurrent_claims_keep_the_owner_and_key_together() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    p.a.release_task(id.clone(), None, None).unwrap();
+    converge(&p.a, &p.b, "released claim");
+    let other = p.b.claim_task(id.clone(), "codex".into(), None, false).unwrap();
+    tick();
+    let resumed = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "concurrent claims");
+    let seen = db::task(&p.a.connection(), &id).unwrap();
+    assert!(
+        (seen.agent == other.agent && seen.agent_claim == other.agent_claim)
+            || (seen.agent == resumed.agent && seen.agent_claim == resumed.agent_claim),
+        "claim owner and key came from different claims"
+    );
+}
+
+#[test]
+fn concurrent_release_and_takeover_keep_claim_fields_together() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let first = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    converge(&p.a, &p.b, "initial claim");
+    let other = p.b.claim_task(id.clone(), "codex".into(), None, true).unwrap();
+    tick();
+    let released = p.a.release_task(id.clone(), Some("claude".into()), Some(first.agent_claim)).unwrap();
+    converge(&p.a, &p.b, "concurrent release and takeover");
+    let seen = db::task(&p.a.connection(), &id).unwrap();
+    let fields = |t: &crate::TaskItem| (t.agent.clone(), t.agent_session, t.agent_claim.clone());
+    assert!(fields(&seen) == fields(&released) || fields(&seen) == fields(&other));
+}
+
+#[test]
+fn claim_fields_have_one_stamp_and_travel_in_one_page() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
+    let conn = p.a.connection();
+    let stamps: Vec<(i64, i64, i64)> = conn
+        .prepare(
+            "SELECT hlc, dev, counter FROM obsync_cell WHERE tbl = 'task' AND row_id = ?1 \
+                  AND col IN ('agent', 'agent_session', 'agent_claim') ORDER BY counter",
+        )
+        .unwrap()
+        .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stamps.len(), 3);
+    assert!(
+        stamps.windows(2).all(|pair| pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1 && pair[0].2 + 1 == pair[1].2)
+    );
+    let before_claim = serde_json::json!({ "a": stamps[0].2 - 1 }).to_string();
+    let (json, _) = super::changes::changes_page(&conn, &before_claim, 1).unwrap();
+    let page: super::ChangeSet = serde_json::from_str(&json).unwrap();
+    let claim_cells = page
+        .cells
+        .iter()
+        .filter(|cell| {
+            cell.t == "task" && cell.r == id && ["agent", "agent_session", "agent_claim"].contains(&cell.c.as_str())
+        })
+        .count();
+    assert_eq!(claim_cells, 3, "claim was split across pages");
+}
+
+#[test]
+fn changed_capture_rules_replace_triggers_on_existing_stores() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let s = open(&path);
+    seed(&s);
+    s.sync_enable("x".into()).unwrap();
+    let conn = s.connection();
+    conn.execute_batch(
+        "DROP TRIGGER obsync_task_u_claim; \
+        DELETE FROM obsync_cell WHERE tbl = 'task' AND col = 'agent_claim' AND row_id = (SELECT id FROM task LIMIT 1); \
+        UPDATE obsync_self SET stamp = (SELECT group_concat(type || name || sql, char(10)) FROM \
+            (SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') ORDER BY name))",
+    )
+    .unwrap();
+    drop(conn);
+    drop(s);
+    let reopened = open(&path);
+    assert_eq!(
+        count(&reopened, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'obsync_task_u_claim'"),
+        1
+    );
+    assert_eq!(
+        count(
+            &reopened,
+            "SELECT count(*) FROM task t WHERE NOT EXISTS (SELECT 1 FROM obsync_cell c \
+        WHERE c.tbl = 'task' AND c.row_id = t.id AND c.col IN ('agent', 'agent_session', 'agent_claim') \
+        GROUP BY c.row_id HAVING count(*) = 3 AND min(c.hlc) = max(c.hlc) AND min(c.dev) = max(c.dev) \
+        AND max(c.counter) - min(c.counter) = 2)"
+        ),
+        0
+    );
+    let before = count(&reopened, "SELECT counter FROM obsync_self");
+    super::install(&reopened.connection()).unwrap();
+    assert_eq!(count(&reopened, "SELECT counter FROM obsync_self"), before, "valid groups must not be restamped");
+}
+
+#[test]
 fn concurrent_finish_and_claim_ends_the_claim() {
     let p = pair();
     let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();

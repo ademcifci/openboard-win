@@ -8,7 +8,8 @@ says and checks) is in `exchange.rs`; the iroh transport, pairing and unpair are
 ## 1. The change model
 
 Sync is off until `enable`. Once on, triggers record one **cell** per (table, row, column) in `obsync_cell`. A change
-set is JSON that carries cells between stores; a transport only moves it.
+set is JSON that carries cells between stores; a transport only moves it. The three agent claim fields are
+stamped together, including unchanged fields, so a merged claim keeps its agent, session and key together.
 
 | Term | Meaning |
 | --- | --- |
@@ -48,7 +49,7 @@ Values are read from live rows. `apply(change set)` merges it and returns a summ
 
 Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 
-1. Per cell, the higher stamp wins.
+1. Per cell, the higher stamp wins. A claim's agent, session and key share a stamp and travel together.
 2. An order cell wins whole; ids it does not name go last.
 3. A row re-created after a delete beats the tombstone.
 4. A delete beats edits to the row, and cascades are captured.
