@@ -41,7 +41,6 @@ try {
     : await chromium.launch({ channel: target, headless: true });
   a = await (await browser.newContext()).newPage();
   b = await (await browser.newContext()).newPage();
-  if (phpHost) for (const page of [a, b]) await page.addInitScript(() => setInterval(() => document.querySelector("#sync-now")?.click(), 2000));
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
   await a.goto(origin);
   await a.getByLabel("Setup secret or sign-in code").fill(secret);

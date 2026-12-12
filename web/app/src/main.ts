@@ -222,7 +222,17 @@ if (signoutStage) {
   $("sync-signout").textContent = "Retry sign out";
   if (signoutStage === "manual") $("sync-signout").hidden = true;
 } else if (syncToken && window.isSecureContext) { void syncNow(); void connectNotices(); }
-setInterval(() => { void syncNow(); }, 60_000);
+// Shared hosts generally cannot keep a WebSocket open. Poll while the page is
+// visible so their peers receive updates promptly; a connected socket handles
+// notices itself, and hidden pages catch up when they become visible again.
+let pollTick = 0;
+setInterval(() => {
+  pollTick++;
+  if (document.visibilityState === "visible" && (socket?.readyState !== WebSocket.OPEN || pollTick % 12 === 0)) void syncNow();
+}, 5_000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void syncNow();
+});
 
 async function refresh() {
   const version = ++refreshVersion;
