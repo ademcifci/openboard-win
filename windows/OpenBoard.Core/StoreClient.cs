@@ -794,6 +794,41 @@ public static class StoreClient
         WithOne(new System.Text.Json.Nodes.JsonObject { ["relay"] = relay, ["local_only"] = localOnly }.ToJsonString(), jsonUtf8 => DeserializeSync(
             Invoke(storePath, path => NativeMethods.openboard_sync_settings(path, jsonUtf8)), StoreJsonContext.Default.SyncStatus));
 
+    // An HTTP sync server (the core's sync-http-client feature). Claim, login, devices, remove, rotate and forget call
+    // the server: call them off the UI thread. Code needs no network.
+
+    /// <summary>Claims the server with its setup secret (once); returns the first sign-in code.</summary>
+    public static SyncServerCode SyncServerClaim(string storePath, string url, string secret) =>
+        SyncServerSignIn(storePath, url, secret: secret, code: null, NativeMethods.openboard_sync_server_claim, StoreJsonContext.Default.SyncServerCode);
+
+    /// <summary>Signs in to the server with a code from the PC that claimed it.</summary>
+    public static SyncStatus SyncServerLogin(string storePath, string url, string code) =>
+        SyncServerSignIn(storePath, url, secret: null, code: code, NativeMethods.openboard_sync_server_login, StoreJsonContext.Default.SyncStatus);
+
+    public static SyncServerCode SyncServerCode(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_server_code), StoreJsonContext.Default.SyncServerCode);
+
+    public static SyncServerDevices SyncServerDevices(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_server_devices), StoreJsonContext.Default.SyncServerDevices);
+
+    /// <summary>Signs a device out of the server; returns the remaining devices.</summary>
+    public static SyncServerDevices SyncServerRemove(string storePath, string device) =>
+        WithOne(device, deviceUtf8 => DeserializeSync(
+            Invoke(storePath, path => NativeMethods.openboard_sync_server_remove(path, deviceUtf8)), StoreJsonContext.Default.SyncServerDevices));
+
+    /// <summary>A new code seed.</summary>
+    public static SyncServerCode SyncServerRotate(string storePath) =>
+        DeserializeSync(InvokeRead(storePath, NativeMethods.openboard_sync_server_rotate), StoreJsonContext.Default.SyncServerCode);
+
+    /// <summary>Signs this PC out of the server and forgets it.</summary>
+    public static SyncStatus SyncServerForget(string storePath) =>
+        DeserializeSync(Invoke(storePath, NativeMethods.openboard_sync_server_forget), StoreJsonContext.Default.SyncStatus);
+
+    private static T SyncServerSignIn<T>(string storePath, string url, string? secret, string? code, Func<nint, nint, nint> native,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : new() =>
+        WithOne(new System.Text.Json.Nodes.JsonObject { ["url"] = url, ["secret"] = secret ?? "", ["code"] = code ?? "" }.ToJsonString(), jsonUtf8 => DeserializeSync(
+            Invoke(storePath, path => native(path, jsonUtf8)), info));
+
     private static T DeserializeSync<T>(string json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : new()
     {
         ThrowIfError(json);
