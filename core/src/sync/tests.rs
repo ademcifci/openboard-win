@@ -1086,3 +1086,136 @@ fn pages_bring_a_parent_made_on_one_device_before_its_child_made_on_another() {
     assert_eq!(dump(&c), dump(&a));
     assert_eq!(pull(&a, &c, 4), 1); // nothing left
 }
+
+// Pending pagination regressions: these tests document failures on main; no fix is included yet.
+#[test]
+fn paged_move_does_not_repeat_a_losing_order() {
+    let p = pair();
+    let id = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    p.a.set_task_status(id, TaskStatus::Doing).unwrap();
+    for _ in 0..20 {
+        let before = p.b.sync_vector().unwrap();
+        let (json, more) = super::changes::changes_page(&p.a.connection(), &before, 1).unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+        assert_eq!(summary["skipped"], 0);
+        assert_eq!(summary["failed"].as_array().unwrap().len(), 0);
+        if !more {
+            converge(&p.a, &p.b, "paged move");
+            return;
+        }
+        assert_ne!(before, p.b.sync_vector().unwrap(), "paging stalled on an ordinary move");
+    }
+    panic!("paging did not finish");
+}
+
+#[test]
+fn skipped_cells_do_not_advance_the_received_counter() {
+    let p = pair();
+    let json = serde_json::json!({ "vector": {}, "cells": [
+        { "t": "task", "r": "missing", "c": "title", "v": "x", "h": 1, "d": "remote", "n": 50 }
+    ], "orders": [], "tombstones": [] })
+    .to_string();
+    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+    assert_eq!(summary["skipped"], 1);
+    let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
+    assert!(vector.get("remote").is_none());
+}
+
+#[test]
+fn a_skipped_cell_is_not_acknowledged_by_a_later_accepted_cell() {
+    let p = pair();
+    let id = p.b.tasks(first_project(&p.b)).unwrap()[0].id.clone();
+    let h: i64 = p.b.connection().query_row("SELECT hlc FROM obsync_self", [], |row| row.get(0)).unwrap();
+    let json = serde_json::json!({ "vector": {}, "cells": [
+        { "t": "task", "r": "missing", "c": "title", "v": "x", "h": h + 1, "d": "remote", "n": 50 },
+        { "t": "task", "r": id, "c": "title", "v": "accepted", "h": h + 2, "d": "remote", "n": 51 }
+    ], "orders": [], "tombstones": [] })
+    .to_string();
+    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+    assert_eq!(summary["skipped"], 1);
+    let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
+    assert!(vector.get("remote").is_none(), "a later accepted cell acknowledged the skipped one: {vector}");
+}
+
+#[test]
+fn obsolete_cells_behind_a_tombstone_are_acknowledged() {
+    let p = pair();
+    let mut task = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
+    task.title = "older edit".into();
+    p.a.update_task(task.clone()).unwrap();
+    tick();
+    p.b.delete_task(task.id).unwrap();
+    let before = p.b.sync_vector().unwrap();
+    let json = p.a.sync_changes_since(before.clone()).unwrap();
+    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+    assert!(summary["skipped"].as_u64().unwrap() > 0, "{summary}");
+    assert_ne!(before, p.b.sync_vector().unwrap(), "obsolete cells should not be retried forever: {summary}");
+}
+
+#[test]
+fn a_missing_history_parent_does_not_advance_the_received_counter() {
+    let p = pair();
+    let fields = [
+        ("present", serde_json::Value::Null),
+        ("task_id", serde_json::json!("missing")),
+        ("at", serde_json::json!(1)),
+        ("field", serde_json::json!("title")),
+        ("old_value", serde_json::json!("old")),
+        ("new_value", serde_json::json!("new")),
+    ];
+    let cells: Vec<_> = fields
+        .into_iter()
+        .enumerate()
+        .map(|(i, (c, v))| {
+            serde_json::json!({
+                "t": "task_change", "r": "remote-history", "c": c, "v": v,
+                "h": 900000000000000000_i64, "d": "remote", "n": i + 1
+            })
+        })
+        .collect();
+    let json = serde_json::json!({ "vector": {}, "cells": cells, "orders": [], "tombstones": [] }).to_string();
+    let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+    assert_eq!(summary["orphans_removed"], 1, "{summary}");
+    let vector: serde_json::Value = serde_json::from_str(&p.b.sync_vector().unwrap()).unwrap();
+    assert!(vector.get("remote").is_none(), "an orphan with a missing parent was acknowledged: {vector}");
+}
+
+#[test]
+fn one_default_size_paged_move_completes() {
+    let p = pair();
+    let mut task = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
+    let moved = task.id.clone();
+    {
+        let conn = p.a.connection();
+        let tx = conn.unchecked_transaction().unwrap();
+        for n in 0..1000 {
+            task.id = format!("padding-{n:04}");
+            task.number = 10000 + n;
+            task.sort_order = 100 + n;
+            db::upsert_task(&tx, &task).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    converge(&p.a, &p.b, "seed page boundary");
+    {
+        let conn = p.a.connection();
+        let tx = conn.unchecked_transaction().unwrap();
+        for n in 0..998 {
+            tx.execute("UPDATE task SET title = 'edited' WHERE id = ?1", [format!("padding-{n:04}")]).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    p.a.set_task_status(moved, TaskStatus::Doing).unwrap();
+    for _ in 0..20 {
+        let before = p.b.sync_vector().unwrap();
+        let (json, more) = super::changes::changes_page(&p.a.connection(), &before, 1000).unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&p.b.sync_apply(json).unwrap()).unwrap();
+        assert_eq!(summary["skipped"], 0, "{summary}");
+        assert_eq!(summary["failed"].as_array().unwrap().len(), 0, "{summary}");
+        if !more {
+            return;
+        }
+        assert_ne!(before, p.b.sync_vector().unwrap(), "default-size paging stalled");
+    }
+    panic!("default-size paging did not finish");
+}
