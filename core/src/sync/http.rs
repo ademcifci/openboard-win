@@ -490,51 +490,86 @@ pub fn client_sync(
     client_sync_with(store, server, token, send, PAGE)
 }
 
-pub(crate) fn client_sync_with(
-    store: &ProjectStore,
-    server: &str,
-    token: &str,
-    mut send: impl FnMut(Request) -> Result<Response, CoreError>,
-    page: usize,
-) -> Result<(), CoreError> {
-    let (device, mut theirs) = {
+/// One HTTP sync exchange, split into request and response steps for asynchronous transports such as fetch.
+/// A request must be accepted before the next is made; a failed transport can discard the session and retry safely.
+pub struct ClientSync {
+    server: String,
+    token: String,
+    device: String,
+    theirs: String,
+    page_limit: usize,
+    rounds: usize,
+    pending: Option<(bool, (String, i64))>,
+}
+
+impl ClientSync {
+    pub fn new(store: &ProjectStore, server: &str, token: &str) -> Result<Self, CoreError> {
+        Self::with_page(store, server, token, PAGE)
+    }
+
+    fn with_page(store: &ProjectStore, server: &str, token: &str, page: usize) -> Result<Self, CoreError> {
         let conn = store.connection();
         require_enabled(&conn)?;
         ensure(&conn)?;
         let theirs = conn
             .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
             .optional()?;
-        (own_device(&conn)?.unwrap_or_default(), theirs.unwrap_or_else(|| "{}".to_string()))
-    };
-    let mut page_limit = page.max(1);
-    for _ in 0..MAX_ROUNDS {
+        Ok(Self {
+            server: server.into(),
+            token: token.into(),
+            device: own_device(&conn)?.unwrap_or_default(),
+            theirs: theirs.unwrap_or_else(|| "{}".to_string()),
+            page_limit: page.max(1),
+            rounds: 0,
+            pending: None,
+        })
+    }
+
+    pub fn next_request(&mut self, store: &ProjectStore) -> Result<Request, CoreError> {
+        if self.pending.is_some() {
+            return Err(CoreError::invalid("A sync request is already in flight."));
+        }
+        if self.rounds >= MAX_ROUNDS {
+            return Err(CoreError::invalid("The server did not finish taking the changes. Try again later."));
+        }
         let (body, more, sent_clock) = loop {
             let conn = store.connection();
             let sent_clock: (String, i64) =
                 conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let (changes, more) = changes_page(&conn, &theirs, page_limit)?;
+            let (changes, more) = changes_page(&conn, &self.theirs, self.page_limit)?;
             let mine = vector(&conn)?;
-            let body =
-                format!(r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#, json!(device));
+            let body = format!(
+                r#"{{"protocol":{PROTOCOL},"device":{},"vector":{mine},"changes":{changes}}}"#,
+                json!(self.device)
+            );
             if body.len() <= MAX_BODY {
                 break (body, more, sent_clock);
             }
-            if page_limit == 1 {
+            if self.page_limit == 1 {
                 return Err(CoreError::invalid(
                     "A sync change is too large for the server. Reduce its size and try again.",
                 ));
             }
-            page_limit = (page_limit / 2).max(1);
+            self.page_limit = (self.page_limit / 2).max(1);
         };
-        let sent = Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(token.into()), body };
-        let r = send(sent)?;
-        if r.status != 200 {
-            let message = serde_json::from_str::<Value>(&r.body)
+        self.rounds += 1;
+        self.pending = Some((more, sent_clock));
+        Ok(Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(self.token.clone()), body })
+    }
+
+    /// Applies a response and returns true when both sides are caught up.
+    pub fn accept(&mut self, store: &ProjectStore, response: Response) -> Result<bool, CoreError> {
+        let (more, sent_clock) =
+            self.pending.take().ok_or_else(|| CoreError::invalid("There is no sync request in flight."))?;
+        if response.status != 200 {
+            let message = serde_json::from_str::<Value>(&response.body)
                 .ok()
                 .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
-            return Err(CoreError::invalid(message.unwrap_or_else(|| format!("The server answered {}.", r.status))));
+            return Err(CoreError::invalid(
+                message.unwrap_or_else(|| format!("The server answered {}.", response.status)),
+            ));
         }
-        let reply: Reply = serde_json::from_str(&r.body).map_err(|e| {
+        let reply: Reply = serde_json::from_str(&response.body).map_err(|e| {
             CoreError::invalid(format!("The server sent something this version does not understand: {e}"))
         })?;
         if reply.protocol != PROTOCOL {
@@ -545,23 +580,48 @@ pub(crate) fn client_sync_with(
         }
         let conn = store.connection();
         apply(&conn, &serde_json::to_string(&reply.changes).expect("a change set serializes"))?;
-        theirs = json!(reply.vector).to_string();
+        self.theirs = json!(reply.vector).to_string();
         conn.execute(
             "INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)",
-            params![server, theirs],
+            params![self.server, self.theirs],
         )?;
         let current_clock: (String, i64) =
             conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if !more && !reply.more && current_clock == sent_clock {
+        Ok(!more && !reply.more && current_clock == sent_clock)
+    }
+}
+
+pub(crate) fn client_sync_with(
+    store: &ProjectStore,
+    server: &str,
+    token: &str,
+    mut send: impl FnMut(Request) -> Result<Response, CoreError>,
+    page: usize,
+) -> Result<(), CoreError> {
+    let mut session = ClientSync::with_page(store, server, token, page)?;
+    loop {
+        let request = session.next_request(store)?;
+        let response = send(request)?;
+        if session.accept(store, response)? {
             return Ok(());
         }
     }
-    Err(CoreError::invalid("The server did not finish taking the changes. Try again later."))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asynchronous_client_requires_one_response_per_request() {
+        let (store, _files) = super::super::tests::peer("async-client");
+        let mut session = ClientSync::new(&store, "server", "token").unwrap();
+        assert!(session.accept(&store, Response { status: 200, body: "{}".into() }).is_err());
+        session.next_request(&store).unwrap();
+        assert!(session.next_request(&store).is_err());
+        assert!(session.accept(&store, Response { status: 401, body: "{}".into() }).is_err());
+        assert!(session.next_request(&store).is_ok());
+    }
 
     #[test]
     fn rfc_6238_sha1_vectors() {
