@@ -1,7 +1,8 @@
 # Shared-hosting adapter (work in progress)
 
 `sync.php` forwards the HTTP sync protocol to a local OpenBoard executable. It does not hold a WebSocket open;
-the browser falls back to a 60-second poll and also offers **Sync now**. All clients and the server must speak the
+the browser polls every five seconds while the page is visible and also offers **Sync now**. Hidden pages catch up
+when shown again. All clients and the server must speak the
 same sync protocol version.
 
 This has been exercised with PHP 8.2 and a temporary store on Windows. It has **not** been certified on a particular
@@ -53,8 +54,9 @@ For local testing only, set `OPENBOARD_ALLOW_INSECURE_LOOPBACK=1`, the three con
 exception accepts only loopback requests to a loopback server name; never enable it in production.
 
 Local tests from `web/app/`: `node php-adapter-check.mjs`, and `OPENBOARD_TEST_HOST=php npm run sync-check` (PowerShell:
-`$env:OPENBOARD_TEST_HOST='php'; npm.cmd run sync-check`). The browser test clicks **Sync now** periodically to avoid
-waiting for the shared host's 60-second poll. Set `OPENBOARD_TEST_BROWSER` to `chrome`, `msedge` or `firefox`.
+`$env:OPENBOARD_TEST_HOST='php'; npm.cmd run sync-check`). The browser test uses the application's normal polling and
+manually syncs for targeted checks.
+Set `OPENBOARD_TEST_BROWSER` to `chrome`, `msedge` or `firefox`.
 
 For the slower 5,000-task local test, build the normal debug server and `cargo build --release --features sync-http
 --example php_scale_check` in `core/`, then run `npm run php-scale-check`. A Windows local run completed in 183
