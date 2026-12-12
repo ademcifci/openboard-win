@@ -283,7 +283,8 @@ parents with children, and the vector must not claim counters the page did not c
 *Protocol 2:* pages follow the sender's own forwarding sequence. A page receipt advances only after the whole
 page applies. Changes that cannot be built or safely resolved cause the transaction to fail, so a later item cannot
 hide them. A page can include supplemental cells for a new row, its parents and its current order; those extras do
-not advance the forwarding receipt. The cut also keeps cells with the same original stamp together. The limit counts
+not advance the forwarding receipt. Cells in the same row with the same original stamp travel together; supplemental
+group members do not advance the receipt. Unrelated rows can share a backfill stamp without forming one giant page. The limit counts
 items, but both client requests and server responses shrink their pages to fit 8 MiB. A single change or indivisible
 group that cannot fit is rejected with `413`; neither side silently advances past it.
 

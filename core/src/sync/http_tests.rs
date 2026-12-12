@@ -392,6 +392,34 @@ fn large_notes_fit_under_the_http_response_limit() {
 }
 
 #[test]
+fn an_existing_large_store_backfill_can_be_paged_without_restamping() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    let client = open(&path);
+    let project = client.create_project("Existing data".into()).unwrap();
+    let lane = client.lanes(project.id.clone()).unwrap()[0].id.clone();
+    let note = "x".repeat(256 * 1024);
+    for n in 0..55 {
+        let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
+        client.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+    }
+    client.sync_enable("backfill".into()).unwrap();
+    let (server, _server_files) = server();
+    let token = claimed(&server, "backfill");
+    let (first, more) = super::changes::changes_page(&client.connection(), &server.sync_vector().unwrap(), 1).unwrap();
+    assert!(more, "unrelated rows sharing a backfill stamp must not become one indivisible page");
+    assert!(first.len() < 8 * 1024 * 1024);
+    let first_page: Value = serde_json::from_str(&first).unwrap();
+    let receipt = first_page["through"].as_object().unwrap().values().next().unwrap().as_i64().unwrap();
+    assert_eq!(receipt, 1, "supplemental cells must not advance the acknowledged prefix");
+    let pages = sync_via(&client, &server, &token, 1000);
+    assert!(pages > 1);
+    let tasks = server.tasks(project.id).unwrap();
+    assert_eq!(tasks.len(), 55);
+    assert!(tasks.iter().all(|task| task.notes == note));
+}
+
+#[test]
 fn a_local_edit_during_a_request_is_sent_before_sync_returns() {
     let (server, _fs) = server();
     let (client, _fc) = peer("in-flight");

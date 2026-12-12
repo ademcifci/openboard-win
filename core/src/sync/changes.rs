@@ -77,30 +77,17 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
             Ok((Tomb { t: r.get(0)?, r: r.get(1)?, h: r.get(2)?, d: r.get(3)?, n: r.get(4)? }, r.get(5)?))
         })?
         .collect::<Result<_, _>>()?;
-    let mut all: Vec<_> = found
-        .iter()
-        .map(|f| (f.6, f.3, f.4.clone(), f.5))
-        .chain(tombs.iter().map(|(t, seq)| (*seq, t.h, t.d.clone(), t.n)))
-        .collect();
+    let mut all: Vec<_> = found.iter().map(|f| f.6).chain(tombs.iter().map(|(_, seq)| *seq)).collect();
     all.sort();
-    let mut end = limit.max(1).min(all.len());
-    loop {
-        let stamps: BTreeSet<_> = all[..end].iter().map(|x| (x.1, x.2.clone())).collect();
-        let required = all
-            .iter()
-            .enumerate()
-            .filter(|(_, x)| stamps.contains(&(x.1, x.2.clone())))
-            .map(|(i, _)| i + 1)
-            .max()
-            .unwrap_or(end);
-        if required <= end {
-            break;
-        }
-        end = required;
-    }
+    let end = limit.max(1).min(all.len());
     let cut = end < all.len();
     if end > 0 {
-        let top = all[end - 1].0;
+        let top = all[end - 1];
+        // A stamp groups cells within a row (not every unrelated row sharing a backfill clock).
+        // Include the rest of a group as supplemental cells without acknowledging their later
+        // relay sequence numbers, just as we do for a new row and its parents below.
+        let groups: BTreeSet<_> =
+            found.iter().filter(|f| f.6 <= top).map(|f| (f.0.clone(), f.1.clone(), f.3, f.4.clone())).collect();
         let presents: BTreeSet<_> =
             found.iter().filter(|f| f.2 == "present").map(|f| (f.0.clone(), f.1.clone())).collect();
         let mut created: BTreeSet<_> = found
@@ -173,6 +160,7 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
         set.through = Some(BTreeMap::from([(relay, top)]));
         found.retain(|f| {
             f.6 <= top
+                || groups.contains(&(f.0.clone(), f.1.clone(), f.3, f.4.clone()))
                 || created.contains(&(f.0.clone(), f.1.clone()))
                 || extra_orders.contains(&(f.0.clone(), f.1.clone()))
         });
