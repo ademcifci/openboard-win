@@ -65,6 +65,7 @@ async function search() {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
       projectSelectionVersion++; projectId = project; selectedTask = task;
       $("task-detail").hidden = true;
+      $("project-setup").hidden = true;
       $<HTMLInputElement>("search").value = "";
       void search(); void refresh();
     };
@@ -311,6 +312,23 @@ async function refresh() {
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
+    if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      const button = event.currentTarget as HTMLButtonElement;
+      const section = button.closest<HTMLElement>("#board section");
+      const buttons = Array.from((section ?? $("tasks")).querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+      const position = buttons.indexOf(button);
+      let target: HTMLButtonElement | undefined;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        target = buttons[position + (event.key === "ArrowDown" ? 1 : -1)];
+      } else if (section) {
+        const sections = Array.from($("board").querySelectorAll<HTMLElement>("section"));
+        const adjacent = sections[sections.indexOf(section) + (event.key === "ArrowRight" ? 1 : -1)];
+        const candidates = adjacent && Array.from(adjacent.querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+        if (candidates?.length) target = candidates[Math.min(position, candidates.length - 1)];
+      }
+      if (target) { event.preventDefault(); target.focus(); }
+      return;
+    }
     if (event.key === "F2" && !event.ctrlKey) {
       event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
       editTask(task, current, lanes, labels, modules);
@@ -337,7 +355,7 @@ async function refresh() {
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
   render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; void refresh(); } }}>${p.name}</button>
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${p.name}</button>
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>Up</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>Down</button></li>`), $("projects"));
   const setProjectArchived = async (project: Project, archived: boolean) => {
@@ -566,7 +584,7 @@ $("project-form").onsubmit = async (e) => {
   await whileSubmitting(form, async () => {
     try {
       const created = await call("create_project", { name: value });
-      if (selection === projectSelectionVersion) projectId = created.id;
+      if (selection === projectSelectionVersion && !editing) { projectId = created.id; $("task-detail").hidden = true; $("project-setup").hidden = true; }
       name.value = "";
       await refresh(); void syncNow();
     } catch (error) { $("project-create-error").textContent = `Could not create project: ${(error as Error).message}`; }

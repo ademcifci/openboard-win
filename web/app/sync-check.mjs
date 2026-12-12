@@ -214,6 +214,13 @@ try {
   if (!(await focusedCard.evaluate((button) => document.activeElement === button))) throw new Error("Keyboard lane move lost focus");
   await a.keyboard.press("Control+]");
   await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor();
+  const arrow = await focusedCard.evaluate((button) => {
+    const buttons = [...button.closest("section").querySelectorAll("button[data-task-id]")];
+    return buttons.indexOf(button) === 0 ? "ArrowDown" : "ArrowUp";
+  });
+  await a.keyboard.press(arrow);
+  if (!(await a.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Changed elsewhere/ }).evaluate((button) => document.activeElement === button))) throw new Error("Arrow key did not move focus between task cards");
+  await focusedCard.focus();
   await a.keyboard.press("F2");
   await a.locator("#task-detail").getByLabel("Title", { exact: true }).waitFor();
   if (!(await a.locator("#task-detail").getByLabel("Title", { exact: true }).evaluate((input) => document.activeElement === input))) throw new Error("F2 did not focus the task title");
