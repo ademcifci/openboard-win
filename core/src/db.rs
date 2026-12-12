@@ -1120,6 +1120,27 @@ mod tests {
     use super::*;
     use crate::store::ProjectStore;
 
+    #[test]
+    fn synced_version_eight_store_upgrades_claims_without_losing_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn, &MIGRATIONS[..8]).unwrap();
+        ensure_item_links(&conn).unwrap();
+        conn.execute_batch("INSERT INTO project (id,name,sort_order,created_at) VALUES ('p','Project',0,1);
+            INSERT INTO lane (id,project_id,name,status,sort_order) VALUES ('l','p','Backlog','backlog',0);
+            INSERT INTO task (id,project_id,lane_id,title,status,priority,sort_order,created_at) VALUES ('t','p','l','Keep me','backlog','none',0,1);").unwrap();
+        crate::sync::enable(&conn, "old-device").unwrap();
+        crate::sync::before_migrations(&conn, MIGRATIONS.len()).unwrap();
+        migrate(&conn, MIGRATIONS).unwrap();
+        crate::sync::after_migrations(&conn).unwrap();
+        let title: String = conn.query_row("SELECT title FROM task WHERE id='t'", [], |r| r.get(0)).unwrap();
+        assert_eq!(title, "Keep me");
+        let claims: i64 = conn.query_row("SELECT count(*) FROM obsync_cell WHERE tbl='task' AND row_id='t' AND col IN ('agent','agent_session','agent_claim')", [], |r| r.get(0)).unwrap();
+        assert_eq!(claims, 3);
+        let violations: i64 =
+            conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(violations, 0);
+    }
+
     fn rebuild_lane(conn: &Connection) -> Result<(), CoreError> {
         conn.execute_batch(
             "CREATE TABLE lane_new (
