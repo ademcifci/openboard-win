@@ -18,6 +18,12 @@ const call = (op: string, args: object = {}) =>
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 let projectId = "";
 let first = true;
+let view: "list" | "board" = "list";
+let selectedTask = "";
+type Project = { id: string; name: string; key: string };
+type Lane = { id: string; name: string };
+type Task = { id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Named = { id: string; name: string };
 let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
 let socket: WebSocket | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -110,17 +116,43 @@ if (syncToken && window.isSecureContext) { void syncNow(); void connectNotices()
 setInterval(() => { void syncNow(); }, 60_000);
 
 async function refresh() {
-  const projects: { id: string; name: string }[] = await call("projects");
-  if (!projectId && projects.length) projectId = projects[0].id;
-  const tasks: { id: string; title: string }[] = projectId ? await call("tasks", { project_id: projectId }) : [];
-  render(projects.map((p) => html`<li>${p.name}${p.id === projectId ? " (selected)" : ""}</li>`), $("projects"));
-  render(tasks.map((t) => html`<li>${t.title}</li>`), $("tasks"));
+  const projects: Project[] = await call("projects");
+  if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
+  const current = projects.find((p) => p.id === projectId);
+  const args = { project_id: projectId };
+  const [tasks, lanes, labels, modules]: [Task[], Lane[], Named[], Named[]] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args)])
+    : [[], [], [], []];
+  const openTask = (task: Task) => { selectedTask = task.id; void refresh(); };
+  const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
+  render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
+    @click=${() => { projectId = p.id; selectedTask = ""; void refresh(); }}>${p.name}</button></li>`), $("projects"));
+  render(view === "list" ? tasks.map((t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
+  render(view === "board" ? lanes.map((lane) => html`<section aria-label=${lane.name}><h3>${lane.name}</h3><ul>
+    ${tasks.filter((task) => task.lane_id === lane.id).map((task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+  $("tasks").hidden = view !== "list";
+  $("board").hidden = view !== "board";
+  $("list-view").setAttribute("aria-pressed", String(view === "list"));
+  $("board-view").setAttribute("aria-pressed", String(view === "board"));
+  const task = tasks.find((t) => t.id === selectedTask);
+  $("task-detail").hidden = !task;
+  render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
+    <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
+    <dt>Priority</dt><dd>${task.priority}</dd><dt>Type</dt><dd>${task.kind}</dd>
+    <dt>Due</dt><dd>${task.due_date ?? "None"}</dd>
+    <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
+    <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
+    <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
   if (first) {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));
   }
 }
+
+$("list-view").onclick = () => { view = "list"; void refresh(); };
+$("board-view").onclick = () => { view = "board"; void refresh(); };
 
 $("project-form").onsubmit = async (e) => {
   e.preventDefault();

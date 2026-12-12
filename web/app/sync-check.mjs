@@ -51,6 +51,18 @@ try {
   await b.getByLabel("Task title").fill("Created in browser two");
   await b.getByRole("button", { name: "Add task" }).click();
   await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Board", exact: true }).click();
+  const card = b.locator("#board").getByRole("button", { name: /Created in browser two/ });
+  await card.waitFor();
+  await card.focus();
+  await b.keyboard.press("Enter");
+  await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Created in browser two/ }).waitFor();
+  await b.getByRole("button", { name: "Close details" }).click();
+  await b.getByRole("button", { name: "List", exact: true }).click();
+  await b.getByLabel("Project name").fill("Another project");
+  await b.getByRole("button", { name: "Create project" }).click();
+  await b.getByRole("button", { name: "Synced project", exact: true }).click();
+  await b.locator("#tasks").getByRole("button", { name: /Created in browser two/ }).waitFor();
   await b.reload();
   await b.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
   console.log(`PASS ${target}: two browser stores sign in, sync in both directions and survive reload`);

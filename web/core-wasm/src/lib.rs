@@ -50,6 +50,21 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .tasks(text(&args, "project_id")?.into())
                 .map_err(err)?,
         ),
+        "lanes" => serde_json::to_string(
+            &store
+                .lanes(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "labels" => serde_json::to_string(
+            &store
+                .labels(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "modules" => serde_json::to_string(
+            &store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())
