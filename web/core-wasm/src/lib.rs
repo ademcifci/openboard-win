@@ -121,6 +121,10 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
         "restore_task" => {
             serde_json::to_string(&store.restore_task(text(&args, "id")?.into()).map_err(err)?)
         }
+        "links" => serde_json::to_string(&store.links(text(&args, "id")?.into()).map_err(err)?),
+        "link_tasks" | "unlink_tasks" => {
+            serde_json::to_string(&openboard_core::agent::call(&store, op, &args).map_err(err)?)
+        }
         "create_task" => {
             let lanes = store
                 .lanes(text(&args, "project_id")?.into())

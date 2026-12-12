@@ -21,10 +21,14 @@ let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
 let editing = false;
+let linkTarget = "";
+let linkKind = "blocks";
+let linkError = "";
 type Project = { id: string; name: string; key: string };
 type Lane = { id: string; name: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
+type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
 let searchVersion = 0;
 
 async function search() {
@@ -167,7 +171,7 @@ async function refresh() {
       void syncNow();
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
-  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; void refresh(); } };
   const taskButton = (task: Task) => html`<button type="button" @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   render(projects.map((p) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
     @click=${() => { if (!editing) { projectId = p.id; selectedTask = ""; void refresh(); } }}>${p.name}</button></li>`), $("projects"));
@@ -181,6 +185,16 @@ async function refresh() {
   $("list-view").setAttribute("aria-pressed", String(view === "list"));
   $("board-view").setAttribute("aria-pressed", String(view === "board"));
   const task = tasks.find((t) => t.id === selectedTask);
+  const links: Link[] = task && !editing ? await call("links", { id: task.id }) : [];
+  const changeLink = async (operation: "link_tasks" | "unlink_tasks", kind: string, target: string, reverse = false) => {
+    if (!task || !current) return;
+    try {
+      const id = `${current.key}-${task.number}`;
+      await call(operation, { id: reverse ? target : id, kind, target: reverse ? id : target });
+      linkTarget = ""; linkError = "";
+      await refresh(); void syncNow();
+    } catch (error) { linkError = (error as Error).message; await refresh(); }
+  };
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
@@ -189,6 +203,18 @@ async function refresh() {
     <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
     <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <h3>Links</h3><ul>${links.map((link) => {
+      const target = link.kind === "evidence" ? link.target_ref : link.display_id;
+      const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : link.kind;
+      return html`<li>${relation}: ${target} ${link.title}
+        <button type="button" aria-label=${`Remove link to ${target}`} @click=${() => changeLink("unlink_tasks", link.kind, target, link.kind === "blocks" && link.direction === "in")}>Remove</button></li>`;
+    })}</ul>
+    <form @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink("link_tasks", linkKind, linkTarget); }}>
+      <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
+        <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
+      <label>Link target <input .value=${linkTarget} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
+      <button type="submit">Add link</button><span role="alert">${linkError}</span>
+    </form>
     <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
     <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));

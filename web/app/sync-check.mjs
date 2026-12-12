@@ -82,6 +82,18 @@ try {
   await b.getByText("Archived tasks", { exact: true }).click();
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Linked item");
+  await b.getByRole("button", { name: "Add task" }).click();
+  const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });
+  const linkedId = (await linked.textContent()).trim().split(" ")[0];
+  await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
+  await b.getByLabel("Link target").fill(linkedId);
+  await b.getByRole("button", { name: "Add link" }).click();
+  await b.getByRole("button", { name: `Remove link to ${linkedId}` }).waitFor();
+  await a.getByRole("complementary", { name: "Task details" }).getByText(`blocks: ${linkedId}`, { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: `Remove link to ${linkedId}` }).click();
+  await a.getByRole("complementary", { name: "Task details" }).getByText(`blocks: ${linkedId}`, { exact: false }).waitFor({ state: "detached", timeout: 30000 });
+  await b.getByRole("button", { name: "Close details" }).click();
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();
