@@ -512,6 +512,7 @@ name = "openboard-core-wasm"
 version = "0.1.0"
 dependencies = [
  "openboard-core",
+ "rsqlite-vfs",
  "serde_json",
  "sqlite-wasm-rs",
  "sqlite-wasm-vfs",

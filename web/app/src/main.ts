@@ -68,9 +68,14 @@ let socket: WebSocket | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let syncing: Promise<void> | undefined;
 let syncAgain = false;
+let signoutStage = localStorage.getItem("openboard.sync.signout") ?? "";
+if (signoutStage === "erase" || signoutStage === "manual") {
+  syncToken = "";
+  localStorage.removeItem("openboard.sync.token");
+}
 
 async function syncNow() {
-  if (!syncToken || !window.isSecureContext) return;
+  if (!syncToken || signoutStage || !window.isSecureContext) return;
   if (syncing) { syncAgain = true; await syncing; return; }
   syncing ??= call("sync_once", { token: syncToken }).then(async () => {
     $("sync-status").textContent = "Synced";
@@ -140,23 +145,56 @@ $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
 };
 
 $("sync-signout").onclick = async () => {
+  const main = document.querySelector("main")!;
+  main.inert = true;
   try {
-    const device = await call("sync_identity");
-    const response = await fetch(`/v1/devices/${encodeURIComponent(device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${syncToken}` }, cache: "no-store" });
-    if (!response.ok && response.status !== 401) throw new Error("The server could not sign out this device.");
-    syncToken = "";
-    localStorage.removeItem("openboard.sync.token");
-    if (retry) clearTimeout(retry);
-    socket?.close();
-    $("sync-setup").hidden = true;
-    setSignedIn(false);
+    if (!signoutStage) {
+      if (syncing) await syncing;
+      // Do not discard a browser's unsent work when the server is unavailable.
+      await call("sync_once", { token: syncToken });
+      localStorage.setItem("openboard.sync.signout", "revoke");
+      signoutStage = "revoke";
+      main.dataset.signout = "";
+    }
+    if (signoutStage === "revoke") {
+      const device = await call("sync_identity");
+      const response = await fetch(`/v1/devices/${encodeURIComponent(device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${syncToken}` }, cache: "no-store" });
+      if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error("The server could not sign out this device.");
+      localStorage.setItem("openboard.sync.signout", "erase");
+      signoutStage = "erase";
+      syncToken = "";
+      localStorage.removeItem("openboard.sync.token");
+      if (retry) clearTimeout(retry);
+      socket?.close();
+    }
+    try { await call("forget_local"); }
+    catch (error) {
+      localStorage.setItem("openboard.sync.signout", "manual");
+      signoutStage = "manual";
+      throw error;
+    }
+    localStorage.removeItem("openboard.sync.signout");
+    location.reload();
   } catch (error) {
-    $("sync-status").textContent = `Sign out failed: ${(error as Error).message}`;
+    $("sync-status").textContent = signoutStage === "manual"
+      ? `Signed out, but local data could not be removed: ${(error as Error).message}. Clear this site's data in your browser.`
+      : signoutStage === "revoke"
+      ? `Sign out is incomplete; local data was kept: ${(error as Error).message}. Retry to finish.`
+      : `Sign out failed; local data was kept: ${(error as Error).message}`;
+    if (signoutStage === "revoke") $("sync-signout").textContent = "Retry sign out";
+    if (signoutStage === "manual") $("sync-signout").hidden = true;
+  } finally {
+    main.inert = false;
   }
 };
 
-setSignedIn(!!syncToken);
-if (syncToken && window.isSecureContext) { void syncNow(); void connectNotices(); }
+setSignedIn(!!syncToken || !!signoutStage);
+if (signoutStage) {
+  document.querySelector("main")!.dataset.signout = "";
+  $("sync-status").textContent = signoutStage === "manual" ? "Clear this site's data in your browser to finish signing out." : "Sign out was interrupted. Retry to finish removing local data.";
+  $("sync-signout").textContent = "Retry sign out";
+  if (signoutStage === "manual") $("sync-signout").hidden = true;
+} else if (syncToken && window.isSecureContext) { void syncNow(); void connectNotices(); }
 setInterval(() => { void syncNow(); }, 60_000);
 
 async function refresh() {
@@ -318,4 +356,4 @@ $("export").onclick = async () => {
 };
 
 navigator.storage?.persist?.();
-refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));
+if (!signoutStage) refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));

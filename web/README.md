@@ -12,6 +12,8 @@ its local store. Projects can be selected and tasks viewed by list or lane with 
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Tasks can be archived and restored, and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created; other management controls are still in progress.
+Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
+An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another

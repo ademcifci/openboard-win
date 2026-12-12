@@ -4,12 +4,15 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use openboard_core::ProjectStore;
+use rsqlite_vfs::VfsFilesManager;
 use serde_json::{Value, json};
-use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
+use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, OpfsSAHPoolUtil, install};
 use wasm_bindgen::prelude::*;
 
 thread_local! { static STORE: RefCell<Option<Arc<ProjectStore>>> = const { RefCell::new(None) }; }
 thread_local! { static SYNC: RefCell<Option<openboard_core::sync_http::ClientSync>> = const { RefCell::new(None) }; }
+thread_local! { static POOL: RefCell<Option<OpfsSAHPoolUtil>> = const { RefCell::new(None) }; }
+thread_local! { static ERASE_FAILED: RefCell<bool> = const { RefCell::new(false) }; }
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
@@ -18,11 +21,59 @@ fn err(e: impl std::fmt::Display) -> JsError {
 /// Installs the OPFS SyncAccessHandle-pool VFS (no COOP/COEP needed) as SQLite's default, then opens the store.
 #[wasm_bindgen]
 pub async fn open(name: String) -> Result<(), JsError> {
-    install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
+    let pool = install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
         .await
         .map_err(err)?;
+    POOL.with(|p| *p.borrow_mut() = Some(pool));
     let store = ProjectStore::open(name).map_err(err)?;
     STORE.with(|s| *s.borrow_mut() = Some(store));
+    Ok(())
+}
+
+/// Close this store and remove only its database and SQLite sidecars from the shared VFS pool.
+#[wasm_bindgen]
+pub async fn forget_local() -> Result<(), JsError> {
+    if ERASE_FAILED.with(|failed| *failed.borrow()) {
+        return Err(err(
+            "Clear this site's data in your browser to finish removing the local copy.",
+        ));
+    }
+    SYNC.with(|s| *s.borrow_mut() = None);
+    let had_store = STORE.with(|s| s.borrow_mut().take().is_some());
+    let pool = POOL
+        .with(|p| p.borrow().clone())
+        .ok_or_else(|| err("open() first"))?;
+    let names = pool.names().map_err(err)?;
+    if had_store
+        && !names
+            .iter()
+            .any(|name| name.trim_start_matches('/') == "openboard.sqlite")
+    {
+        ERASE_FAILED.with(|failed| *failed.borrow_mut() = true);
+        return Err(err(
+            "Could not locate the local database; clear this site's data in your browser.",
+        ));
+    }
+    for name in names {
+        let base = name.trim_start_matches('/');
+        if [
+            "openboard.sqlite",
+            "openboard.sqlite-journal",
+            "openboard.sqlite-wal",
+            "openboard.sqlite-shm",
+        ]
+        .contains(&base)
+            && pool.remove(&name).map_err(err)?
+        {
+            // The removed file is the last unused slot; remove that slot itself so its old bytes do not remain.
+            if !matches!(pool.reduce_capacity(1).await, Ok(1)) {
+                ERASE_FAILED.with(|failed| *failed.borrow_mut() = true);
+                return Err(err(
+                    "Could not remove a local file; clear this site's data in your browser.",
+                ));
+            }
+        }
+    }
     Ok(())
 }
 

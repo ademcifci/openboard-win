@@ -117,6 +117,21 @@ try {
   await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   await b.reload();
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
+  await b.route("**/v1/sync", (route) => route.abort());
+  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
+  await b.getByText("Sign out failed; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  await b.getByText("Changed elsewhere", { exact: false }).waitFor();
+  await b.unroute("**/v1/sync");
+  await b.route("**/v1/devices/*", (route) => route.abort());
+  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
+  await b.getByText("Sign out is incomplete; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  await b.reload();
+  await b.getByText("Sign out was interrupted", { exact: false }).waitFor();
+  await b.unroute("**/v1/devices/*");
+  await b.getByRole("button", { name: "Retry sign out" }).click();
+  await b.getByText("Not signed in", { exact: true }).waitFor({ timeout: 30000 });
+  await b.getByText("0 projects, 0 tasks", { exact: true }).waitFor({ timeout: 30000 });
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   console.log(`PASS ${target}: two browser stores sign in, sync in both directions and survive reload`);
 } catch (error) {
   console.error(error);

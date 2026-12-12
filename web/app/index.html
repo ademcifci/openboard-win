@@ -16,6 +16,7 @@
   #task-detail { border: 1px solid #777; border-radius: .5rem; padding: 1rem; margin-block: 1rem; }
   #task-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   [hidden] { display: none !important; }
+  main[data-signout] > :not(#sync-section) { display: none !important; }
 </style>
 </head>
 <body>
@@ -26,7 +27,7 @@
   <input id="search" type="search" autocomplete="off" aria-describedby="search-status">
   <p id="search-status" role="status"></p>
   <ul id="search-results" aria-label="Search results"></ul>
-  <section aria-labelledby="sync-heading">
+  <section id="sync-section" aria-labelledby="sync-heading">
     <h2 id="sync-heading">Sync</h2>
     <p id="sync-status" role="status">Not signed in</p>
     <form id="sync-form">
@@ -37,7 +38,7 @@
       <button type="submit" value="login">Sign in</button>
       <button type="submit" value="claim">Set up server</button>
     </form>
-    <button id="sync-signout" type="button" hidden>Sign out</button>
+    <button id="sync-signout" type="button" hidden>Sign out and remove local data</button>
     <p id="sync-setup" hidden></p>
   </section>
   <form id="project-form">
