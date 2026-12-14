@@ -470,6 +470,24 @@ try {
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A module search result should open the Modules tab"); });
   assert(await o.evaluate(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search")), "The module should be focused");
   assert(await o.getByLabel("Search projects and tasks").inputValue() === "", "Search should clear after opening a result");
+  // Settings: shortcuts list, and modules and labels in the sidebar.
+  await o.setViewportSize({ width: 800, height: 600 });
+  const oSettings = o.getByRole("dialog", { name: "Settings" });
+  assert(await o.locator("#side-parts").isHidden(), "Modules and labels should be off in the sidebar by default");
+  await o.getByRole("button", { name: "Settings" }).click();
+  await oSettings.getByRole("heading", { name: "Shortcuts" }).waitFor();
+  assert(await oSettings.locator("dl.shortcuts dt", { hasText: "Alt+1 to Alt+9" }).count() === 1 && await oSettings.locator("dl.shortcuts dt", { hasText: "Ctrl+Alt+Left / Right" }).count() === 1, "Shortcuts list is missing the project shortcuts");
+  await oSettings.getByLabel("Show modules and labels in the sidebar").check();
+  await oSettings.getByRole("button", { name: "Close" }).click();
+  const parts = o.locator("#side-parts");
+  await parts.getByRole("button", { name: "Search", exact: true }).waitFor();
+  await parts.getByRole("button", { name: "Search", exact: true }).click();
+  await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A sidebar module should open the Modules tab"); });
+  await o.waitForFunction(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search"), null, { timeout: 5000 });
+  await parts.getByRole("button", { name: "Bug fix", exact: true }).click();
+  await o.locator("details.filter-menu summary", { hasText: "Labels (1)" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A sidebar label should filter the board by it"); });
+  await o.reload();
+  await parts.getByRole("button", { name: "Bug fix", exact: true }).waitFor({ timeout: 10000 }).catch(() => { throw new Error("The sidebar setting did not survive reload"); });
   await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
   await o.setViewportSize({ width: 390, height: 844 });
   assert(await o.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Overview scrolls sideways at 390px");

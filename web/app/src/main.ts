@@ -43,10 +43,10 @@ const ui = (key: string) => localStorage.getItem(`openboard.ui.${key}`);
 const setUi = (key: string, value: string) => localStorage.setItem(`openboard.ui.${key}`, value);
 // Settings panel values; anything unknown falls back to the default.
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T => allowed.includes(value as T) ? value as T : fallback;
-let settings = { confirmDelete: true, addToTop: false, layout: "list" as "list" | "board", theme: "system" as "system" | "light" | "dark" };
+let settings = { confirmDelete: true, addToTop: false, sideParts: false, layout: "list" as "list" | "board", theme: "system" as "system" | "light" | "dark" };
 try {
   const saved = JSON.parse(ui("settings") ?? "{}") ?? {};
-  settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
+  settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, sideParts: saved.sideParts === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
 } catch { /* a damaged value is the same as none */ }
 // Card display options, per browser like the desktop's per-PC ones (BoardDisplayMenu); the defaults are the desktop's.
 const display: Record<string, boolean> = { id: true, priority: true, due: true, labels: true, module: false, compact: false, backlog: true };
@@ -637,6 +637,16 @@ async function refresh() {
     <button type="button" @click=${() => setProjectArchived(project, false)} aria-label=${`Restore project ${project.name}`}>Restore</button></li>`), $("archived-projects"));
   $("project-setup").hidden = !current;
   $("pins-section").hidden = !current;
+  // Modules and labels under the projects, off by default as on the desktop; a module opens the Modules tab, a label filters the board.
+  $("side-parts").hidden = !(current && settings.sideParts);
+  const sideItem = (text: string, action: () => void) => html`<li><button type="button" @click=${action}>${text}</button></li>`;
+  const openPart = () => { projectSelectionVersion++; setHome(false); };
+  render(html`<h2>Modules</h2><ul class="plain" aria-label="Modules in this project">${modules.length ? modules.map((module) => sideItem(module.name, () => {
+      if (editing) return; openPart(); setTab("modules"); void refresh().then(() => $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module.id)}"] button`)?.focus());
+    })) : html`<li class="muted small">None</li>`}</ul>
+    <h2>Labels</h2><ul class="plain" aria-label="Labels in this project">${labels.length ? labels.map((label) => sideItem(label.name, () => {
+      if (editing) return; openPart(); labelFilter.clear(); labelFilter.add(label.id); setTab("tasks"); void refresh();
+    })) : html`<li class="muted small">None</li>`}</ul>`, $("side-parts"));
   render(pins.map((pin, index) => {
     const item = pin.kind === "task" ? tasks.find((task) => task.id === pin.item_id) : (pin.kind === "cycle" ? cycles : modules).find((item) => item.id === pin.item_id);
     const name = item ? ("title" in item ? item.title : item.name) : "Unavailable item";
@@ -1300,6 +1310,10 @@ const download = (name: string, json: string) => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
+// Only what the web handles (see the keydown handlers above); the settings dialog lists these.
+const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
+  ["Ctrl+,", "Settings"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
+  ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
 const settingsDialog = $<HTMLDialogElement>("settings-dialog");
 const openSettings = () => {
   if (document.querySelector("dialog[open]")) return;
@@ -1316,8 +1330,11 @@ const openSettings = () => {
     <h2 id="settings-heading">Settings</h2>
     <label><input type="checkbox" .checked=${settings.confirmDelete} @change=${(event: Event) => change({ confirmDelete: (event.target as HTMLInputElement).checked })}> Confirm before deleting a task</label>
     <label><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
+    <label><input type="checkbox" .checked=${settings.sideParts} @change=${(event: Event) => change({ sideParts: (event.target as HTMLInputElement).checked })}> Show modules and labels in the sidebar</label>
     ${radios("layout", "Default layout", [["list", "List"], ["board", "Kanban"]])}
     ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
+    <section aria-labelledby="shortcuts-heading"><h3 id="shortcuts-heading">Shortcuts</h3>
+      <dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl></section>
     <div class="detail-actions"><button type="button" class="primary" @click=${() => settingsDialog.close()}>Close</button></div>
   </form>`, settingsDialog);
   settingsDialog.onclose = () => render(null, settingsDialog);
