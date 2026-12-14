@@ -1,4 +1,4 @@
-﻿import { spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -290,6 +290,31 @@ try {
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).press("Delete");
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached" });
   await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached", timeout: 30000 });
+  for (const title of ["Order one", "Order two"]) {
+    await b.getByLabel("Task title").fill(title);
+    await b.getByRole("button", { name: "Add task" }).click();
+    await b.locator("#board").getByRole("button", { name: new RegExp(title) }).waitFor();
+  }
+  const orderOf = (page, container) => page.locator(container).evaluate((root) => {
+    const titles = Array.from(root.querySelectorAll("button[data-task-id]"), (button) => button.textContent);
+    return titles.findIndex((text) => text.includes("Order one")) < titles.findIndex((text) => text.includes("Order two")) ? "one first" : "two first";
+  });
+  const before = await orderOf(b, "#board");
+  const [upper, lower] = before === "one first" ? ["Order one", "Order two"] : ["Order two", "Order one"];
+  await b.evaluate(() => { document.querySelector("#board-status").textContent = ""; });
+  const lowerCard = b.locator("#board").getByRole("button", { name: new RegExp(lower) });
+  const box = await lowerCard.boundingBox();
+  await b.locator("#board").getByRole("button", { name: new RegExp(upper) }).dragTo(lowerCard, { targetPosition: { x: 5, y: box.height * 0.75 } });
+  const after = before === "one first" ? "two first" : "one first";
+  await b.waitForFunction(() => document.querySelector("#board-status")?.textContent);
+  const dropStatus = await b.locator("#board-status").textContent();
+  if (!dropStatus.includes("moved")) throw new Error(`Drop onto a card failed: ${dropStatus}`);
+  if (await orderOf(b, "#board") !== after) throw new Error("Dropping a card below another did not reorder the lane");
+  await a.waitForFunction((expected) => {
+    const titles = Array.from(document.querySelectorAll("#tasks button[data-task-id]"), (button) => button.textContent);
+    const one = titles.findIndex((text) => text.includes("Order one")), two = titles.findIndex((text) => text.includes("Order two"));
+    return one >= 0 && two >= 0 && (one < two ? "one first" : "two first") === expected;
+  }, after, { timeout: 30000 });
   await b.getByLabel("Task title").fill("Linked item");
   await b.getByRole("button", { name: "Add task" }).click();
   const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });

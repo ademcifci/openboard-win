@@ -368,6 +368,21 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; }
   };
+  // Drop onto a card: insert above it, or below it from its lower half (as on the desktop board).
+  const dropOnTask = async (event: DragEvent, target: Task) => {
+    const task = draggedTask; draggedTask = undefined;
+    if (!current || editing || !task || task.id === target.id || !tasks.some((item) => item.id === task.id)) return;
+    event.preventDefault(); event.stopPropagation();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const order = tasks.filter((item) => item.lane_id === target.lane_id).map((item) => item.id);
+    const index = order.filter((id) => id !== task.id).indexOf(target.id) + (event.clientY > box.top + box.height / 2 ? 1 : 0);
+    const lane = lanes.find((item) => item.id === target.lane_id);
+    try {
+      await call("move_task_to", { project_id: current.id, lane_id: target.lane_id, id: task.id, index, expected: order });
+      $("board-status").textContent = `${task.title} moved${lane && lane.id !== task.lane_id ? ` to ${lane.name}` : ""}.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; await refresh(); }
+  };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
     if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
@@ -403,6 +418,8 @@ async function refresh() {
   const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+[ Control+]"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
+    @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
+    @drop=${(event: DragEvent) => { if (view === "board") void dropOnTask(event, task); }}
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
   const moveProject = async (project: Project, index: number) => {
     try {

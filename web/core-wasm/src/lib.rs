@@ -381,7 +381,8 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .map_err(err)?,
             )
         }
-        "move_task_edge" => {
+        // `expected` is the target lane's order; a drop from another lane does not contain the task yet.
+        "move_task_edge" | "move_task_to" => {
             let project_id = text(&args, "project_id")?;
             let lane_id = text(&args, "lane_id")?;
             let task_id = text(&args, "id")?;
@@ -401,14 +402,21 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .iter()
                 .copied()
                 .ne(expected.iter().map(String::as_str))
-                || !actual.contains(&task_id)
+                || (op == "move_task_edge" && !actual.contains(&task_id))
             {
                 return Err(err("Task order changed elsewhere. Try again."));
             }
-            let index = match text(&args, "edge")? {
-                "top" => 0,
-                "bottom" => u32::MAX,
-                _ => return Err(err("invalid task position")),
+            let index = if op == "move_task_to" {
+                args.get("index")
+                    .and_then(Value::as_u64)
+                    .and_then(|index| u32::try_from(index).ok())
+                    .ok_or_else(|| err("invalid task position"))?
+            } else {
+                match text(&args, "edge")? {
+                    "top" => 0,
+                    "bottom" => u32::MAX,
+                    _ => return Err(err("invalid task position")),
+                }
             };
             serde_json::to_string(
                 &store
