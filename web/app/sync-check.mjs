@@ -269,6 +269,13 @@ try {
   await b.getByText("Archived tasks", { exact: true }).click();
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
+  await b.getByLabel("Task title").fill("Deleted in browser");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ timeout: 30000 });
+  b.once("dialog", (dialog) => dialog.accept());
+  await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).press("Delete");
+  await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached" });
+  await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached", timeout: 30000 });
   await b.getByLabel("Task title").fill("Linked item");
   await b.getByRole("button", { name: "Add task" }).click();
   const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });

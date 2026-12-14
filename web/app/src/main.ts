@@ -318,6 +318,15 @@ async function refresh() {
       void syncNow();
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
+  const deleteTask = async (task: Task) => {
+    if (editing || !window.confirm(`Delete ${current?.key}-${task.number} “${task.title}”? This can't be undone. To keep it, archive it instead.`)) return;
+    try {
+      await call("delete_task", { id: task.id });
+      if (selectedTask === task.id) selectedTask = "";
+      $("board-status").textContent = `${task.title} deleted.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("status").textContent = `Could not delete task: ${(error as Error).message}`; }
+  };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
   const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
   const togglePin = async (kind: Pin["kind"], id: string) => {
@@ -359,6 +368,7 @@ async function refresh() {
       if (target) { event.preventDefault(); target.focus(); }
       return;
     }
+    if (event.key === "Delete" && !event.ctrlKey) { event.preventDefault(); await deleteTask(task); return; }
     if (event.key === "F2" && !event.ctrlKey) {
       event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
       editTask(task, current, lanes, labels, modules);
@@ -371,7 +381,7 @@ async function refresh() {
     event.preventDefault();
     await moveTask(task, next);
   };
-  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Control+[ Control+]"
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+[ Control+]"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
@@ -611,6 +621,7 @@ async function refresh() {
     <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
     <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
     <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
+    <button type="button" @click=${() => deleteTask(task)}>Delete task</button>
     <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
   if ($<HTMLInputElement>("search").value.trim()) void search();

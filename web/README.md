@@ -11,7 +11,7 @@ API and authenticated WebSocket notices. The browser spike can claim or sign in 
 its local store. Projects can be selected and tasks viewed by list or lane with a details and history panel. The task editor
 supports title, notes, lane, priority, type, due date, module and labels. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
-can be archived and restored, and blocks, relates and evidence links can be
+can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
 edited, deleted and assigned to tasks. Board lanes can be reordered.
 Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
