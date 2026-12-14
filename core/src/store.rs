@@ -1377,6 +1377,7 @@ impl ProjectStore {
     }
 }
 
+#[cfg_attr(all(target_family = "wasm", target_os = "unknown"), allow(dead_code))] // the connectors and `openboard` read it, not the browser
 impl ProjectStore {
     /// The database file this store was opened on, or `:memory:`.
     pub(crate) fn path(&self) -> &str {

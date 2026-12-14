@@ -1,9 +1,13 @@
 uniffi::setup_scaffolding!();
 
 pub mod agent;
+// Only the connectors and `openboard apply` take changes in; the browser build keeps the module for the store.
+#[cfg_attr(all(target_family = "wasm", target_os = "unknown"), allow(dead_code))]
 mod apply;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod cli;
 mod clock;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod connector;
 mod db;
 mod error;
@@ -36,6 +40,7 @@ pub use sync::net::{Options as SyncOptions, SyncService};
 pub use transfer::{ImportMode, ImportSummary};
 
 /// The `openboard` command, for the app's executable when it starts under that name.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 #[uniffi::export]
 pub fn run_command_line(arguments: Vec<String>) -> i32 {
     cli::run(arguments)

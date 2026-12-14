@@ -761,4 +761,22 @@ mod tests {
         assert_eq!(legacy_history.len(), 1);
         assert_eq!(legacy_history[0].actor, "");
     }
+
+    #[test]
+    fn a_version_9_export_with_links_still_imports() {
+        let source = linked_store();
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        // What the last build before version 13 wrote: version 9, links keyed by source_id, nothing about outside links.
+        file["version"] = serde_json::json!(9);
+        file.as_object_mut().unwrap().remove("outside_links");
+        for link in file["links"].as_array_mut().unwrap() {
+            let object = link.as_object_mut().unwrap();
+            let source = object.remove("source_item").unwrap();
+            object.insert("source_id".into(), source);
+        }
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        assert_eq!(all_links_of(&target), all_links_of(&source));
+        assert_eq!(all_links_of(&target).len(), 5);
+    }
 }

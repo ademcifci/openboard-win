@@ -250,6 +250,7 @@ pub(crate) fn record_labels(
 
 /// Feed rows after `since`, oldest first, as change lines (see `CONNECTORS.md` section 17).
 /// Rows made on `skip_device` are left out, so a device's own changes aren't sent back to it.
+#[cfg_attr(all(target_family = "wasm", target_os = "unknown"), allow(dead_code))] // the connectors and `openboard` read it, not the browser
 pub(crate) fn since(
     conn: &Connection,
     since: i64,
