@@ -326,6 +326,6 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   #project-tabs button[aria-current="page"],
   .task-menu-button[aria-expanded="true"],
   .filter-menu:has(input:checked) summary { border: 2px solid Highlight; }
-  .chip, .toggle { border: 1px solid CanvasText; }
+  .chip, .toggle, #board section { border: 1px solid CanvasText; }
   .chip-dot, .project-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
 }
