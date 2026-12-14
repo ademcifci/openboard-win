@@ -49,10 +49,12 @@ try {
   settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, sideParts: saved.sideParts === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
 } catch { /* a damaged value is the same as none */ }
 // Card display options, per browser like the desktop's per-PC ones (BoardDisplayMenu); the defaults are the desktop's.
+let doneWindow: "week" | "month" | "all" = "month"; // "Done lane shows", the desktop's DoneWindow; its default is 30 days
 const display: Record<string, boolean> = { id: true, priority: true, due: true, labels: true, module: false, compact: false, backlog: true };
 try {
   const saved = JSON.parse(ui("display") ?? "{}") ?? {};
   for (const key of Object.keys(display)) if (typeof saved[key] === "boolean") display[key] = saved[key];
+  doneWindow = pick(saved.doneWindow, ["week", "month", "all"], "month");
 } catch { /* a damaged value is the same as none */ }
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 // Mirrored by the inline script in index.html.
@@ -386,9 +388,10 @@ async function refresh() {
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
   const [today, weekOut] = [day(0), day(7)];
   const doneLanes = new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id));
+  const doneCutoff = doneWindow === "all" ? 0 : Date.now() - (doneWindow === "week" ? 7 : 30) * 86400000; // completed_at is Unix milliseconds
   const visibleTasks = tasks.filter((task) => (!kindFilter.size || kindFilter.has(task.kind)) && (!priorityFilter.size || priorityFilter.has(task.priority))
     && (!labelFilter.size || task.label_ids.some((id) => labelFilter.has(id))) && (!moduleFilter || task.module_id === moduleFilter)
-    && !(hideDone && doneLanes.has(task.lane_id)) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
+    && !(hideDone && doneLanes.has(task.lane_id)) && !(doneLanes.has(task.lane_id) && !!task.completed_at && task.completed_at < doneCutoff) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
   const filtered = !!(kindFilter.size || priorityFilter.size || labelFilter.size || moduleFilter || hideDone || dueSoon);
   const choices = (name: string, set: Set<string>, options: [string, string][]) => html`<details class="filter-menu">
     <summary>${name}${set.size ? ` (${set.size})` : ""}</summary>
@@ -1266,7 +1269,9 @@ for (const id of ["filter-scope", "display-scope"]) $(id).addEventListener("keyd
 });
 const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column (Kanban)"]];
 render(html`<details class="filter-menu display"><summary>Display</summary><fieldset><legend>Card display options</legend>${displayOptions.map(([key, text]) => html`<label><input type="checkbox" .checked=${display[key]}
-  @change=${(event: Event) => { display[key] = (event.target as HTMLInputElement).checked; setUi("display", JSON.stringify(display)); void refresh(); }}> ${text}</label>`)}</fieldset></details>`, $("display-scope"));
+  @change=${(event: Event) => { display[key] = (event.target as HTMLInputElement).checked; setUi("display", JSON.stringify({ ...display, doneWindow })); void refresh(); }}> ${text}</label>`)}
+  <div role="radiogroup" aria-label="Done lane shows"><span class="menu-heading" aria-hidden="true">Done lane shows</span>${([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => html`<label><input type="radio" name="done-window" .checked=${doneWindow === value}
+    @change=${() => { doneWindow = value; setUi("display", JSON.stringify({ ...display, doneWindow })); void refresh(); }}> ${text}</label>`)}</div></fieldset></details>`, $("display-scope"));
 $("filter-clear").onclick = () => {
   $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
   kindFilter.clear(); priorityFilter.clear(); labelFilter.clear(); moduleFilter = "";

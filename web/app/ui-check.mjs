@@ -601,6 +601,36 @@ try {
   await f.waitForFunction(() => document.activeElement !== document.body && !document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 })
     .catch(async () => { throw new Error(`Lane move in Kanban should leave focus on a neighbour: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
 
+  // Done lane shows: the page's clock runs ahead of the (worker-side) completion time.
+  const dw = await (await browser.newContext()).newPage();
+  dw.on("pageerror", (e) => { throw e; });
+  await dw.goto(origin);
+  await dw.getByRole("button", { name: "New project…" }).click();
+  await dw.getByLabel("Project name").fill("Window");
+  await dw.getByRole("button", { name: "Create project" }).click();
+  await dw.getByRole("heading", { name: "Window", level: 2 }).waitFor();
+  await dw.getByRole("button", { name: /^New task/ }).click();
+  const dwDialog = dw.getByRole("dialog", { name: /New task in/ });
+  await dwDialog.getByLabel("Title", { exact: true }).fill("Old news");
+  await dwDialog.getByLabel("Lane").selectOption({ label: "Done" });
+  await dwDialog.getByRole("button", { name: "Create task" }).click();
+  const oldNews = dw.locator("#tasks").getByRole("button", { name: /Old news/ });
+  await oldNews.waitFor();
+  const chooseWindow = async (name) => { await dw.locator("details.display summary").click(); await dw.getByRole("radio", { name }).check(); await dw.locator("details.display summary").click(); };
+  await dw.clock.setFixedTime(Date.now() + 8 * 864e5);
+  await chooseWindow("Last 30 days");
+  assert(await oldNews.count() === 1, "A task done 8 days ago should show under Last 30 days");
+  await chooseWindow("Last 7 days");
+  await oldNews.waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("A task done 8 days ago should hide under Last 7 days"); });
+  await dw.reload();
+  await dw.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
+  assert(await dw.locator("#tasks").getByRole("button", { name: /Old news/ }).count() === 0, "Reload should keep Last 7 days");
+  await chooseWindow("All completed");
+  await dw.clock.setFixedTime(Date.now() + 400 * 864e5);
+  await chooseWindow("Last 30 days");
+  await chooseWindow("All completed");
+  await oldNews.waitFor({ timeout: 5000 }).catch(() => { throw new Error("All completed should show a task done long ago"); });
+
   // Windows High Contrast (Chromium only): focus, the current card and label dots stay visible in the system palette.
   if (target !== "firefox") {
     const shots = process.env.OPENBOARD_HC_SHOTS;

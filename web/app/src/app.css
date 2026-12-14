@@ -126,6 +126,7 @@ main[data-signout] .content, main[data-signout] #task-detail, main[data-signout]
 .filter-menu fieldset label { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 4px; }
 .filter-menu fieldset label:hover { background: var(--lane); }
 details.filter-menu.display:has(input) summary { border-color: var(--line); background: var(--surface); font-weight: 400; }
+.filter-menu [role="radiogroup"] { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .toolbar > label:not(.toggle) { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Board: 12 px between 272 px lanes, 12 px lane and 8 px card corners. */
