@@ -569,6 +569,7 @@ async function refresh() {
     taskMenu.setAttribute("aria-label", `Task actions for ${id}`);
     taskMenu.hidden = false;
     const box = button.getBoundingClientRect();
+    menuTop = box.top;
     taskMenu.style.left = `${Math.max(8, Math.min(box.right - taskMenu.offsetWidth, innerWidth - taskMenu.offsetWidth - 8))}px`;
     taskMenu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - taskMenu.offsetHeight - 8))}px`;
     taskMenu.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
@@ -1123,6 +1124,7 @@ function expectFocus(kind: PendingFocus["kind"], id: string, from = document.act
 
 const taskMenu = $("task-menu");
 let menuOwner: HTMLButtonElement | undefined;
+let menuTop = 0;
 function closeMenu(restoreFocus = false) {
   if (taskMenu.hidden) return;
   taskMenu.hidden = true; render(null, taskMenu);
@@ -1141,6 +1143,8 @@ taskMenu.addEventListener("keydown", (event) => {
 });
 document.addEventListener("click", (event) => { if (!taskMenu.contains(event.target as Node) && !menuOwner?.contains(event.target as Node)) closeMenu(); });
 addEventListener("resize", () => closeMenu());
+// The menu is fixed, so it would float off its card once the card moves; scrolling that leaves the card in place (focusing a menu item) keeps it open.
+addEventListener("scroll", () => { if (menuOwner && menuOwner.getBoundingClientRect().top !== menuTop) closeMenu(); }, true);
 // Opens a task's details with the link target ready, for the menu and Ctrl+Shift+L.
 async function addLinkTo(id: string) {
   if (editing || !id) return;

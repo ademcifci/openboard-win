@@ -40,7 +40,9 @@ default layout for projects with none remembered, Show modules and labels in the
 It also lists the keyboard shortcuts. New project (sidebar button, or `Ctrl+Alt+O`) asks for name, key, colour and icon. The web app does not show cycles; the data stays and syncs.
 Each card and list row has a Task actions (`…`) button right after it in tab order, opening a menu (arrow keys, Esc) with Open
 details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Type, Labels, Archive and Delete. `Alt+N` opens New task and
-`Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog.
+`Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog. The menu closes when the page
+scrolls. After a delete, archive or Mark done keyboard focus moves to the next card (else the previous one, else the lane header), and to
+the new or restored card after New task or Restore, so a keyboard user keeps their place; quick add stays in its text box.
 Home (the sidebar item above the projects, and the start page until a project has been opened) shows a tile per project with
 its open and done counts, and the open tasks due within a week or overdue (marked, with the year when it is not this one) across projects. Each project has Overview, Board, Modules and Labels
 tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,

@@ -576,6 +576,9 @@ try {
   await focusIs("Item 2", "Restore should focus the restored card");
   await fcard("Item 3").locator("xpath=..").getByRole("button", { name: /^Task actions for/ }).click();
   await fmenu.waitFor();
+  await f.evaluate(() => { document.querySelector("main").style.paddingBottom = "2000px"; }); // make the page scrollable at any height
+  await f.evaluate(() => scrollBy(0, 150));
+  await fmenu.waitFor({ state: "hidden", timeout: 5000 }).catch(() => { throw new Error("Scrolling should close the card menu"); });
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
