@@ -587,6 +587,43 @@ try {
   await fmenu.getByRole("menuitem", { name: "Mark done", exact: true }).click();
   await f.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]") && document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 }).catch(async () => { throw new Error(`Mark done in the List should keep focus on the row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
 
+  // Windows High Contrast (Chromium only): focus, the current card and label dots stay visible in the system palette.
+  if (target !== "firefox") {
+    const shots = process.env.OPENBOARD_HC_SHOTS;
+    const hc = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, forcedColors: "active" })).newPage();
+    hc.on("pageerror", (e) => { throw e; });
+    await hc.goto(origin);
+    await hc.getByRole("button", { name: "New project…" }).click();
+    await hc.getByLabel("Project name").fill("Contrast");
+    await hc.getByRole("button", { name: "Create project" }).click();
+    await hc.getByRole("heading", { name: "Contrast", level: 2 }).waitFor();
+    await hc.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: "Labels", exact: true }).click();
+    await hc.getByLabel("Label name").fill("Urgent fix");
+    await hc.getByRole("button", { name: "Add label" }).click();
+    await hc.locator("#label-list").getByText("Urgent fix", { exact: true }).waitFor();
+    await hc.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: "Board", exact: true }).click();
+    for (const [title, label] of [["Painted", true], ["Plain", false]]) {
+      await hc.getByRole("button", { name: /^New task/ }).click();
+      const dialog = hc.getByRole("dialog", { name: /New task in/ });
+      await dialog.getByLabel("Title", { exact: true }).fill(title);
+      if (label) await dialog.getByRole("checkbox", { name: "Urgent fix" }).check();
+      await dialog.getByRole("button", { name: "Create task" }).click();
+      await hc.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
+    }
+    await hc.getByRole("button", { name: "Kanban", exact: true }).click();
+    await hc.locator("#board").getByRole("button", { name: /Painted/ }).click(); // selected
+    await hc.locator("#board").getByRole("button", { name: /Plain/ }).focus(); // focused
+    await hc.keyboard.press("Shift+Tab"); await hc.keyboard.press("Tab"); // keyboard focus, so :focus-visible applies
+    const style = (selector, prop) => hc.locator(selector).first().evaluate((element, p) => getComputedStyle(element)[p], prop);
+    assert(await style('#board button[data-task-id]:focus', "outlineStyle") !== "none", "Forced colours: the focused card has no outline");
+    assert(parseFloat(await style('#board button[aria-current="true"]', "borderTopWidth")) >= 1, "Forced colours: the current card has no border");
+    assert(await style("#board .chip-dot", "backgroundColor") !== await style("#board", "backgroundColor") && await style("#board .chip-dot", "backgroundColor") !== "rgba(0, 0, 0, 0)", "Forced colours: the label dot lost its colour");
+    for (const scheme of ["light", "dark"]) {
+      await hc.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
+      if (shots) await hc.screenshot({ path: join(shots, `forced-colors-${scheme}.png`) });
+    }
+  }
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);

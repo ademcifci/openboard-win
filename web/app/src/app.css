@@ -315,3 +315,16 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 .overdue { color: var(--error); }
 .due-row { flex: 1 1 240px; text-align: left; border: 0; background: transparent; }
 .due-soon { display: flex; flex-direction: column; gap: 6px; }
+
+/* Windows High Contrast: state must not rest on a fill alone (fills are replaced by the system palette). */
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; }
+  button[data-task-id][aria-current="true"],
+  .sidebar li > button[aria-current="true"],
+  .segmented button[aria-pressed="true"],
+  #project-tabs button[aria-current="page"],
+  .task-menu-button[aria-expanded="true"],
+  .filter-menu:has(input:checked) summary { border: 2px solid Highlight; }
+  .chip, .toggle { border: 1px solid CanvasText; }
+  .chip-dot, .project-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
+}
