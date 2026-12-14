@@ -570,7 +570,7 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
-  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId && !home ? "true" : "false"}
+  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId && !home ? "true" : "false"} aria-keyshortcuts=${ifDefined(index < 9 ? `Alt+${index + 1}` : undefined)}
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; setHome(false); $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${projectIcon(p.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(p.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>`}${p.name}</button>
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>↑</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>↓</button></li>`), $("projects"));
@@ -1088,6 +1088,18 @@ async function addLinkTo(id: string) {
 document.addEventListener("keydown", (event) => {
   if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]") || event.metaKey) return;
   if (event.altKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyN") { event.preventDefault(); if (!$<HTMLButtonElement>("new-task").disabled) $("new-task").click(); }
+  else if (event.altKey && !event.shiftKey && (event.ctrlKey ? event.code === "ArrowRight" || event.code === "ArrowLeft" : /^Digit[1-9]$/.test(event.code))) {
+    // Alt+1..9 opens the Nth project; Ctrl+Alt+Right/Left cycles, wrapping (desktop CycleProject). Focus follows only from a project button.
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("#projects li > button:first-child"));
+    const at = buttons.findIndex((button) => button.getAttribute("aria-current") === "true");
+    const step = event.code === "ArrowRight" ? 1 : -1;
+    const target = event.ctrlKey ? buttons[at < 0 ? (step > 0 ? 0 : buttons.length - 1) : (at + step + buttons.length) % buttons.length] : buttons[Number(event.code.slice(5)) - 1];
+    if (!target) return;
+    event.preventDefault();
+    const follow = $("projects").contains(document.activeElement);
+    target.click();
+    if (follow) target.focus();
+  }
   else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyL") {
     event.preventDefault();
     void addLinkTo((document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask);

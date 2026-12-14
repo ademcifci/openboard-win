@@ -42,6 +42,23 @@ try {
   await page.getByRole("button", { name: "One", exact: true }).click();
   await page.locator("#tasks:not([hidden])").waitFor({ state: "attached", timeout: 5000 }).catch(() => { throw new Error("Another project did not keep its own layout"); });
 
+  // Alt+1..9 and Ctrl+Alt+arrows switch project (current is One, the first in the sidebar).
+  const projectsAre = async (name, why) => { await page.waitForFunction((n) => document.querySelector('#projects button[aria-current="true"]')?.textContent.trim() === n, name, { timeout: 5000 }).catch(() => { throw new Error(why); }); };
+  assert(await page.getByRole("button", { name: "Two", exact: true }).getAttribute("aria-keyshortcuts") === "Alt+2", "Project buttons should advertise Alt+digit");
+  await page.locator("body").click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press("Alt+2"); await projectsAre("Two", "Alt+2 did not open Two");
+  await page.keyboard.press("Control+Alt+ArrowLeft"); await projectsAre("One", "Ctrl+Alt+Left did not go to One");
+  await page.keyboard.press("Control+Alt+ArrowLeft"); await projectsAre("Two", "Ctrl+Alt+Left did not wrap to Two");
+  await page.keyboard.press("Control+Alt+ArrowRight"); await projectsAre("One", "Ctrl+Alt+Right did not wrap to One");
+  await page.keyboard.press("Alt+9"); // no ninth project: nothing happens
+  await page.getByLabel("Search projects and tasks").focus();
+  await page.keyboard.press("Alt+2"); await page.waitForTimeout(200);
+  assert(await current() === "One", "Alt+2 fired while typing in a field");
+  await page.getByRole("button", { name: "Two", exact: true }).click();
+  await page.getByRole("button", { name: "Two", exact: true }).focus();
+  await page.keyboard.press("Alt+1"); await projectsAre("One", "Alt+1 did not open One");
+  assert(await page.evaluate(() => document.activeElement?.textContent.trim() === "One"), "Focus did not follow to the project button");
+
   const toggle = page.getByRole("button", { name: /^(Hide|Show) sidebar$/ });
   await toggle.click();
   assert(await page.locator("#sidebar").isHidden() && await toggle.getAttribute("aria-expanded") === "false" && await toggle.textContent() === "Show sidebar", "Toggle did not hide the sidebar");
