@@ -14,7 +14,7 @@ worker.onmessage = (e) => {
 const call = (op: string, args: object = {}) =>
   new Promise<any>((ok, fail) => {
     const id = next++;
-    pending.set(id, [(v) => ok(op === "export_json" ? v : JSON.parse(v)), fail]);
+    pending.set(id, [(v) => ok(op.startsWith("export_") ? v : JSON.parse(v)), fail]);
     worker.postMessage({ id, op, args });
   });
 
@@ -561,6 +561,10 @@ async function refresh() {
   }), $("pins"));
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
   $("project-archive").hidden = !current;
+  $("project-export").hidden = !current;
+  $("project-export").onclick = async () => {
+    if (current) download(`openboard-${current.key}-${isoDay(0)}.json`, await call("export_project_json", { project_id: current.id }));
+  };
   $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
   const projectDraft = current && projectEdits.get(current.id);
   render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
@@ -948,8 +952,30 @@ $("task-form").onsubmit = async (e) => {
     } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
   });
 };
+const download = (name: string, json: string) => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+};
 $("export").onclick = async () => {
-  $<HTMLTextAreaElement>("export-out").value = await call("export_json");
+  const json: string = await call("export_json");
+  $<HTMLTextAreaElement>("export-out").value = json;
+  download(`openboard-${isoDay(0)}.json`, json);
+};
+$("import").onclick = () => $<HTMLInputElement>("import-file").click();
+$<HTMLInputElement>("import-file").onchange = async (event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  $("transfer-error").textContent = ""; $("transfer-status").textContent = "";
+  if (!file || editing) return;
+  try {
+    const summary: { projects: number; tasks: number } = await call("import_json", { json: await file.text() });
+    $("transfer-status").textContent = `Imported ${summary.projects} ${summary.projects === 1 ? "project" : "projects"} and ${summary.tasks} ${summary.tasks === 1 ? "task" : "tasks"}.`;
+    await refresh(); void syncNow();
+  } catch (error) { $("transfer-error").textContent = `Could not import: ${(error as Error).message}`; }
 };
 
 navigator.storage?.persist?.();

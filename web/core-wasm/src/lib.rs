@@ -745,6 +745,20 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             return Ok("{}".into());
         }
         "export_json" => return store.export_json().map_err(err),
+        "export_project_json" => {
+            return store
+                .export_project_json(text(&args, "project_id")?.into())
+                .map_err(err);
+        }
+        // shortcut: Merge only, Replace would sync a wipe to every device; add it only behind a strong confirm
+        "import_json" => serde_json::to_string(
+            &store
+                .import_json(
+                    text(&args, "json")?.into(),
+                    openboard_core::ImportMode::Merge,
+                )
+                .map_err(err)?,
+        ),
         _ => return Err(err(json!({ "unknown_op": op }))),
     };
     out.map_err(err)

@@ -52,6 +52,10 @@
     </section>
     <details class="side-details"><summary>Export</summary>
       <button id="export" type="button">Export JSON</button>
+      <button id="import" type="button">Import JSON…</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+      <p id="transfer-status" role="status" class="small"></p>
+      <p id="transfer-error" role="alert"></p>
       <label for="export-out">Export</label>
       <textarea id="export-out" readonly rows="6"></textarea>
     </details>
@@ -92,6 +96,7 @@
     <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
       <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
+      <button id="project-export" type="button">Export project</button>
       <div id="project-editor"></div></div><p id="project-edit-error" role="alert"></p>
       <h3>Lanes</h3><ul id="lane-list" class="plain rows"></ul>
       <form id="lane-form"><label>Lane name <input name="name" required></label>
