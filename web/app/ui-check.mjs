@@ -135,6 +135,21 @@ try {
   await page.locator("#tasks").getByRole("button", { name: "D dialog" }).waitFor({ state: "detached" });
   assert(confirms === 1, "Delete still asked with the setting off");
 
+  // Open on launch: Home wins without an address, an address still wins over Home.
+  await settingsButton.click();
+  await dialog.getByLabel("Home", { exact: true }).check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const fresh = async (path) => { await page.goto("about:blank"); await page.goto(origin + path); await page.locator("#projects button").first().waitFor({ timeout: 20000 }); };
+  await fresh("/");
+  assert(await page.locator("#home:not([hidden])").count() === 1, "Open on launch Home should show Home with no address");
+  await fresh("/#/p/Two/list");
+  assert(await current() === "Two" && await page.locator("#home:not([hidden])").count() === 0, "A hash address should win over Open on launch Home");
+  await settingsButton.click();
+  await dialog.getByLabel("Last project").check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await fresh("/");
+  assert(await page.locator("#home:not([hidden])").count() === 0, "Open on launch Last project should not show Home");
+
   // Item 4: card actions menu and the New task / Add link shortcuts, in a fresh store.
   const m = await (await browser.newContext()).newPage();
   m.on("pageerror", (e) => { throw e; });

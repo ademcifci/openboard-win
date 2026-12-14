@@ -43,10 +43,10 @@ const ui = (key: string) => localStorage.getItem(`openboard.ui.${key}`);
 const setUi = (key: string, value: string) => localStorage.setItem(`openboard.ui.${key}`, value);
 // Settings panel values; anything unknown falls back to the default.
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T => allowed.includes(value as T) ? value as T : fallback;
-let settings = { confirmDelete: true, addToTop: false, sideParts: false, layout: "list" as "list" | "board", theme: "system" as "system" | "light" | "dark" };
+let settings = { confirmDelete: true, addToTop: false, sideParts: false, layout: "list" as "list" | "board", theme: "system" as "system" | "light" | "dark", launch: "last" as "home" | "last" };
 try {
   const saved = JSON.parse(ui("settings") ?? "{}") ?? {};
-  settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, sideParts: saved.sideParts === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
+  settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, sideParts: saved.sideParts === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system"), launch: pick(saved.launch, ["home", "last"], "last") };
 } catch { /* a damaged value is the same as none */ }
 // Card display options, per browser like the desktop's per-PC ones (BoardDisplayMenu); the defaults are the desktop's.
 let doneWindow: "week" | "month" | "all" = "month"; // "Done lane shows", the desktop's DoneWindow; its default is 30 days
@@ -71,7 +71,7 @@ const tabFor = (id: string): "overview" | "tasks" | "modules" | "labels" => tabs
 let tab: "overview" | "tasks" | "modules" | "labels" = "tasks";
 let projectId = ui("project") ?? "";
 // Home is the start page until a project has been opened, and stays chosen once picked.
-let home = ui("home") === "1" || !ui("project");
+let home = settings.launch === "home" || ui("home") === "1" || !ui("project"); // a hash address still wins: openHash runs after this
 let viewProject: string | undefined;
 let first = true;
 let view: "list" | "board" = "list";
@@ -1430,6 +1430,7 @@ const openSettings = () => {
     <label><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
     <label><input type="checkbox" .checked=${settings.sideParts} @change=${(event: Event) => change({ sideParts: (event.target as HTMLInputElement).checked })}> Show modules and labels in the sidebar</label>
     ${radios("layout", "Default layout", [["list", "List"], ["board", "Kanban"]])}
+    ${radios("launch", "Open on launch", [["home", "Home"], ["last", "Last project"]])}
     ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
     <section aria-labelledby="shortcuts-heading"><h3 id="shortcuts-heading">Shortcuts</h3>
       <dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl></section>
