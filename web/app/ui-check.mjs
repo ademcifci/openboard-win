@@ -216,6 +216,42 @@ try {
   await m.keyboard.press("Control+Shift+L");
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Ctrl+Shift+L did not focus the link target"); });
 
+  // Display menu: chips and the backlog lane can be hidden, and the choice survives a reload.
+  const display = m.locator("#display-scope");
+  const displayBox = (name) => display.getByRole("checkbox", { name });
+  await card("Alpha").getByText("High", { exact: true }).waitFor();
+  await display.getByText("Display", { exact: true }).click();
+  assert(await displayBox("Priority").isChecked() && !(await displayBox("Module").isChecked()) && await displayBox("Backlog column (Kanban)").isChecked(), "Display defaults should match the desktop");
+  await displayBox("Priority").uncheck();
+  await card("Alpha").getByText("High", { exact: true }).waitFor({ state: "detached" });
+  await displayBox("Compact cards").check();
+  await m.locator("#board.compact").waitFor({ timeout: 5000 }).catch(() => { throw new Error("Compact cards did not set the board class"); });
+  await displayBox("Backlog column (Kanban)").uncheck();
+  await m.locator('#board section[aria-label="Backlog"]').waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("The backlog lane should be hidden in Kanban"); });
+  await m.keyboard.press("Escape");
+  assert(await m.locator("#display-scope details").evaluate((d) => !d.open), "Esc did not close the Display menu");
+  await m.getByRole("button", { name: "New task…" }).click();
+  const stash = m.getByRole("dialog", { name: /New task in/ });
+  await stash.getByLabel("Title", { exact: true }).fill("Stashed");
+  await stash.getByLabel("Lane").selectOption({ label: "Backlog" });
+  await stash.getByRole("button", { name: "Create task" }).click();
+  await m.locator("#board-status").getByText("Stashed added.").waitFor();
+  assert(await card("Stashed").count() === 0, "A backlog task showed in Kanban with the backlog hidden");
+  await m.getByRole("button", { name: "List", exact: true }).click();
+  await m.locator("#tasks").getByRole("button", { name: /Stashed/ }).waitFor();
+  await m.getByRole("button", { name: "Kanban", exact: true }).click();
+  await m.reload();
+  await m.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
+  await m.locator("#board.compact").waitFor({ timeout: 5000 }).catch(() => { throw new Error("Compact did not survive a reload"); });
+  assert(await m.locator('#board section[aria-label="Backlog"]').count() === 0 && await card("Alpha").count() === 0, "Hidden backlog did not survive a reload");
+  await m.getByRole("button", { name: "List", exact: true }).click();
+  await m.locator("#tasks").getByRole("button", { name: /Alpha/ }).waitFor();
+  assert(await m.locator("#tasks").getByText("High", { exact: true }).count() === 0, "Hidden priority did not survive a reload");
+  await m.getByRole("button", { name: "Kanban", exact: true }).click();
+  await display.getByText("Display", { exact: true }).click();
+  await displayBox("Backlog column (Kanban)").check();
+  await m.locator('#board section[aria-label="Backlog"]').waitFor();
+
   // Item 5: Home, project tabs, at the smallest window and on a phone, in a fresh store.
   const h = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   h.on("pageerror", (e) => { throw e; });

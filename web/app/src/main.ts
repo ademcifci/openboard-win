@@ -48,6 +48,12 @@ try {
   const saved = JSON.parse(ui("settings") ?? "{}") ?? {};
   settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
 } catch { /* a damaged value is the same as none */ }
+// Card display options, per browser like the desktop's per-PC ones (BoardDisplayMenu); the defaults are the desktop's.
+const display: Record<string, boolean> = { id: true, priority: true, due: true, labels: true, module: false, compact: false, backlog: true };
+try {
+  const saved = JSON.parse(ui("display") ?? "{}") ?? {};
+  for (const key of Object.keys(display)) if (typeof saved[key] === "boolean") display[key] = saved[key];
+} catch { /* a damaged value is the same as none */ }
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 // Mirrored by the inline script in index.html.
 const applyTheme = () => { document.documentElement.dataset.theme = settings.theme === "system" ? (systemDark.matches ? "dark" : "light") : settings.theme; };
@@ -502,9 +508,10 @@ async function refresh() {
   };
   // Priority, type (when not a plain task), labels and due date, like the desktop card.
   const cardMeta = (task: Task) => {
-    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${
-      labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}${
-      task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
+    const module = display.module ? modules.find((item) => item.id === task.module_id) : undefined;
+    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${display.priority && task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${module ? html`<span class="chip">${module.name}</span>` : null}${
+      display.labels ? labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`) : null}${
+      display.due && task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
   const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+Enter Control+[ Control+] Control+Shift+L"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
@@ -512,7 +519,7 @@ async function refresh() {
     @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
     @drop=${(event: DragEvent) => { if (view === "board") void dropOnTask(event, task); }}
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)} aria-current=${task.id === selectedTask ? "true" : "false"}
-    ><span class="card-key">${current?.key}-${task.number}</span> <span class="card-title">${task.title}</span>${cardMeta(task)}</button>`;
+    >${display.id ? html`<span class="card-key">${current?.key}-${task.number}</span> ` : null}<span class="card-title">${task.title}</span>${cardMeta(task)}</button>`;
   // The card's "Task actions" menu: one popup, filled for the task it was opened from; priority, type and labels are inline radio/check groups.
   const openMenu = (task: Task, button: HTMLButtonElement) => {
     const wasOpen = menuOwner === button && !taskMenu.hidden;
@@ -781,7 +788,8 @@ async function refresh() {
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
   render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)}${menuButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
-  render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
+  $("board").classList.toggle("compact", display.compact);
+  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
     @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
     ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
@@ -1184,11 +1192,14 @@ for (const id of ["filter-hide-done", "filter-due-soon"]) $(id).onchange = () =>
 document.addEventListener("click", (event) => {
   for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]")) if (!menu.contains(event.target as Node)) menu.open = false;
 });
-$("filter-scope").addEventListener("keydown", (event) => {
+for (const id of ["filter-scope", "display-scope"]) $(id).addEventListener("keydown", (event) => {
   const menu = (event.target as HTMLElement).closest<HTMLDetailsElement>("details.filter-menu");
   if (event.key !== "Escape" || !menu?.open) return;
   menu.open = false; menu.querySelector("summary")?.focus(); event.stopPropagation();
 });
+const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column (Kanban)"]];
+render(html`<details class="filter-menu display"><summary>Display</summary><fieldset><legend>Card display options</legend>${displayOptions.map(([key, text]) => html`<label><input type="checkbox" .checked=${display[key]}
+  @change=${(event: Event) => { display[key] = (event.target as HTMLInputElement).checked; setUi("display", JSON.stringify(display)); void refresh(); }}> ${text}</label>`)}</fieldset></details>`, $("display-scope"));
 $("filter-clear").onclick = () => {
   $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
   kindFilter.clear(); priorityFilter.clear(); labelFilter.clear(); moduleFilter = "";

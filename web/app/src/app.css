@@ -125,6 +125,7 @@ main[data-signout] .content, main[data-signout] #task-detail, main[data-signout]
 .filter-menu legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .filter-menu fieldset label { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 4px; }
 .filter-menu fieldset label:hover { background: var(--lane); }
+details.filter-menu.display:has(input) summary { border-color: var(--line); background: var(--surface); font-weight: 400; }
 .toolbar > label:not(.toggle) { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Board: 12 px between 272 px lanes, 12 px lane and 8 px card corners. */
@@ -138,6 +139,11 @@ button[data-task-id] {
 }
 button[data-task-id]:hover { background: var(--surface); border-color: color-mix(in srgb, var(--project) 45%, var(--card-line)); }
 button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text); padding: 9px 11px; box-shadow: 0 2px 6px rgba(40, 30, 80, 0.12); }
+#board.compact ul { gap: 4px; }
+#board.compact button[data-task-id] { padding: 5px 10px; }
+#board.compact button[data-task-id][aria-current="true"] { padding: 4px 9px; }
+#board.compact .card-title { margin: 0; }
+#board.compact .card-meta { margin-top: 3px; }
 .card-key { font-size: 12px; color: var(--muted); }
 .card-title { display: block; margin: 2px 0 0; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; }
