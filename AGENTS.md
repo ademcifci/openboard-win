@@ -22,9 +22,10 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
 openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--all] [--archived]
-              [--agent claude] [--session working]
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked | --unblocked]
+              [--all] [--archived] [--agent claude] [--session working]
                                                     open work items in board order (--blocked shows only blocked items,
+                                                    --unblocked only open items with no open blocker,
                                                     --all adds done, --archived lists the archived ones instead)
 openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
@@ -135,21 +136,6 @@ projects and lanes (and editing labels and modules) are on the command only;
 
 When more than one agent works on a board, claim an item before you start, so no other agent takes
 it. `claim_task` with your agent name (`claude`, `codex`; letters, digits, `.`, `-`, `_`) moves the
-item to In Progress and marks it `working` for you; the board shows who holds it. The answer has a
-`claim` key, given only to you: keep it for as long as you hold the item, and never use a key you
-didn't get from your own claim. Another session with the same agent name has its own key, so it
-can't take or change your claim. If another agent or session holds the item, the claim is refused:
-pick another item. Set `agent_session` to `blocked` (with your `agent` and `claim`) when you're stuck
-and keep the item; claiming it again with your `claim`, or setting `working`, goes on. When you
-finish, move it to `done`, which ends the claim; to stop without finishing, `release_task` it with
-your `agent` and `claim`. `force` takes over an item another agent or session left behind (a lost
-key included); use it only when the user asks. To see what you hold, list your items with `agent`
-and `session`.
-
-## Claiming work
-
-When more than one agent works on a board, claim an item before you start, so no other agent takes
-it. `claim_task` with your agent name (`claude`, `codex`; letters, digits, `.`, `-`, `_`) moves the
 item to In Progress and marks it `working` for you; task details show who holds it. The answer has a
 `claim` key, given only to you: keep it for as long as you hold the item, and never use a key you
 didn't get from your own claim. Another session with the same agent name has its own key, so it
@@ -168,6 +154,7 @@ a later sync resolves the conflicting fields, but cannot stop both agents from s
 
 - Read before you write: `show` the task, or `tasks` the lane, so you don't duplicate work.
 - Keep titles short and put detail in notes. Add what you did with `append_notes`.
+- Before starting work, `tasks WEB --unblocked` lists what nothing is holding up.
 - Claim a task (or move it to `doing`) when you start it and move it to `done` when it's finished.
 - The data is the user's own. To get rid of a duplicate or dropped item, archive it; delete only
   when the user asks.

@@ -63,7 +63,7 @@ pub const TOOLS: &[Tool] = &[
                     "session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Only items in this agent session (agent_session works too)" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" },
-                    "blocked": { "type": "boolean", "description": "List only open items blocked by an unfinished item" }
+                    "blocked": { "type": "boolean", "description": "true: only open items blocked by an unfinished item; false: only open items with none" }
                 },
                 "required": ["project"]
             })
@@ -860,14 +860,17 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
     let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
-    let only_blocked = args.flag("blocked");
+    let blocked_filter = args.0.get("blocked").and_then(Value::as_bool);
     tasks.sort_by_key(|task| {
         (context.lanes.iter().position(|lane| lane.id == task.lane_id).unwrap_or(usize::MAX), task.sort_order)
     });
     let listed: Vec<Value> = tasks
         .iter()
         .filter(|task| include_done || task.status != TaskStatus::Done)
-        .filter(|task| !only_blocked || blocked_ids.contains(&task.id))
+        .filter(|task| {
+            blocked_filter
+                .is_none_or(|wanted| task.status != TaskStatus::Done && blocked_ids.contains(&task.id) == wanted)
+        })
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
@@ -1507,8 +1510,11 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" => {
+                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "clear" => {
                     options.insert(key, json!(true));
+                }
+                "blocked" | "unblocked" => {
+                    options.insert("blocked".into(), json!(key == "blocked"));
                 }
                 "no_due" => {
                     options.insert("due".into(), json!(""));
@@ -1579,7 +1585,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "set_project_repository"
         }
         "tasks" => {
-            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--all]")?;
+            need(
+                1,
+                "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--all] [--blocked | --unblocked]",
+            )?;
             options.insert("project".into(), json!(positional[0]));
             if options.remove("all").is_some() {
                 options.insert("include_done".into(), json!(true));
@@ -2456,6 +2465,14 @@ mod tests {
             parse_command(&argv("export|backup.json|--project|WEB")).unwrap(),
             Command::Tool("export_data", json!({ "file": "backup.json", "project": "WEB" }))
         );
+        assert_eq!(
+            parse_command(&argv("tasks|WEB|--blocked|--module|Launch")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "blocked": true, "module": "Launch" }))
+        );
+        assert_eq!(
+            parse_command(&argv("tasks|WEB|--unblocked")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "blocked": false }))
+        );
         assert!(parse_command(&argv("export|a.json|b.json")).is_err());
         assert_eq!(
             parse_command(&argv("import|backup.json")).unwrap(),
@@ -2643,6 +2660,30 @@ mod tests {
         run(&store, "unlink_task", json!({ "id": "WEB-2", "link_id": unlink_id })).unwrap();
         let blocked_after = run(&store, "list_tasks", json!({ "project": "WEB", "blocked": true })).unwrap();
         assert!(blocked_after.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unblocked_lists_open_items_nothing_holds_up() {
+        let store = store();
+        for title in ["First", "Second", "Third"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        run(&store, "link_task", json!({ "id": "WEB-1", "kind": "blocks", "target": "WEB-2" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-3", "status": "done" })).unwrap();
+        let ids = |blocked: bool| -> Vec<String> {
+            let listed = run(&store, "list_tasks", json!({ "project": "WEB", "blocked": blocked })).unwrap();
+            listed.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(ids(true), ["WEB-2"]);
+        assert_eq!(ids(false), ["WEB-1"], "done items are not open");
+    }
+
+    #[test]
+    fn the_built_in_guide_documents_unblocked() {
+        let guide = guide();
+        for word in ["--blocked", "--unblocked", "tasks WEB --unblocked"] {
+            assert!(guide.contains(word), "the guide never mentions {word}");
+        }
     }
 
     #[test]
