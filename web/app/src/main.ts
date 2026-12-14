@@ -1,6 +1,7 @@
 import { html, render } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
 import { live } from "lit-html/directives/live.js";
+import { ifDefined } from "lit-html/directives/if-defined.js";
 import { checklistLineIndexes, continueList, notesHtml, toggleChecklist } from "./notes";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -490,13 +491,63 @@ async function refresh() {
       labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}${
       task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
-  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+Enter Control+[ Control+]"
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+Enter Control+[ Control+] Control+Shift+L"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
     @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
     @drop=${(event: DragEvent) => { if (view === "board") void dropOnTask(event, task); }}
     @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)} aria-current=${task.id === selectedTask ? "true" : "false"}
     ><span class="card-key">${current?.key}-${task.number}</span> <span class="card-title">${task.title}</span>${cardMeta(task)}</button>`;
+  // The card's "Task actions" menu: one popup, filled for the task it was opened from; priority, type and labels are inline radio/check groups.
+  const openMenu = (task: Task, button: HTMLButtonElement) => {
+    const wasOpen = menuOwner === button && !taskMenu.hidden;
+    closeMenu();
+    if (wasOpen || !current) return;
+    const project = current;
+    const id = `${project.key}-${task.number}`;
+    const change = async (changes: Record<string, unknown>, done: string) => {
+      if (editing) return;
+      try {
+        await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes: { id, ...changes } });
+        $("board-status").textContent = `${task.title}: ${done}.`;
+        await refresh(); void syncNow();
+      } catch (error) { $("board-status").textContent = `Could not update task: ${(error as Error).message}`; }
+    };
+    const item = (text: string, action: () => unknown, checked?: boolean) => html`<button type="button" role=${checked === undefined ? "menuitem" : "menuitemradio"} tabindex="-1"
+      aria-checked=${ifDefined(checked === undefined ? undefined : String(checked))} @click=${async () => { closeMenu(true); await action(); }}>${text}</button>`;
+    const group = (name: string, items: unknown) => html`<div role="group" aria-label=${name}><span class="menu-heading" aria-hidden="true">${name}</span>${items}</div>`;
+    const names = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name);
+    render(html`${item("Open details", () => openTask(task))}
+      ${item("Edit", () => {
+        if (editing) return;
+        selectedTask = task.id; $("task-detail").hidden = false;
+        editTask(task, project, lanes, labels, modules);
+        $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus();
+      })}
+      ${isDone(task) ? null : item("Mark done", () => markDone(task))}
+      ${item(pinned("task", task.id) ? "Unpin" : "Pin", () => togglePin("task", task.id))}
+      ${item("Copy ID", () => copyId(task))}
+      ${item("Add link…", () => addLinkTo(task.id))}
+      ${group("Priority", ["none", "low", "medium", "high", "urgent"].map((value) => item(capital(value), () => change({ priority: value }, `priority ${value}`), task.priority === value)))}
+      ${group("Type", ["task", "bug", "feature", "improvement"].map((value) => item(capital(value), () => change({ type: value }, `type ${value}`), task.kind === value)))}
+      ${labels.length ? group("Labels", labels.map((label) => {
+        const on = task.label_ids.includes(label.id);
+        return html`<button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked=${String(on)} @click=${async () => { closeMenu(true); await change({ labels: on ? names.filter((name) => name !== label.name) : [...names, label.name] }, `${on ? "removed" : "added"} label ${label.name}`); }}>${label.name}</button>`;
+      })) : null}
+      ${item("Archive", () => setArchive(task, false))}
+      ${item("Delete…", () => deleteTask(task))}`, taskMenu);
+    menuOwner = button;
+    button.setAttribute("aria-expanded", "true");
+    taskMenu.setAttribute("aria-label", `Task actions for ${id}`);
+    taskMenu.hidden = false;
+    const box = button.getBoundingClientRect();
+    taskMenu.style.left = `${Math.max(8, Math.min(box.right - taskMenu.offsetWidth, innerWidth - taskMenu.offsetWidth - 8))}px`;
+    taskMenu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - taskMenu.offsetHeight - 8))}px`;
+    taskMenu.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+  };
+  const menuButton = (task: Task) => html`<button type="button" class="task-menu-button" aria-label=${`Task actions for ${current?.key}-${task.number}`} aria-haspopup="menu" aria-expanded="false"
+    @click=${(event: Event) => openMenu(task, event.currentTarget as HTMLButtonElement)}
+    @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openMenu(task, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button>`;
   const moveProject = async (project: Project, index: number) => {
     try {
       await call("move_project", { id: project.id, index, expected: projects.map((item) => item.id) });
@@ -714,11 +765,11 @@ async function refresh() {
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
-  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
+  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)}${menuButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
   render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
     @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
-    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
@@ -790,7 +841,7 @@ async function refresh() {
       <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink({ kind: linkKind, target: linkTarget }); }}>
         <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
           <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
-        <label>Link target <input .value=${live(linkTarget)} placeholder=${linkKind === "evidence" ? "URL or path" : `${current?.key}-1`} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
+        <label>Link target <input id="link-target" .value=${live(linkTarget)} placeholder=${linkKind === "evidence" ? "URL or path" : `${current?.key}-1`} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
         <button type="submit">Add link</button><span role="alert">${linkError}</span>
       </form>
     </section>
@@ -906,6 +957,42 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     </form>`, $("task-detail"));
 }
 
+const taskMenu = $("task-menu");
+let menuOwner: HTMLButtonElement | undefined;
+function closeMenu(restoreFocus = false) {
+  if (taskMenu.hidden) return;
+  taskMenu.hidden = true; render(null, taskMenu);
+  menuOwner?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) menuOwner?.focus();
+}
+taskMenu.addEventListener("keydown", (event) => {
+  const items = Array.from(taskMenu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const go = (index: number) => { event.preventDefault(); items[(index + items.length) % items.length]?.focus(); };
+  if (event.key === "ArrowDown") go(at + 1);
+  else if (event.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+  else if (event.key === "Home") go(0);
+  else if (event.key === "End") go(-1);
+  else if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); closeMenu(true); }
+});
+document.addEventListener("click", (event) => { if (!taskMenu.contains(event.target as Node) && !menuOwner?.contains(event.target as Node)) closeMenu(); });
+addEventListener("resize", () => closeMenu());
+// Opens a task's details with the link target ready, for the menu and Ctrl+Shift+L.
+async function addLinkTo(id: string) {
+  if (editing || !id) return;
+  selectedTask = id; linkTarget = ""; linkError = ""; cycleError = "";
+  await refresh();
+  $("task-detail").querySelector<HTMLInputElement>("#link-target")?.focus();
+}
+// Alt+N and Ctrl+Shift+L, as the desktop's shortcuts; ignored while typing or in a dialog.
+document.addEventListener("keydown", (event) => {
+  if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]") || event.metaKey) return;
+  if (event.altKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyN") { event.preventDefault(); if (!$<HTMLButtonElement>("new-task").disabled) $("new-task").click(); }
+  else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyL") {
+    event.preventDefault();
+    void addLinkTo((document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask);
+  }
+});
 const setView = (next: "list" | "board") => {
   view = next;
   if (projectId) { layouts[projectId] = next; setUi("layouts", JSON.stringify(layouts)); }

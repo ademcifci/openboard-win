@@ -38,6 +38,9 @@ storage, per browser). Hide sidebar / Show sidebar at the top of the content, or
 stacked block).
 Settings (the sidebar button, or `Ctrl+,`) holds Confirm before deleting a task, Add new tasks to the top of the lane, the
 default layout for projects with none remembered, and Appearance (System, Light or Dark); they are kept per browser.
+Each card and list row has a Task actions (`…`) button right after it in tab order, opening a menu (arrow keys, Esc) with Open
+details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Type, Labels, Archive and Delete. `Alt+N` opens New task and
+`Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.

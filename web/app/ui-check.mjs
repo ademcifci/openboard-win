@@ -117,6 +117,87 @@ try {
   await page.locator("#tasks").getByRole("button", { name: "D dialog" }).waitFor({ state: "detached" });
   assert(confirms === 1, "Delete still asked with the setting off");
 
+  // Item 4: card actions menu and the New task / Add link shortcuts, in a fresh store.
+  const m = await (await browser.newContext()).newPage();
+  m.on("pageerror", (e) => { throw e; });
+  await m.goto(origin);
+  await m.getByLabel("Project name").fill("Menu");
+  await m.getByRole("button", { name: "Create project" }).click();
+  await m.getByRole("button", { name: "Menu", exact: true }).waitFor();
+  await m.locator("summary", { hasText: "Manage Menu" }).click();
+  await m.getByLabel("Label name").fill("Urgent bits");
+  await m.getByRole("button", { name: "Add label" }).click();
+  await m.locator("#label-list").getByText("Urgent bits", { exact: true }).waitFor();
+  await m.locator("summary", { hasText: "Manage Menu" }).click();
+  for (const title of ["Alpha", "Beta", "Gamma"]) {
+    await m.getByLabel("Task title").fill(title);
+    await m.getByRole("button", { name: "Add task" }).click();
+    await m.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
+  }
+  await m.getByRole("button", { name: "Board", exact: true }).click();
+  const card = (title) => m.locator("#board").getByRole("button", { name: new RegExp(title) });
+  const actions = (title) => m.locator("#board li").filter({ hasText: title }).getByRole("button", { name: /^Task actions for/ });
+  const menu = m.getByRole("menu");
+  const focusedName = () => m.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent.trim());
+  await card("Alpha").focus();
+  await m.keyboard.press("Tab");
+  assert(/^Task actions for [A-Z]+-\d+$/.test(await focusedName()), `Tab from a card should reach its actions button: ${await focusedName()}`);
+  await m.keyboard.press("Enter");
+  await menu.waitFor();
+  assert(await actions("Alpha").getAttribute("aria-expanded") === "true" && await focusedName() === "Open details", "Menu did not open on its first item");
+  await m.keyboard.press("ArrowDown");
+  assert(await focusedName() === "Edit", "ArrowDown did not move to the next item");
+  await m.keyboard.press("End");
+  assert(await focusedName() === "Delete…", "End did not move to the last item");
+  await m.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert(await actions("Alpha").evaluate((button) => document.activeElement === button) && await actions("Alpha").getAttribute("aria-expanded") === "false", "Esc did not return focus to the actions button");
+  const choose = async (title, name, role = "menuitem") => { await actions(title).click(); await menu.getByRole(role, { name, exact: true }).click(); };
+  await choose("Alpha", "High", "menuitemradio");
+  await card("Alpha").getByText("High", { exact: true }).waitFor();
+  await choose("Alpha", "Bug", "menuitemradio");
+  await card("Alpha").getByText("Bug", { exact: true }).waitFor();
+  await choose("Alpha", "Urgent bits", "menuitemcheckbox");
+  await card("Alpha").getByText("Urgent bits").waitFor();
+  await choose("Alpha", "Urgent bits", "menuitemcheckbox");
+  await card("Alpha").getByText("Urgent bits").waitFor({ state: "detached" });
+  await choose("Alpha", "Pin");
+  await m.locator("#pins").getByRole("button", { name: "Unpin Alpha" }).waitFor();
+  await choose("Alpha", "Unpin");
+  await m.locator("#pins").getByRole("button", { name: "Unpin Alpha" }).waitFor({ state: "detached" });
+  await choose("Alpha", "Copy ID");
+  await m.locator("#board-status").getByText(/^(Copied|Could not copy)/).waitFor();
+  await choose("Alpha", "Open details");
+  await m.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "Alpha" }).waitFor();
+  await choose("Beta", "Edit");
+  await m.waitForFunction(() => document.activeElement?.getAttribute("name") === "title", null, { timeout: 5000 }).catch(() => { throw new Error("Edit from the menu did not focus the title"); });
+  await m.getByRole("button", { name: "Cancel edit" }).click();
+  await choose("Beta", "Add link…");
+  await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Add link from the menu did not focus the link target"); });
+  await choose("Gamma", "Mark done");
+  await m.locator("#board-status").getByText("Gamma marked done.").waitFor();
+  await actions("Gamma").click();
+  assert(await menu.getByRole("menuitem", { name: "Mark done" }).count() === 0, "A done task still offers Mark done");
+  await m.keyboard.press("Escape");
+  await choose("Gamma", "Archive");
+  await card("Gamma").waitFor({ state: "detached" });
+  m.once("dialog", (d) => d.accept());
+  await choose("Beta", "Delete…");
+  await card("Beta").waitFor({ state: "detached" });
+  // Shortcuts: Alt+N opens New task, Ctrl+Shift+L focuses the link target of the focused card.
+  await m.locator("body").click({ position: { x: 1, y: 1 } });
+  await m.keyboard.press("Alt+n");
+  await m.getByRole("dialog", { name: /New task in/ }).waitFor();
+  await m.keyboard.press("Alt+n"); // a dialog is open: ignored
+  await m.keyboard.press("Escape");
+  await m.getByRole("dialog", { name: /New task in/ }).waitFor({ state: "hidden" });
+  await m.getByLabel("Task title").focus();
+  await m.keyboard.press("Alt+n"); // typing in a field: ignored
+  assert(await m.getByRole("dialog", { name: /New task in/ }).count() === 0 || !(await m.getByRole("dialog", { name: /New task in/ }).isVisible()), "Alt+N fired while typing");
+  await card("Alpha").focus();
+  await m.keyboard.press("Control+Shift+L");
+  await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Ctrl+Shift+L did not focus the link target"); });
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);
