@@ -122,6 +122,42 @@ pub struct Pin {
     pub sort_order: i64,
 }
 
+/// A work item tied to an item outside OpenBoard by a connector: a GitHub issue, a Linear ticket.
+/// A task has at most one per connector, and an outside item belongs to one task. `agreed` is what
+/// both sides last agreed on (a JSON object the connector writes), so a two-way connector can tell
+/// which side changed a field since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct OutsideLink {
+    pub id: String,
+    pub task_id: String,
+    /// The connector's name, like `github`: letters, digits, `.`, `-`, `_`.
+    pub connector: String,
+    /// The item's id over there, like `owner/repo#24`.
+    pub outside_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub agreed: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// A link from a work item to another work item (`blocks`, `relates`) or to an evidence URL/path (`evidence`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ItemLink {
+    pub id: String,
+    /// Files from before version 13 called this `source_id`.
+    #[serde(alias = "source_id")]
+    pub source_item: String,
+    pub kind: LinkKind,
+    #[serde(default)]
+    pub target_item: Option<String>,
+    #[serde(default)]
+    pub target_ref: Option<String>,
+    pub created_at: i64,
+}
+
 /// Theme colors as stored: `#RRGGBB` in upper case, at most three.
 pub(crate) fn normalized_theme_colors(colors: &[String]) -> Result<Vec<String>, CoreError> {
     if colors.len() > MAX_THEME_COLORS {
@@ -228,6 +264,12 @@ pub struct TaskItem {
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+    /// Full resolved Git commit object ID, independent of task completion.
+    #[serde(default)]
+    pub commit_id: Option<String>,
+    /// Read-only Git committer timestamp (ISO 8601 with timezone).
+    #[serde(default)]
+    pub commit_date: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<String>,
     #[serde(default)]
@@ -266,6 +308,16 @@ pub struct TaskChange {
     pub old_value: String,
     #[serde(default)]
     pub new_value: String,
+    #[serde(default)]
+    pub actor: String,
+    /// Empty for an edit made on this device. For one from another device or a connector:
+    /// `applied`, `older` (kept, not applied: a newer edit won), `refused` (it broke a rule), or
+    /// `renumbered`.
+    #[serde(default)]
+    pub outcome: String,
+    /// This entry's number in this store, for restoring it (`t<seq>`). Export files leave it out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seq: i64,
 }
 
 /// How two work items, or an item and a piece of evidence, are linked.
@@ -309,19 +361,6 @@ impl FromSql for LinkKind {
         let text = value.as_str()?;
         Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown link kind '{text}'").into()))
     }
-}
-
-/// A link as stored and exported: from `source_id` to an item or, for evidence, to a reference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemLink {
-    pub id: String,
-    pub kind: LinkKind,
-    pub source_id: String,
-    #[serde(default)]
-    pub target_item: Option<String>,
-    #[serde(default)]
-    pub target_ref: Option<String>,
-    pub created_at: i64,
 }
 
 /// Which end of the link the viewed task is.
@@ -660,6 +699,42 @@ pub(crate) fn required_text(value: &str, field: &str) -> Result<String, CoreErro
         return Err(CoreError::invalid(format!("{field} cannot be empty.")));
     }
     Ok(trimmed.to_string())
+}
+
+pub(crate) fn validate_commit_metadata(id: Option<&str>, date: Option<&str>) -> Result<(), CoreError> {
+    match (id, date) {
+        (None, None) => Ok(()),
+        (Some(id), Some(date)) => {
+            if ![40, 64].contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(CoreError::invalid("A resolved commit requires its full Git hash."));
+            }
+            let bytes = date.as_bytes();
+            if bytes.len() != 25
+                || bytes[10] != b'T'
+                || bytes[13] != b':'
+                || bytes[16] != b':'
+                || !b"+-".contains(&bytes[19])
+                || bytes[22] != b':'
+                || !date.is_ascii()
+            {
+                return Err(CoreError::invalid("A commit requires Git's exact ISO 8601 timestamp with timezone."));
+            }
+            validate_date(&date[..10])?;
+            for (start, max) in [(11, 23), (14, 59), (17, 59), (20, 23), (23, 59)] {
+                if !date[start..start + 2].bytes().all(|b| b.is_ascii_digit())
+                    || date[start..start + 2].parse::<u32>().map_or(true, |n| n > max)
+                {
+                    return Err(CoreError::invalid("Invalid commit timestamp."));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(CoreError::invalid("A commit hash and its Git timestamp must be stored together.")),
+    }
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {

@@ -418,7 +418,7 @@ fn rule6_unique_clashes_keep_the_lower_id() {
     converge(&p.a, &p.b, "rule 6");
     for s in [&p.a, &p.b] {
         assert_eq!(count(s, &format!("SELECT count(*) FROM pin WHERE task_id = '{x}'")), 1);
-        assert_eq!(count(s, &format!("SELECT count(*) FROM item_link WHERE source_id = '{x}'")), 1);
+        assert_eq!(count(s, &format!("SELECT count(*) FROM item_link WHERE source_item = '{x}'")), 1);
     }
     let lowest: String =
         p.a.connection().query_row(&format!("SELECT id FROM pin WHERE task_id = '{x}'"), [], |r| r.get(0)).unwrap();
@@ -683,10 +683,6 @@ fn rule11_history_edits_and_deletes_sync() {
     assert_eq!(p.a.task_history(t.id.clone()).unwrap(), p.b.task_history(t.id).unwrap());
 }
 
-fn noop(_: &Connection) -> Result<(), CoreError> {
-    Ok(())
-}
-
 fn drop_module_description(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE module DROP COLUMN description")?;
     Ok(())
@@ -713,8 +709,8 @@ fn migrations_that_drop_a_column_or_rebuild_a_table_work_with_sync_on() {
     s.sync_enable("x".into()).unwrap();
     {
         let conn = s.connection();
-        let list: [db::Migration; 12] =
-            [noop, noop, noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
+        let mut list = db::MIGRATIONS.to_vec();
+        list.extend([drop_module_description as db::Migration, rebuild_lane]);
         super::before_migrations(&conn, list.len()).unwrap();
         db::migrate(&conn, &list).unwrap();
         super::after_migrations(&conn).unwrap();
@@ -1126,7 +1122,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -1500,7 +1496,7 @@ fn a_deleted_link_endpoint_does_not_hide_another_missing_endpoint() {
     let fields = [
         ("present", serde_json::Value::Null),
         ("kind", serde_json::json!("relates")),
-        ("source_id", serde_json::json!(deleted)),
+        ("source_item", serde_json::json!(deleted)),
         ("target_item", serde_json::json!("unknown-task")),
         ("target_ref", serde_json::Value::Null),
         ("created_at", serde_json::json!(1)),
