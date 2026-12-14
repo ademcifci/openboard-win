@@ -79,7 +79,6 @@ let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
-let cycleError = "";
 // As on the desktop (BoardFilters): any value within a category, every active category.
 const kindFilter = new Set<string>();
 const priorityFilter = new Set<string>();
@@ -115,13 +114,11 @@ const dueText = (date: string) => {
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { completed_at?: number | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
+type Task = { completed_at?: number | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
-type Cycle = Named & { start_date: string; end_date: string };
 type Pin = { id: string; kind: "task" | "cycle" | "module"; item_id: string };
-const cycleEdits = new Map<string, { name: string; start_date: string; end_date: string; baseline: Cycle }>();
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
 type TaskChange = { at: number; field: string; old_value: string; new_value: string };
 const propertyDrafts = new Map<string, string>();
@@ -377,9 +374,9 @@ async function refresh() {
   applyHome();
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules, cycles, pins, archived, blocked]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[], Record<string, number>] = projectId
-    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("pins", args), call("archived_tasks", args), call("blocked_counts", args)])
-    : [[], [], [], [], [], [], [], {}];
+  const [tasks, lanes, labels, modules, pins, archived, blocked]: [Task[], Lane[], Label[], Module[], Pin[], Task[], Record<string, number>] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("pins", args), call("archived_tasks", args), call("blocked_counts", args)])
+    : [[], [], [], [], [], [], {}];
   if (version !== refreshVersion) return;
   // A label or module deleted here or elsewhere drops out of the filter (desktop BoardFilters.Prune).
   for (const id of labelFilter) if (!labels.some((label) => label.id === id)) labelFilter.delete(id);
@@ -436,16 +433,16 @@ async function refresh() {
     try { await navigator.clipboard.writeText(id); $("board-status").textContent = `Copied ${id}.`; }
     catch { $("board-status").textContent = `Could not copy. The task ID is ${id}.`; }
   };
-  const openTask = (task: Task) => { if (!editing) { setHome(false); selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { setHome(false); selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
   const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
   const togglePin = async (kind: Pin["kind"], id: string) => {
     if (!current) return;
     try { await call("set_pin", { project_id: current.id, kind, id, expected: pinned(kind, id) }); $("pins-status").textContent = "Pin updated."; await refresh(); void syncNow(); }
     catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
   };
-  const movePin = async (pin: Pin, index: number) => {
+  const movePin = async (pin: Pin, before: Pin) => {
     if (!current) return;
-    try { await call("move_pin", { project_id: current.id, id: pin.id, index, expected: pins.map((item) => item.id) }); $("pins-status").textContent = "Pin moved."; await refresh(); void syncNow(); }
+    try { await call("move_pin", { project_id: current.id, id: pin.id, index: pins.indexOf(before), expected: pins.map((item) => item.id) }); $("pins-status").textContent = "Pin moved."; await refresh(); void syncNow(); }
     catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
   };
   const moveTask = async (task: Task, lane: Lane) => {
@@ -647,20 +644,21 @@ async function refresh() {
     <h2>Labels</h2><ul class="plain" aria-label="Labels in this project">${labels.length ? labels.map((label) => sideItem(label.name, () => {
       if (editing) return; openPart(); labelFilter.clear(); labelFilter.add(label.id); setTab("tasks"); void refresh();
     })) : html`<li class="muted small">None</li>`}</ul>`, $("side-parts"));
-  render(pins.map((pin, index) => {
-    const item = pin.kind === "task" ? tasks.find((task) => task.id === pin.item_id) : (pin.kind === "cycle" ? cycles : modules).find((item) => item.id === pin.item_id);
+  // Cycle pins (made on the desktop) stay in the store but are not shown; moves count positions among all pins.
+  const shown = pins.filter((pin) => pin.kind !== "cycle");
+  render(shown.map((pin, index) => {
+    const item = pin.kind === "task" ? tasks.find((task) => task.id === pin.item_id) : modules.find((item) => item.id === pin.item_id);
     const name = item ? ("title" in item ? item.title : item.name) : "Unavailable item";
     return html`<li><button type="button" ?disabled=${!item} @click=${() => {
       if (!item) return;
       if (pin.kind === "task") openTask(item as Task);
       else {
-        if (pin.kind === "cycle") { setTab("tasks"); $<HTMLDetailsElement>("project-setup").open = true; } else setTab("modules");
-        $(pin.kind === "cycle" ? "cycle-list" : "module-list")
-          .querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(pin.item_id)}"] button`)?.focus();
+        setTab("modules");
+        $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(pin.item_id)}"] button`)?.focus();
       }
     }}>${name}</button>
-    <button type="button" aria-label=${`Move ${name} pin up`} ?disabled=${index === 0} @click=${() => movePin(pin, index - 1)}>Up</button>
-    <button type="button" aria-label=${`Move ${name} pin down`} ?disabled=${index === pins.length - 1} @click=${() => movePin(pin, index + 1)}>Down</button>
+    <button type="button" aria-label=${`Move ${name} pin up`} ?disabled=${index === 0} @click=${() => movePin(pin, shown[index - 1])}>Up</button>
+    <button type="button" aria-label=${`Move ${name} pin down`} ?disabled=${index === shown.length - 1} @click=${() => movePin(pin, shown[index + 1])}>Down</button>
     ${item ? html`<button type="button" aria-label=${`Unpin ${name}`} @click=${() => togglePin(pin.kind, pin.item_id)}>Unpin</button>` : null}</li>`;
   }), $("pins"));
   $("project-setup").querySelector("summary")!.textContent = `Manage ${current?.name ?? "project"}`;
@@ -769,31 +767,6 @@ async function refresh() {
     <button type="button" aria-label=${`${pinned("module", module.id) ? "Unpin" : "Pin"} ${module.name}`} @click=${() => togglePin("module", module.id)}>${pinned("module", module.id) ? "Unpin" : "Pin"}</button>
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
       <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
-  render(cycles.map((cycle) => {
-    const draft = cycleEdits.get(cycle.id);
-    const expected = (base: Cycle) => ({ expected_name: base.name, expected_start_date: base.start_date, expected_end_date: base.end_date });
-    return html`<li data-item-id=${cycle.id}><span class="row-name">${cycle.name} <span class="muted small">${cycle.start_date} – ${cycle.end_date}</span></span>
-      <button type="button" aria-label=${`${pinned("cycle", cycle.id) ? "Unpin" : "Pin"} ${cycle.name}`} @click=${() => togglePin("cycle", cycle.id)}>${pinned("cycle", cycle.id) ? "Unpin" : "Pin"}</button>
-      ${draft ? html`<form @submit=${async (event: SubmitEvent) => {
-        event.preventDefault();
-        await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
-          try {
-            await call("update_cycle", { project_id: current!.id, id: cycle.id, ...expected(draft.baseline), name: draft.name, start_date: draft.start_date, end_date: draft.end_date });
-            cycleEdits.delete(cycle.id); $("project-setup-status").textContent = "Cycle saved."; await refresh(); void syncNow();
-          } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
-        });
-      }}>
-        <label>Name for ${cycle.name} <input required .value=${draft.name} @input=${(e: Event) => { draft.name = (e.target as HTMLInputElement).value; }}></label>
-        <label>Start date for ${cycle.name} <input type="date" required .value=${draft.start_date} @input=${(e: Event) => { draft.start_date = (e.target as HTMLInputElement).value; }}></label>
-        <label>End date for ${cycle.name} <input type="date" required .value=${draft.end_date} @input=${(e: Event) => { draft.end_date = (e.target as HTMLInputElement).value; }}></label>
-        <button>Save cycle</button><button type="button" @click=${() => { cycleEdits.delete(cycle.id); void refresh(); }}>Cancel</button>
-      </form>` : html`<button type="button" aria-label=${`Edit cycle ${cycle.name}`} @click=${() => { cycleEdits.set(cycle.id, { ...cycle, baseline: cycle }); void refresh(); }}>Edit</button>
-        <button type="button" aria-label=${`Delete cycle ${cycle.name}`} @click=${async () => {
-          if (!window.confirm(`Delete cycle “${cycle.name}”? Its tasks will remain.`)) return;
-          try { await call("delete_cycle", { project_id: current!.id, id: cycle.id, ...expected(cycle) }); $("project-setup-status").textContent = "Cycle deleted."; await refresh(); void syncNow(); }
-          catch (error) { $("project-setup-status").textContent = (error as Error).message; }
-        }}>Delete</button>`}</li>`;
-  }), $("cycle-list"));
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
@@ -872,13 +845,7 @@ async function refresh() {
     <dt>Labels</dt><dd>${labels.some((label) => task.label_ids.includes(label.id)) ? html`<span class="chips">${labels.filter((label) => task.label_ids.includes(label.id)).map((label) =>
       html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}</span>` : "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd>
-    <dt><label for="task-cycle">Cycle</label></dt><dd><select id="task-cycle" .value=${task.cycle_id ?? ""} @change=${async (event: Event) => {
-      const select = event.target as HTMLSelectElement;
-      const cycleId = select.value; select.disabled = true;
-      try { await call("set_task_cycle", { project_id: current!.id, id: task.id, expected: task.cycle_id ?? null, cycle_id: cycleId }); if (selectedTask === task.id) cycleError = ""; await refresh(); void syncNow(); }
-      catch (error) { if (selectedTask === task.id) cycleError = (error as Error).message; await refresh(); }
-    }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></dd></dl>
-    <p role="alert">${cycleError}</p>
+    </dl>
     <div class="detail-actions">
       <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
       ${isDone(task) ? null : html`<button type="button" @click=${() => markDone(task)}>Mark done</button>`}
@@ -1135,7 +1102,7 @@ addEventListener("resize", () => closeMenu());
 // Opens a task's details with the link target ready, for the menu and Ctrl+Shift+L.
 async function addLinkTo(id: string) {
   if (editing || !id) return;
-  selectedTask = id; linkTarget = ""; linkError = ""; cycleError = "";
+  selectedTask = id; linkTarget = ""; linkError = "";
   await refresh();
   $("task-detail").querySelector<HTMLInputElement>("#link-target")?.focus();
 }
@@ -1256,7 +1223,7 @@ $("filter-clear").onclick = () => {
   void refresh();
 };
 
-for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"], ["cycle-form", "create_cycle"]] as const) {
+for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"]] as const) {
   $<HTMLFormElement>(formId).onsubmit = async (event) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;

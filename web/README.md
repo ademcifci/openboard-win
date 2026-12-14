@@ -15,9 +15,8 @@ checklists and quotes (an empty item ends the list). The details panel renders n
 links are clickable, as on the desktop. Tasks can be filtered by type, priority and label (several at once: any of the ticked values) and by module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
-added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
-edited, deleted and assigned to tasks. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
-Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
+Tasks and modules can be pinned and reordered in the project's pinned list.
 The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
 the right. It follows the system's light or dark theme unless Appearance says otherwise; on phones the panes stack with the board after the project list.
@@ -37,7 +36,8 @@ The browser remembers the last project, each project's List or Kanban layout and
 storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
 stacked block).
 Settings (the sidebar button, or `Ctrl+,`) holds Confirm before deleting a task, Add new tasks to the top of the lane, the
-default layout for projects with none remembered, and Appearance (System, Light or Dark); they are kept per browser.
+default layout for projects with none remembered, Show modules and labels in the sidebar, and Appearance (System, Light or Dark); they are kept per browser.
+It also lists the keyboard shortcuts. New project (sidebar button, or `Ctrl+Alt+O`) asks for name, key, colour and icon. The web app does not show cycles; the data stays and syncs.
 Each card and list row has a Task actions (`…`) button right after it in tab order, opening a menu (arrow keys, Esc) with Open
 details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Type, Labels, Archive and Delete. `Alt+N` opens New task and
 `Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog.
@@ -45,7 +45,7 @@ Home (the sidebar item above the projects, and the start page until a project ha
 its open and done counts, and the open tasks due within a week or overdue (marked, with the year when it is not this one) across projects. Each project has Overview, Board, Modules and Labels
 tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,
 overdue and done counts, progress, due soon, recently completed, and labels and modules with done counts; a label or module
-opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes, cycles and the
+opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes and the
 project's fields stay in Manage project.
 A formatting toolbar above the notes field (in the editor and the New task dialog: Bold, Italic, Heading, Quote, Checklist,
 Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in the field) wraps the selection or prefixes its

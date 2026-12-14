@@ -187,7 +187,7 @@ button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text)
 #sync-setup { font-size: 13px; padding: 8px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
 .lane-name { color: var(--muted); font-size: 12px; min-width: 96px; }
 
-/* Compact list rows (links, lanes, labels, modules, cycles, archived items). */
+/* Compact list rows (links, lanes, labels, modules, archived items). */
 ul.rows > li .row-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 ul.rows button, button.small { min-height: 28px; padding: 0 10px; font-size: 13px; }
 ul.rows form { flex-wrap: wrap; gap: 6px; }

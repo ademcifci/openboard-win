@@ -475,6 +475,8 @@ try {
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A module search result should open the Modules tab"); });
   assert(await o.evaluate(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search")), "The module should be focused");
   assert(await o.getByLabel("Search projects and tasks").inputValue() === "", "Search should clear after opening a result");
+  // Item 7: the web shows no cycles anywhere (data and sync are untouched).
+  assert(await o.evaluate(() => !document.querySelector("#cycle-list, #cycle-form, #task-cycle") && !/\bcycles?\b/i.test(document.querySelector("main").innerText)), "Cycle UI should be gone");
   // Settings: shortcuts list, and modules and labels in the sidebar.
   await o.setViewportSize({ width: 800, height: 600 });
   const oSettings = o.getByRole("dialog", { name: "Settings" });
