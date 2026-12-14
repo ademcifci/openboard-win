@@ -261,11 +261,15 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.waitForFunction(() => [...document.querySelectorAll("#module-list input")].some((input) => input.value === "Module details"));
   await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.querySelector("select")?.value === "done"));
   await a.getByRole("button", { name: "Edit task" }).click();
-  await a.getByLabel("Title", { exact: true }).fill("An unfinished edit");
   await b.getByRole("button", { name: "Edit task" }).click();
   await b.getByLabel("Title", { exact: true }).fill("Changed elsewhere");
   await b.getByRole("button", { name: "Save task" }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
+  // Autosave on blur hits the conflict: the message shows, the draft stays, and nothing was overwritten.
+  await a.getByLabel("Title", { exact: true }).fill("An unfinished edit");
+  await a.keyboard.press("Tab");
+  await a.getByRole("alert").getByText("This task changed elsewhere", { exact: false }).waitFor();
+  if (await a.getByLabel("Title", { exact: true }).inputValue() !== "An unfinished edit") throw new Error("Title draft was lost after the autosave conflict");
   await a.getByRole("button", { name: "Save task" }).click();
   await a.getByRole("alert").getByText("This task changed elsewhere", { exact: false }).waitFor();
   await a.getByRole("button", { name: "Cancel edit" }).click();

@@ -1079,17 +1079,41 @@ function notesField(id: string, value: string) {
 
 function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], modules: Named[]) {
   editing = true;
-  const cancel = () => { editing = false; void refresh(); };
+  // Title and notes save themselves after a pause and on blur (the desktop inspector's autosave), field by field, through the same
+  // conflict-checked call as Save task. `base` is what this form believes the store holds; a field that conflicts stops autosaving and keeps its draft.
+  const AUTOSAVE_MS = 2000;
+  let base = task, timer = 0, queue: Promise<void> = Promise.resolve();
+  const stopped = new Set<string>();
+  const unsaved = (event: Event) => event.preventDefault(); // a reload or close inside the pause would drop the draft
+  const settle = () => { clearTimeout(timer); timer = 0; window.removeEventListener("beforeunload", unsaved); };
+  const autosave = (name: "title" | "notes") => { queue = queue.then(async () => {
+    const form = $("task-detail").querySelector("form");
+    if (!editing || !form) return;
+    const value = (form.elements.namedItem(name) as HTMLInputElement).value;
+    if (stopped.has(name) || value === base[name] || (name === "title" && !value.trim())) return;
+    const status = form.querySelector<HTMLElement>(".autosave-status")!;
+    status.textContent = "Saving…";
+    try {
+      await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: base, changes: { id: `${project.key}-${task.number}`, [name]: value } });
+      base = { ...base, [name]: value }; status.textContent = "Saved"; void syncNow();
+    } catch (error) { stopped.add(name); status.textContent = ""; form.querySelector<HTMLElement>("[role=alert]")!.textContent = (error as Error).message; }
+  }); };
+  const typed = (name: "title" | "notes") => {
+    settle(); window.addEventListener("beforeunload", unsaved);
+    timer = window.setTimeout(() => { settle(); autosave(name); }, AUTOSAVE_MS);
+  };
+  const cancel = async () => { settle(); await queue; editing = false; void refresh(); };
   const save = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
+    settle(); await queue;
     const values = new FormData(form);
     const changes: Record<string, unknown> = { id: `${project.key}-${task.number}` };
     const change = (name: string, old: string | null | undefined) => {
       const value = String(values.get(name) ?? "");
       if (value !== (old ?? "")) changes[name] = value;
     };
-    change("title", task.title); change("notes", task.notes); change("priority", task.priority);
+    change("title", base.title); change("notes", base.notes); change("priority", task.priority);
     change("type", task.kind); change("due", task.due_date);
     change("status", lanes.find((lane) => lane.id === task.lane_id)?.name);
     change("module", modules.find((module) => module.id === task.module_id)?.name);
@@ -1097,7 +1121,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     const oldLabels = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).sort();
     if (JSON.stringify(chosenLabels) !== JSON.stringify(oldLabels)) changes.labels = chosenLabels;
     try {
-      if (Object.keys(changes).length > 1) await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes });
+      if (Object.keys(changes).length > 1) await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: base, changes });
       editing = false;
       await refresh();
       void syncNow();
@@ -1107,9 +1131,11 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     }
   };
   render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2>${task.title}</h2>
-    <form class="edit-form" @submit=${save}>
+    <form class="edit-form" @submit=${save} @input=${(event: Event) => { const name = (event.target as HTMLInputElement).name; if (name === "title" || name === "notes") typed(name); }}
+      @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if ((name === "title" || name === "notes") && timer) { settle(); autosave(name); } }}>
       <label>Title <input name="title" .value=${task.title} required></label>
       ${notesField("notes-edit", task.notes)}
+      <p class="autosave-status muted small" role="status"></p>
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
       <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${capital(value)}</option>`)}</select></label>

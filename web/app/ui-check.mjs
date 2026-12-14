@@ -387,6 +387,19 @@ try {
     assert(keyword !== base && comment !== base && keyword !== comment, `Code colours are not distinct in ${scheme}`);
   }
 
+  // Autosave: title after a pause (not per keystroke), notes on blur, both visible after the form closes.
+  await detail.getByRole("button", { name: "Edit task" }).click();
+  const saved = detail.locator(".autosave-status");
+  await detail.getByLabel("Title", { exact: true }).fill("Autosaved title");
+  assert(await saved.textContent() === "", "Autosave announced before the pause ended");
+  await saved.getByText("Saved", { exact: true }).waitFor({ timeout: 6000 });
+  await detail.getByLabel("Notes", { exact: true }).fill("Saved on blur");
+  await h.keyboard.press("Tab");
+  await saved.getByText("Saved", { exact: true }).waitFor({ timeout: 1500 });
+  await detail.getByRole("button", { name: "Cancel edit" }).click();
+  await detail.getByRole("heading", { name: "Autosaved title" }).waitFor();
+  await detail.locator(".notes").getByText("Saved on blur", { exact: true }).waitFor();
+
   // Web addresses: #/p/KEY/view, #/t/KEY-N, #/ for Home; reload, Back and typed addresses open them.
   const a = await (await browser.newContext()).newPage();
   a.on("pageerror", (e) => { throw e; });
