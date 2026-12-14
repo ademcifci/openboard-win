@@ -301,5 +301,6 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .tiles button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: auto; padding: 14px; text-align: left; border-radius: 8px; border: 1px solid var(--card-line); }
 .tile-name { font-weight: 600; }
+.overdue { color: var(--error); }
 .due-row { flex: 1 1 240px; text-align: left; border: 0; background: transparent; }
 .due-soon { display: flex; flex-direction: column; gap: 6px; }

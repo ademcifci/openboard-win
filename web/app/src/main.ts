@@ -101,7 +101,8 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // "2026-12-16" as a local date ("16 Dec"); new Date("2026-12-16") is UTC and can show the day before.
 const dueText = (date: string) => {
   const [y, m, d] = date.split("-").map(Number);
-  return Number.isFinite(d) ? new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : date;
+  // The year is shown unless it is this year, so "1 Jan" is never mistaken for next January.
+  return Number.isFinite(d) ? new Date(y, m - 1, d).toLocaleDateString(undefined, y === new Date().getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" }) : date;
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
@@ -360,7 +361,7 @@ async function refresh() {
   if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
   if (projectId) setUi("project", projectId);
-  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); tab = tabFor(projectId); applyTab(); }
+  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); tab = tabFor(projectId); applyTab(); $("project-setup-status").textContent = ""; }
   applyHome();
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
@@ -792,7 +793,7 @@ async function refresh() {
   const open = tasks.filter((item) => !doneLanes.has(item.lane_id));
   const finished = tasks.length - open.length;
   const percent = tasks.length ? Math.round(100 * finished / tasks.length) : 0;
-  const rows = (items: Task[], empty: string, showDue = false) => items.length ? html`<ul class="plain rows">${items.map((item) => html`<li><button type="button" class="due-row" @click=${() => { setTab("tasks"); openTask(item); }}><span class="card-key">${current?.key}-${item.number}</span> ${item.title}${showDue && item.due_date ? ` · ${dueText(item.due_date)}` : ""}</button></li>`)}</ul>` : html`<p class="muted small">${empty}</p>`;
+  const rows = (items: Task[], empty: string, showDue = false) => items.length ? html`<ul class="plain rows">${items.map((item) => html`<li><button type="button" class="due-row" @click=${() => { setTab("tasks"); openTask(item); }}><span class="card-key">${current?.key}-${item.number}</span> ${item.title}${showDue && item.due_date ? ` · ${item.due_date < today ? "Overdue · " : ""}${dueText(item.due_date)}` : ""}</button></li>`)}</ul>` : html`<p class="muted small">${empty}</p>`;
   const groups = (items: (Named & { match: (item: Task) => boolean })[], empty: string, pick: (id: string) => void) => items.length ? html`<ul class="plain rows">${items.map((group) => {
     const members = tasks.filter(group.match);
     return html`<li><button type="button" class="due-row" @click=${() => pick(group.id)}>${group.name} · ${members.filter((item) => doneLanes.has(item.lane_id)).length}/${members.length} done</button></li>`;
@@ -1105,6 +1106,7 @@ function applyTab() {
 }
 function setTab(name: typeof tab) {
   tab = name; applyTab();
+  $("project-setup-status").textContent = ""; // "Added." and the like belong to the tab they came from
   if (name === "overview") void refresh(); // the Overview is only rendered while shown
   if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
 }
@@ -1126,10 +1128,10 @@ async function renderHome(projects: Project[], version: number) {
       <span class="tile-name">${projectIcon(project.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(project.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(project.color)}`}></span>`}${project.name}</span>
       <span class="muted small">${tasks.length - finished} open, ${finished} done</span></button></li>`;
   }), $("home-tiles"));
-  const due = lists.flatMap(({ project, tasks, done }) => tasks.filter((task) => !done.has(task.lane_id) && task.due_date && task.due_date >= today && task.due_date <= weekOut).map((task) => ({ project, task })))
+  const due = lists.flatMap(({ project, tasks, done }) => tasks.filter((task) => !done.has(task.lane_id) && task.due_date && task.due_date <= weekOut).map((task) => ({ project, task })))
     .sort((a, b) => a.task.due_date!.localeCompare(b.task.due_date!));
   render(due.map(({ project, task }) => html`<li><button type="button" class="due-row" @click=${() => open(project.id, task.id)}><span class="card-key">${project.key}-${task.number}</span> ${task.title}</button>
-    <span class="muted small">${project.name} · Due ${dueText(task.due_date!)}</span></li>`), $("home-due"));
+    <span class="muted small">${project.name} · ${task.due_date! < today ? html`<strong class="overdue">Overdue</strong> · ` : "Due "}${dueText(task.due_date!)}</span></li>`), $("home-due"));
   $("home-due-empty").hidden = due.length > 0;
   $("home-empty").hidden = projects.length > 0;
 }

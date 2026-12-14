@@ -42,7 +42,7 @@ Each card and list row has a Task actions (`…`) button right after it in tab o
 details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Type, Labels, Archive and Delete. `Alt+N` opens New task and
 `Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog.
 Home (the sidebar item above the projects, and the start page until a project has been opened) shows a tile per project with
-its open and done counts, and the open tasks due within a week across projects. Each project has Overview, Board, Modules and Labels
+its open and done counts, and the open tasks due within a week or overdue (marked, with the year when it is not this one) across projects. Each project has Overview, Board, Modules and Labels
 tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,
 overdue and done counts, progress, due soon, recently completed, and labels and modules with done counts; a label or module
 opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes, cycles and the
