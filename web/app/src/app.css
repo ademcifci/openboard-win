@@ -239,3 +239,4 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #new-task-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
 #new-task-dialog h2 { font-size: 18px; }
 #new-task-dialog form { display: flex; }
+#sidebar-toggle { margin-bottom: 6px; }

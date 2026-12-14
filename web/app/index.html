@@ -9,7 +9,7 @@
 </head>
 <body>
 <main>
-  <nav class="sidebar" aria-label="Projects and sync">
+  <nav id="sidebar" class="sidebar" aria-label="Projects and sync">
     <h1 class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</h1>
     <div class="side-group">
       <label for="search">Search projects and tasks</label>
@@ -64,6 +64,7 @@
   <div class="content">
     <header class="content-header">
       <div>
+        <button id="sidebar-toggle" type="button" class="small" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\">Hide sidebar</button>
         <p id="status" role="status" class="muted small">Loading...</p>
         <h2 id="project-title">Tasks</h2>
       </div>

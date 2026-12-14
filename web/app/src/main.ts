@@ -34,7 +34,14 @@ async function whileSubmitting(form: HTMLFormElement, work: () => Promise<void>)
     form.removeAttribute("aria-busy");
   }
 }
-let projectId = sessionStorage.getItem("openboard.selectedProject") ?? "";
+// Per-browser preferences, like the desktop's per-PC ones.
+const ui = (key: string) => localStorage.getItem(`openboard.ui.${key}`);
+const setUi = (key: string, value: string) => localStorage.setItem(`openboard.ui.${key}`, value);
+let layouts: Record<string, string> = {};
+try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : "list";
+let projectId = ui("project") ?? "";
+let viewProject: string | undefined;
 let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
@@ -332,7 +339,8 @@ async function refresh() {
   const projects = allProjects.filter((project) => !project.archived);
   if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
-  sessionStorage.setItem("openboard.selectedProject", projectId);
+  if (projectId) setUi("project", projectId);
+  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); }
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
   const [tasks, lanes, labels, modules, cycles, pins, archived, blocked]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[], Record<string, number>] = projectId
@@ -885,8 +893,31 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     </form>`, $("task-detail"));
 }
 
-$("list-view").onclick = () => { view = "list"; void refresh(); };
-$("board-view").onclick = () => { view = "board"; void refresh(); };
+const setView = (next: "list" | "board") => {
+  view = next;
+  if (projectId) { layouts[projectId] = next; setUi("layouts", JSON.stringify(layouts)); }
+  void refresh();
+};
+$("list-view").onclick = () => setView("list");
+$("board-view").onclick = () => setView("board");
+const applySidebar = (hidden: boolean) => {
+  // An interrupted sign-out needs the Sync section, so the sidebar stays shown then.
+  $("sidebar").hidden = hidden && !signoutStage;
+  $("sidebar-toggle").textContent = hidden ? "Show sidebar" : "Hide sidebar";
+  $("sidebar-toggle").setAttribute("aria-expanded", String(!hidden));
+};
+const toggleSidebar = () => {
+  const hidden = ui("sidebar") !== "hidden";
+  setUi("sidebar", hidden ? "hidden" : "shown");
+  applySidebar(hidden);
+  // Hiding from inside the sidebar would drop focus to the page.
+  if ($("sidebar").contains(document.activeElement)) $("sidebar-toggle").focus();
+};
+$("sidebar-toggle").onclick = toggleSidebar;
+applySidebar(ui("sidebar") === "hidden");
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "\\") { event.preventDefault(); toggleSidebar(); }
+});
 for (const id of ["filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
 // Filter menus float over the board: close them like menus, on a click elsewhere or Escape.
 document.addEventListener("click", (event) => {

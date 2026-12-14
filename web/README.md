@@ -33,6 +33,9 @@ focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+]
 board can be filtered by task type and priority.
 Export JSON downloads the whole store, and Export project (in Manage project) downloads one project. Import JSON merges a
 file into the store (never replaces it, so a wipe cannot sync to every device) and reports what was added or updated.
+The browser remembers the last project, each project's List or Board layout and whether the sidebar is hidden (in local
+storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
+stacked block).
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.

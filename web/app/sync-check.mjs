@@ -534,7 +534,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     sync: document.querySelector("#sync-status")?.textContent,
     projects: document.querySelector("#projects")?.textContent,
     tasks: document.querySelector("#tasks")?.textContent,
-    selected: sessionStorage.getItem("openboard.selectedProject"),
+    selected: localStorage.getItem("openboard.ui.project"),
   })));
   console.error("Server:", errors);
   process.exitCode = 1;
