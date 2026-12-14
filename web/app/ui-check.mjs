@@ -56,6 +56,67 @@ try {
   assert(await toggle.evaluate((button) => document.activeElement === button), "Focus was lost when Ctrl+\\ hid the sidebar");
   await page.keyboard.press("Control+\\");
 
+  // Item 3: each setting changes behaviour and survives a reload.
+  const settingsButton = page.getByRole("button", { name: "Settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await settingsButton.focus();
+  await settingsButton.click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert(await settingsButton.evaluate((button) => document.activeElement === button), "Focus did not return to Settings after Esc");
+  await page.getByLabel("Search projects and tasks").focus();
+  await page.keyboard.press("Control+,");
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  const titles = () => page.locator("#tasks button[data-task-id] .card-title").allTextContents();
+  const add = async (title) => {
+    await page.getByLabel("Task title").fill(title);
+    await page.getByRole("button", { name: "Add task" }).click();
+    await page.locator("#tasks").getByRole("button", { name: title }).waitFor();
+  };
+  await add("A first");
+  await add("B second");
+  assert((await titles()).join() === "A first,B second", `Tasks should go to the bottom by default: ${await titles()}`);
+  let confirms = 0;
+  page.on("dialog", (d) => { confirms++; void d.dismiss(); });
+  await page.locator("#tasks").getByRole("button", { name: "B second" }).press("Delete");
+  await page.waitForTimeout(300);
+  assert(confirms === 1 && (await titles()).length === 2, "Delete should ask first by default");
+  await settingsButton.click();
+  await dialog.getByLabel("Confirm before deleting a task").uncheck();
+  await dialog.getByLabel("Add new tasks to the top of the lane").check();
+  await dialog.getByLabel("Board").check();
+  await dialog.getByLabel("Dark").check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  assert(await theme() === "dark", "Appearance Dark did not apply");
+  await reload();
+  assert(await theme() === "dark", "Appearance did not survive reload");
+  await settingsButton.click();
+  assert(!(await dialog.getByLabel("Confirm before deleting a task").isChecked()) && await dialog.getByLabel("Add new tasks to the top of the lane").isChecked()
+    && await dialog.getByLabel("Board").isChecked() && await dialog.getByLabel("Dark").isChecked(), "Settings did not survive reload");
+  await dialog.getByLabel("System").check();
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, scheme, { timeout: 3000 }).catch(() => { throw new Error(`System appearance did not follow a ${scheme} system`); });
+  }
+  await dialog.getByLabel("List").check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.locator("#tasks:not([hidden])").waitFor({ state: "attached" }); // no remembered layout here, so the default applies at once
+  await page.getByLabel("Task title").fill("C top");
+  await page.getByRole("button", { name: "Add task" }).click();
+  await page.locator("#tasks").getByRole("button", { name: "C top" }).waitFor();
+  assert((await titles())[0] === "C top", `Quick add should go to the top: ${await titles()}`);
+  await page.getByRole("button", { name: "New task…" }).click();
+  await page.getByRole("dialog", { name: /New task in/ }).getByLabel("Title", { exact: true }).fill("D dialog");
+  await page.getByRole("button", { name: "Create task" }).click();
+  await page.locator("#tasks").getByRole("button", { name: "D dialog" }).waitFor();
+  assert((await titles())[0] === "D dialog", `Dialog task should go to the top: ${await titles()}`);
+  await page.locator("#tasks").getByRole("button", { name: "D dialog" }).press("Delete");
+  await page.locator("#tasks").getByRole("button", { name: "D dialog" }).waitFor({ state: "detached" });
+  assert(confirms === 1, "Delete still asked with the setting off");
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);

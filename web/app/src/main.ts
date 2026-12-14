@@ -37,9 +37,21 @@ async function whileSubmitting(form: HTMLFormElement, work: () => Promise<void>)
 // Per-browser preferences, like the desktop's per-PC ones.
 const ui = (key: string) => localStorage.getItem(`openboard.ui.${key}`);
 const setUi = (key: string, value: string) => localStorage.setItem(`openboard.ui.${key}`, value);
+// Settings panel values; anything unknown falls back to the default.
+const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T => allowed.includes(value as T) ? value as T : fallback;
+let settings = { confirmDelete: true, addToTop: false, layout: "list" as "list" | "board", theme: "system" as "system" | "light" | "dark" };
+try {
+  const saved = JSON.parse(ui("settings") ?? "{}") ?? {};
+  settings = { confirmDelete: saved.confirmDelete !== false, addToTop: saved.addToTop === true, layout: pick(saved.layout, ["list", "board"], "list"), theme: pick(saved.theme, ["system", "light", "dark"], "system") };
+} catch { /* a damaged value is the same as none */ }
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+// Mirrored by the inline script in index.html.
+const applyTheme = () => { document.documentElement.dataset.theme = settings.theme === "system" ? (systemDark.matches ? "dark" : "light") : settings.theme; };
+systemDark.onchange = applyTheme;
+applyTheme();
 let layouts: Record<string, string> = {};
 try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
-const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : "list";
+const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : settings.layout;
 let projectId = ui("project") ?? "";
 let viewProject: string | undefined;
 let first = true;
@@ -380,7 +392,7 @@ async function refresh() {
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
   const deleteTask = async (task: Task) => {
-    if (editing || !window.confirm(`Delete ${current?.key}-${task.number} “${task.title}”? This can't be undone. To keep it, archive it instead.`)) return;
+    if (editing || (settings.confirmDelete && !window.confirm(`Delete ${current?.key}-${task.number} “${task.title}”? This can't be undone. To keep it, archive it instead.`))) return;
     try {
       await call("delete_task", { id: task.id });
       if (selectedTask === task.id) selectedTask = "";
@@ -510,6 +522,7 @@ async function refresh() {
       const data = new FormData(form);
       const value = (name: string) => String(data.get(name) ?? "").trim();
       const args: Record<string, unknown> = { project: project.key, title: value("title"), notes: String(data.get("notes") ?? ""), status: value("status"), priority: value("priority"), type: value("type") };
+      if (settings.addToTop) args.top = true;
       if (value("due")) args.due = value("due");
       if (value("module")) args.module = value("module");
       const picked = data.getAll("labels").map(String);
@@ -977,7 +990,7 @@ $("task-form").onsubmit = async (e) => {
   const project = projectId;
   await whileSubmitting(form, async () => {
     try {
-      await call("create_task", { project_id: project, title: value });
+      await call("create_task", { project_id: project, title: value, top: settings.addToTop });
       title.value = "";
       await refresh(); void syncNow();
     } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
@@ -990,6 +1003,33 @@ const download = (name: string, json: string) => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
+const settingsDialog = $<HTMLDialogElement>("settings-dialog");
+const openSettings = () => {
+  if (document.querySelector("dialog[open]")) return;
+  const radios = (name: keyof typeof settings, legend: string, options: [string, string][]) => html`<fieldset><legend>${legend}</legend>${options.map(([value, text]) =>
+    html`<label><input type="radio" name=${name} value=${value} .checked=${settings[name] === value} @change=${() => change({ [name]: value })}> ${text}</label>`)}</fieldset>`;
+  const change = (patch: Partial<typeof settings>) => {
+    settings = { ...settings, ...patch };
+    setUi("settings", JSON.stringify(settings));
+    applyTheme();
+    if (projectId && !(layouts[projectId] === "list" || layouts[projectId] === "board")) view = layoutFor(projectId);
+    void refresh();
+  };
+  render(html`<form @submit=${(event: Event) => event.preventDefault()}>
+    <h2 id="settings-heading">Settings</h2>
+    <label><input type="checkbox" .checked=${settings.confirmDelete} @change=${(event: Event) => change({ confirmDelete: (event.target as HTMLInputElement).checked })}> Confirm before deleting a task</label>
+    <label><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
+    ${radios("layout", "Default layout", [["list", "List"], ["board", "Board"]])}
+    ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
+    <div class="detail-actions"><button type="button" class="primary" @click=${() => settingsDialog.close()}>Close</button></div>
+  </form>`, settingsDialog);
+  settingsDialog.onclose = () => render(null, settingsDialog);
+  settingsDialog.showModal();
+};
+$("settings").onclick = openSettings;
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === ",") { event.preventDefault(); openSettings(); }
+});
 $("export").onclick = async () => {
   const json: string = await call("export_json");
   $<HTMLTextAreaElement>("export-out").value = json;

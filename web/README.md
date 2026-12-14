@@ -20,7 +20,7 @@ edited, deleted and assigned to tasks. Board lanes can be reordered, and droppin
 Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
 The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
-the right. It follows the system's light or dark theme; on phones the panes stack with the board after the project list.
+the right. It follows the system's light or dark theme unless Appearance says otherwise; on phones the panes stack with the board after the project list.
 New tasks are added from a dialog; due-date fields there and in the editor have the desktop's presets. A project's
 colour and icon (the desktop's emoji set, or a colour dot) are set in Manage project and shown in the sidebar. The
 task details have Mark done (also `Ctrl+Enter` on a focused card) and Copy ID, and cards with an open blocker show a
@@ -36,6 +36,8 @@ file into the store (never replaces it, so a wipe cannot sync to every device) a
 The browser remembers the last project, each project's List or Board layout and whether the sidebar is hidden (in local
 storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
 stacked block).
+Settings (the sidebar button, or `Ctrl+,`) holds Confirm before deleting a task, Add new tasks to the top of the lane, the
+default layout for projects with none remembered, and Appearance (System, Light or Dark); they are kept per browser.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.

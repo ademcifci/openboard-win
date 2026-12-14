@@ -19,25 +19,26 @@
   --chip-text: #3f3d4a;
   --error: #aa2319;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --shell: #242329;
-    --text: #f2f2f7;
-    --muted: #b0afba;
-    --sidebar-text: #f1eefb;
-    --tint: color-mix(in srgb, var(--project) 16%, var(--shell));
-    --surface: #2c2b32;
-    --lane: rgba(255, 255, 255, 0.055);
-    --line: rgba(255, 255, 255, 0.14);
-    --card-line: rgba(255, 255, 255, 0.11);
-    --field: #1d1c22;
-    --field-line: rgba(255, 255, 255, 0.22);
-    --hover: rgba(255, 255, 255, 0.08);
-    --accent-text: color-mix(in srgb, var(--project) 55%, #fff);
-    --chip: rgba(255, 255, 255, 0.09);
-    --chip-text: #e4e3ec;
+/* index.html and main.ts set data-theme from the Appearance setting, or from the system's scheme. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shell: #242329;
+  --text: #f2f2f7;
+  --muted: #b0afba;
+  --sidebar-text: #f1eefb;
+  --tint: color-mix(in srgb, var(--project) 16%, var(--shell));
+  --surface: #2c2b32;
+  --lane: rgba(255, 255, 255, 0.055);
+  --line: rgba(255, 255, 255, 0.14);
+  --card-line: rgba(255, 255, 255, 0.11);
+  --field: #1d1c22;
+  --field-line: rgba(255, 255, 255, 0.22);
+  --hover: rgba(255, 255, 255, 0.08);
+  --accent-text: color-mix(in srgb, var(--project) 55%, #fff);
+  --chip: rgba(255, 255, 255, 0.09);
+  --chip-text: #e4e3ec;
     --error: #ffb4ab;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -235,6 +236,15 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 }
 
 /* New task dialog: the desktop New Task sheet. */
+#settings-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
+#settings-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
+#settings-dialog h2 { font-size: 18px; }
+#settings-dialog form { flex-direction: column; align-items: stretch; gap: 12px; }
+#settings-dialog fieldset { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#settings-dialog legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
+#settings-dialog label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; }
+#settings-dialog input[type="radio"] { accent-color: var(--accent); }
+#settings { margin: 0 4px; }
 #new-task-dialog { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
 #new-task-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
 #new-task-dialog h2 { font-size: 18px; }

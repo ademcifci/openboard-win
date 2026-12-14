@@ -680,7 +680,11 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             let lane = lanes.first().ok_or_else(|| err("project has no lane"))?;
             serde_json::to_string(
                 &store
-                    .create_task(lane.id.clone(), text(&args, "title")?.into(), false)
+                    .create_task(
+                        lane.id.clone(),
+                        text(&args, "title")?.into(),
+                        args.get("top").and_then(Value::as_bool).unwrap_or(false),
+                    )
                     .map_err(err)?,
             )
         }

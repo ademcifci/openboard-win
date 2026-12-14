@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>OpenBoard</title>
+<script>/* Same choice as applyTheme in main.ts, made before the first paint so dark users get no white flash. */
+try { var t = JSON.parse(localStorage.getItem("openboard.ui.settings")).theme; } catch (e) {}
+document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
 <link rel="stylesheet" href="/src/app.css">
 </head>
 <body>
@@ -50,6 +54,7 @@
       </details>
       <p id="sync-setup" hidden></p>
     </section>
+    <button id="settings" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+,">Settings</button>
     <details class="side-details"><summary>Export</summary>
       <button id="export" type="button">Export JSON</button>
       <button id="import" type="button">Import JSON…</button>
@@ -90,6 +95,7 @@
       <p id="task-create-error" role="alert"></p>
     </form>
     <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
+    <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
     <div id="board" hidden></div>
