@@ -691,6 +691,8 @@ async function refresh() {
     if (current) download(`openboard-${current.key}-${isoDay(0)}.json`, await call("export_project_json", { project_id: current.id }));
   };
   $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
+  $("project-delete").hidden = !current;
+  $("project-delete").onclick = () => { if (current) openDeleteProject(current); };
   const projectDraft = current && projectEdits.get(current.id);
   render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
     projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, color: current.color ?? "", icon: current.icon ?? "", baseline: current }); void refresh();
@@ -1321,6 +1323,32 @@ for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", 
 }
 
 // New project asks for name, key, colour and icon up front; the key is suggested from the name until it is edited.
+const deleteDialog = $<HTMLDialogElement>("delete-project-dialog");
+function openDeleteProject(project: Project) {
+  if (editing || projectEdits.has(project.id) || document.querySelector("dialog[open]")) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
+  const confirmButton = () => deleteDialog.querySelector<HTMLButtonElement>("button.danger")!;
+  render(html`<form @submit=${async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    await whileSubmitting(form, async () => {
+      try {
+        await call("delete_project", { id: project.id });
+        deleteDialog.close();
+        projectSelectionVersion++; setHome(true);
+        $("status").textContent = `${project.name} deleted.`;
+        await refresh(); void syncNow();
+      } catch (error) { form.querySelector<HTMLElement>("[role=alert]")!.textContent = `Could not delete project: ${(error as Error).message}`; }
+    });
+  }}>
+    <h2 id="delete-project-heading">Delete ${project.name}?</h2>
+    <p>This deletes the project and all its tasks on every device it syncs to. It cannot be undone. To keep it, archive it instead.</p>
+    <label>Type <strong>${project.key}</strong> to confirm <input name="key" autocomplete="off" @input=${(event: Event) => { confirmButton().disabled = (event.target as HTMLInputElement).value.trim().toLowerCase() !== project.key.toLowerCase(); }}></label>
+    <p role="alert"></p>
+    <div class="detail-actions"><button type="submit" class="danger" disabled>Delete project</button><button type="button" @click=${() => deleteDialog.close()}>Cancel</button></div>
+  </form>`, deleteDialog);
+  deleteDialog.onclose = () => { render(null, deleteDialog); $("project-delete").focus(); };
+  deleteDialog.showModal();
+}
 const projectDialog = $<HTMLDialogElement>("new-project-dialog");
 const openNewProject = () => {
   if (editing || document.querySelector("dialog[open]")) return;

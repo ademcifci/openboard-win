@@ -139,6 +139,10 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                     .map_err(err)?,
             )
         }
+        "delete_project" => {
+            store.delete_project(text(&args, "id")?.to_string()).map_err(err)?;
+            Ok("null".to_string())
+        }
         "update_project_fields" => {
             let id = text(&args, "id")?;
             let project = store

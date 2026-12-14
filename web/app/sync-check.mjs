@@ -472,6 +472,17 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByRole("button", { name: "Another project", exact: true }).click();
   if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Draft while archived elsewhere") throw new Error("Project draft was lost when another peer archived it");
   await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
+  // Delete project: needs the typed key, and the other browser (still on it) loses it.
+  await a.getByRole("button", { name: "Another project", exact: true }).click();
+  await a.getByRole("button", { name: "Delete project…" }).click();
+  const deleteDialog = a.getByRole("dialog", { name: /Delete Another project/ });
+  const deleteButton = deleteDialog.getByRole("button", { name: "Delete project" });
+  if (await deleteButton.isEnabled()) throw new Error("Delete project should wait for the typed key");
+  await deleteDialog.getByLabel(/Type/).fill(await deleteDialog.locator("strong").textContent());
+  await deleteButton.click();
+  await a.locator("#home:not([hidden])").waitFor();
+  await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ state: "detached" });
+  await b.getByRole("button", { name: "Another project", exact: true }).waitFor({ state: "detached", timeout: 30000 });
   await a.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent.endsWith("Synced project") && button.getAttribute("aria-current") === "true"));
