@@ -579,6 +579,13 @@ try {
   await f.evaluate(() => { document.querySelector("main").style.paddingBottom = "2000px"; }); // make the page scrollable at any height
   await f.evaluate(() => scrollBy(0, 150));
   await fmenu.waitFor({ state: "hidden", timeout: 5000 }).catch(() => { throw new Error("Scrolling should close the card menu"); });
+  // List: a row that stays in the list after Mark done keeps focus.
+  await f.getByRole("button", { name: "List", exact: true }).click();
+  await f.evaluate(() => scrollTo(0, 0));
+  const row = f.locator("#tasks li").filter({ hasText: "Item 3" });
+  await row.getByRole("button", { name: /^Task actions for/ }).click();
+  await fmenu.getByRole("menuitem", { name: "Mark done", exact: true }).click();
+  await f.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]") && document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 }).catch(async () => { throw new Error(`Mark done in the List should keep focus on the row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {

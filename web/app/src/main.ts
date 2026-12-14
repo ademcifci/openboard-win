@@ -793,14 +793,17 @@ async function refresh() {
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
   }
   if (pendingFocus) {
-    const { kind, at, from, target, lane } = pendingFocus; pendingFocus = undefined;
+    const { kind, at, from, target, lane, self } = pendingFocus; pendingFocus = undefined;
     const now = document.activeElement;
     // Focus is free to take when it fell to the page, or still sits where the command started (the button that opened a dialog, the Restore button).
     if (Date.now() - at < 2000 && (!now || now === document.body || !now.isConnected || (kind !== "keep" && now === from))) {
       const task = target ? tasks.find((item) => item.id === target || `${current?.key}-${item.number}` === target) : undefined;
       const container = $(view === "list" ? "tasks" : "board");
-      const place = task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
-        : kind === "leave" ? (view === "list" ? $("list-view") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
+      // A card that did not leave its place (Mark done in the List) keeps focus.
+      const stayed = self ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(self)}"]`) : null;
+      const place = stayed && (view === "list" || stayed.closest<HTMLElement>("section")?.dataset.laneId === lane) ? stayed
+        : task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
+        : kind === "leave" ? (view === "list" ? $("task-title") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
       place?.focus();
     }
   }
@@ -1106,7 +1109,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
 // Focus after a command (windows/FOCUS.md). Call at the very start, before confirm(); call the result right before the
 // command's own write, and the next render puts focus on the card (Show/Keep), or on the next card, the previous one
 // or the lane header (Leave), unless it is older than 2 s or the user moved focus elsewhere meanwhile.
-type PendingFocus = { kind: "leave" | "show" | "keep"; at: number; from: Element | null; target?: string; lane?: string };
+type PendingFocus = { kind: "leave" | "show" | "keep"; at: number; from: Element | null; target?: string; lane?: string; self?: string };
 let pendingFocus: PendingFocus | undefined;
 function expectFocus(kind: PendingFocus["kind"], id: string, from = document.activeElement): () => void {
   const pending: PendingFocus = { kind, at: 0, from, target: id };
@@ -1117,7 +1120,7 @@ function expectFocus(kind: PendingFocus["kind"], id: string, from = document.act
     const cards = Array.from(scope.querySelectorAll<HTMLElement>("button[data-task-id]"));
     const at = cards.indexOf(card);
     pending.target = (cards[at + 1] ?? cards[at - 1])?.dataset.taskId;
-    pending.lane = scope.dataset.laneId;
+    pending.lane = scope.dataset.laneId; pending.self = id;
   }
   return () => { pending.at = Date.now(); pendingFocus = pending; };
 }
