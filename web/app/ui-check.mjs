@@ -374,6 +374,12 @@ try {
   await overview.getByRole("button", { name: /^Search/ }).click();
   await o.waitForFunction(() => [...document.querySelectorAll("#filter-scope select")].some((select) => select.selectedOptions[0]?.textContent === "Search"), null, { timeout: 5000 })
     .catch(() => { throw new Error("A module row should set the module filter"); });
+  // Search finds modules and opens them on the Modules tab.
+  await o.getByLabel("Search projects and tasks").fill("Search");
+  await o.getByRole("button", { name: /^Module: Search/ }).click();
+  await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A module search result should open the Modules tab"); });
+  assert(await o.evaluate(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search")), "The module should be focused");
+  assert(await o.getByLabel("Search projects and tasks").inputValue() === "", "Search should clear after opening a result");
   await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
   await o.setViewportSize({ width: 390, height: 844 });
   assert(await o.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Overview scrolls sideways at 390px");

@@ -129,21 +129,24 @@ async function search() {
   const query = $<HTMLInputElement>("search").value.trim();
   if (!query) { render([], $("search-results")); $("search-status").textContent = ""; return; }
   try {
-    const [found, projects]: [{ projects: Project[]; tasks: Task[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
+    const [found, projects]: [{ projects: Project[]; tasks: Task[]; modules: (Module & { project_id: string })[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
     if (version !== searchVersion) return;
-    const open = (project: string, task = "") => {
+    const open = async (project: string, task = "", module = "") => {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
       projectSelectionVersion++; projectId = project; selectedTask = task; setHome(false);
       $("task-detail").hidden = true;
       $("project-setup").hidden = true;
       $<HTMLInputElement>("search").value = "";
-      void search(); void refresh();
+      void search();
+      await refresh();
+      if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
     };
     render([
       ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
+      ...found.modules.map((module) => html`<li><button type="button" @click=${() => open(module.project_id, "", module.id)}>Module: ${module.name}${projects.find((p) => p.id === module.project_id) ? ` (${projects.find((p) => p.id === module.project_id)!.name})` : ""}</button></li>`),
       ...found.tasks.map((task) => html`<li><button type="button" @click=${() => open(task.project_id, task.id)}>${projects.find((p) => p.id === task.project_id)?.key}-${task.number} ${task.title}</button></li>`),
     ], $("search-results"));
-    $("search-status").textContent = `${found.projects.length + found.tasks.length} results`;
+    $("search-status").textContent = `${found.projects.length + found.modules.length + found.tasks.length} results`;
   } catch (error) {
     if (version === searchVersion) $("search-status").textContent = `Search failed: ${(error as Error).message}`;
   }
