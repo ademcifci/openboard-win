@@ -81,12 +81,14 @@
       <label for="task-title">Task title</label>
       <input id="task-title" required>
       <button class="primary">Add task</button>
+      <button type="button" id="new-task" aria-haspopup="dialog">New task…</button>
       <p id="task-create-error" role="alert"></p>
     </form>
+    <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
     <div id="board" hidden></div>
-    <p class="muted small">Use arrow keys to move between tasks, F2 to edit, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
+    <p class="muted small">Use arrow keys to move between tasks, F2 to edit, Ctrl+Enter to mark done, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
     <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
       <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>

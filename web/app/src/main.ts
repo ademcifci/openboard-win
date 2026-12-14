@@ -49,7 +49,23 @@ const kindFilter = new Set<string>();
 const priorityFilter = new Set<string>();
 const labelFilter = new Set<string>();
 let moduleFilter = "";
-type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string };
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string };
+// The desktop's icon picker (IconPickerDialog) stores these emoji; older projects hold Mac symbol names, shown here as their emoji.
+const iconPresets = ["📁", "🚀", "🎯", "💡", "🛠", "📱", "🌐", "✨", "📊", "🧪", "📝", "🎨", "🏠", "⭐", "🔥", "📦", "🧭", "💼", "🎮", "📌", "🚩", "🔖", "❤️", "⚡", "🔔", "📅", "✉️", "📄", "📚", "📷", "🏷️", "🔑", "🔒"];
+const symbolIcons: Record<string, string> = { "star.fill": "⭐", "bookmark.fill": "🔖", "heart.fill": "❤️", "flag.fill": "🚩", "bolt.fill": "⚡", "bell.fill": "🔔",
+  "lightbulb.fill": "💡", "folder.fill": "📁", calendar: "📅", "envelope.fill": "✉️", "doc.fill": "📄", "book.fill": "📚", "house.fill": "🏠", "briefcase.fill": "💼",
+  "camera.fill": "📷", "gamecontroller.fill": "🎮", "chart.bar.fill": "📊", "flame.fill": "🔥", "tag.fill": "🏷️", "key.fill": "🔑", "lock.fill": "🔒", target: "🎯" };
+// A symbol name we can't show (plain ASCII) falls back to the colour dot, as an unknown glyph does on the desktop.
+const projectIcon = (icon = "") => symbolIcons[icon] ?? (/[^\x00-\x7f]/.test(icon) ? icon : "");
+// Local "YYYY-MM-DD", `days` from today (toISOString would use UTC and can give yesterday or tomorrow).
+const isoDay = (days: number) => {
+  const date = new Date(); date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+// The desktop's due-date presets, as buttons that fill a date field.
+const duePresets = (field: () => HTMLInputElement | null | undefined) => html`<span class="presets" role="group" aria-label="Due date presets">${
+  ([["Today", 0], ["Tomorrow", 1], ["In a week", 7], ["In two weeks", 14], ["No due date", -1]] as const).map(([text, days]) =>
+    html`<button type="button" class="small" @click=${() => { const input = field(); if (input) input.value = days < 0 ? "" : isoDay(days); }}>${text}</button>`)}</span>`;
 // The desktop's colour tokens (ProjectTheme.TokenColors); unknown tokens fall back to indigo, as there.
 const tokens: Record<string, string> = { indigo: "#6366f1", blue: "#3b82f6", teal: "#14b8a6", green: "#22c55e", yellow: "#eab308",
   orange: "#f97316", red: "#ef4444", pink: "#ec4899", purple: "#a855f7", gray: "#6b7280" };
@@ -60,7 +76,7 @@ const dueText = (date: string) => {
   const [y, m, d] = date.split("-").map(Number);
   return Number.isFinite(d) ? new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : date;
 };
-const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
+const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
 type Named = { id: string; name: string };
@@ -319,9 +335,9 @@ async function refresh() {
   sessionStorage.setItem("openboard.selectedProject", projectId);
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
-  const [tasks, lanes, labels, modules, cycles, pins, archived]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[]] = projectId
-    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("pins", args), call("archived_tasks", args)])
-    : [[], [], [], [], [], [], []];
+  const [tasks, lanes, labels, modules, cycles, pins, archived, blocked]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[], Record<string, number>] = projectId
+    ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("pins", args), call("archived_tasks", args), call("blocked_counts", args)])
+    : [[], [], [], [], [], [], [], {}];
   if (version !== refreshVersion) return;
   // A label or module deleted here or elsewhere drops out of the filter (desktop BoardFilters.Prune).
   for (const id of labelFilter) if (!labels.some((label) => label.id === id)) labelFilter.delete(id);
@@ -363,6 +379,20 @@ async function refresh() {
       $("board-status").textContent = `${task.title} deleted.`;
       await refresh(); void syncNow();
     } catch (error) { $("status").textContent = `Could not delete task: ${(error as Error).message}`; }
+  };
+  const isDone = (task: Task) => lanes.find((lane) => lane.id === task.lane_id)?.status === "done";
+  const markDone = async (task: Task) => {
+    if (!current || editing || isDone(task)) return;
+    try {
+      await call("mark_done", { project_id: current.id, id: task.id, expected_lane: task.lane_id });
+      $("board-status").textContent = `${task.title} marked done.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not mark done: ${(error as Error).message}`; await refresh(); }
+  };
+  const copyId = async (task: Task) => {
+    const id = `${current?.key}-${task.number}`;
+    try { await navigator.clipboard.writeText(id); $("board-status").textContent = `Copied ${id}.`; }
+    catch { $("board-status").textContent = `Could not copy. The task ID is ${id}.`; }
   };
   const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
   const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
@@ -421,6 +451,7 @@ async function refresh() {
       return;
     }
     if (event.key === "Delete" && !event.ctrlKey) { event.preventDefault(); await deleteTask(task); return; }
+    if (event.key === "Enter" && event.ctrlKey) { event.preventDefault(); await markDone(task); return; }
     if (event.key === "F2" && !event.ctrlKey) {
       event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
       editTask(task, current, lanes, labels, modules);
@@ -435,11 +466,11 @@ async function refresh() {
   };
   // Priority, type (when not a plain task), labels and due date, like the desktop card.
   const cardMeta = (task: Task) => {
-    return html`<span class="card-meta">${task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${
+    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${
       labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}${
       task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
-  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+[ Control+]"
+  const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+Enter Control+[ Control+]"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
     @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
@@ -454,11 +485,52 @@ async function refresh() {
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
   render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}><span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>${p.name}</button>
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${projectIcon(p.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(p.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>`}${p.name}</button>
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>↑</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>↓</button></li>`), $("projects"));
   document.querySelector("main")!.style.setProperty("--project", tokenColor(current?.color));
   $("project-title").textContent = current?.name ?? "No project";
+  // "New task…" opens the full form, like the desktop's New Task sheet; the quick-add field stays for title-only tasks.
+  const dialog = $<HTMLDialogElement>("new-task-dialog");
+  $<HTMLButtonElement>("new-task").disabled = !current || !lanes.length;
+  $("new-task").onclick = () => {
+    if (!current || editing) return;
+    const project = current;
+    const submit = async (event: SubmitEvent) => {
+      event.preventDefault();
+      const form = event.currentTarget as HTMLFormElement;
+      const data = new FormData(form);
+      const value = (name: string) => String(data.get(name) ?? "").trim();
+      const args: Record<string, unknown> = { project: project.key, title: value("title"), notes: String(data.get("notes") ?? ""), status: value("status"), priority: value("priority"), type: value("type") };
+      if (value("due")) args.due = value("due");
+      if (value("module")) args.module = value("module");
+      const picked = data.getAll("labels").map(String);
+      if (picked.length) args.labels = picked;
+      await whileSubmitting(form, async () => {
+        try {
+          await call("create_task_with", args);
+          dialog.close();
+          $("board-status").textContent = `${args.title} added.`;
+          await refresh(); void syncNow();
+        } catch (error) { form.querySelector<HTMLElement>("[role=alert]")!.textContent = (error as Error).message; }
+      });
+    };
+    render(html`<form class="edit-form" @submit=${submit}>
+      <h2 id="new-task-heading">New task in ${project.name}</h2>
+      <label>Title <input name="title" required></label>
+      <label>Notes <textarea name="notes"></textarea></label>
+      <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name}>${lane.name}</option>`)}</select></label>
+      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value}>${capital(value)}</option>`)}</select></label>
+      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value}>${capital(value)}</option>`)}</select></label>
+      <label>Due date <input name="due" type="date"></label>${duePresets(() => dialog.querySelector<HTMLInputElement>('input[name="due"]'))}
+      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name}>${module.name}</option>`)}</select></label></div>
+      <fieldset class="label-picks"><legend>Labels</legend>${labels.length ? labels.map((label) => html`<label><input type="checkbox" name="labels" value=${label.name}><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</label>`) : html`<p class="muted small">No labels in this project.</p>`}</fieldset>
+      <p role="alert"></p><div class="detail-actions"><button type="submit" class="primary">Create task</button><button type="button" @click=${() => dialog.close()}>Cancel</button></div>
+    </form>`, dialog);
+    // Empty it on close, so each open starts blank and its fields don't shadow the details form's.
+    dialog.onclose = () => render(null, dialog);
+    dialog.showModal();
+  };
   const setProjectArchived = async (project: Project, archived: boolean) => {
     if (archived && (editing || projectEdits.has(project.id))) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
     try {
@@ -492,19 +564,27 @@ async function refresh() {
   $("project-archive").onclick = () => { if (current) void setProjectArchived(current, true); };
   const projectDraft = current && projectEdits.get(current.id);
   render(!current ? null : !projectDraft ? html`<button type="button" @click=${() => {
-    projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, baseline: current }); void refresh();
+    projectEdits.set(current.id, { name: current.name, key: current.key, notes: current.notes, color: current.color ?? "", icon: current.icon ?? "", baseline: current }); void refresh();
   }}>Edit project</button>` : html`<form @submit=${async (event: SubmitEvent) => {
     event.preventDefault();
     await whileSubmitting(event.currentTarget as HTMLFormElement, async () => {
       try {
-        await call("update_project_fields", { id: current.id, name: projectDraft.name, key: projectDraft.key, notes: projectDraft.notes,
-          expected_name: projectDraft.baseline.name, expected_key: projectDraft.baseline.key, expected_notes: projectDraft.baseline.notes });
+        await call("update_project_fields", { id: current.id, name: projectDraft.name, key: projectDraft.key, notes: projectDraft.notes, color: projectDraft.color, icon: projectDraft.icon,
+          expected_name: projectDraft.baseline.name, expected_key: projectDraft.baseline.key, expected_notes: projectDraft.baseline.notes,
+          expected_color: projectDraft.baseline.color ?? "", expected_icon: projectDraft.baseline.icon ?? "" });
         projectEdits.delete(current.id); $("project-edit-error").textContent = ""; await refresh(); void syncNow();
       } catch (error) { $("project-edit-error").textContent = (error as Error).message; }
     });
   }}>
     <label>Project name <input required .value=${projectDraft.name} @input=${(event: Event) => { projectDraft.name = (event.target as HTMLInputElement).value; }}></label>
     <label>Project key <input required .value=${projectDraft.key} @input=${(event: Event) => { projectDraft.key = (event.target as HTMLInputElement).value; }}></label>
+    <label>Project colour <select @change=${(event: Event) => { projectDraft.color = (event.target as HTMLSelectElement).value; }}>
+      ${projectDraft.color && !tokens[projectDraft.color] ? html`<option value=${projectDraft.color} selected>${capital(projectDraft.color)}</option>` : null}
+      ${Object.keys(tokens).map((token) => html`<option value=${token} ?selected=${(projectDraft.color || "indigo") === token}>${capital(token)}</option>`)}</select></label>
+    <label>Project icon <select @change=${(event: Event) => { projectDraft.icon = (event.target as HTMLSelectElement).value; }}>
+      <option value="" ?selected=${!projectIcon(projectDraft.icon)}>None (colour dot)</option>
+      ${projectDraft.icon && !iconPresets.includes(projectDraft.icon) && projectIcon(projectDraft.icon) ? html`<option value=${projectDraft.icon} selected>${projectIcon(projectDraft.icon)} (current)</option>` : null}
+      ${iconPresets.map((icon) => html`<option value=${icon} ?selected=${projectDraft.icon === icon}>${icon}</option>`)}</select></label>
     <label>Project notes <textarea .value=${projectDraft.notes} @input=${(event: Event) => { projectDraft.notes = (event.target as HTMLTextAreaElement).value; }}></textarea></label>
     <button>Save project</button><button type="button" @click=${() => { projectEdits.delete(current.id); $("project-edit-error").textContent = ""; void refresh(); }}>Cancel</button>
   </form>`, $("project-editor"));
@@ -668,6 +748,8 @@ async function refresh() {
     <p role="alert">${cycleError}</p>
     <div class="detail-actions">
       <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+      ${isDone(task) ? null : html`<button type="button" @click=${() => markDone(task)}>Mark done</button>`}
+      <button type="button" @click=${() => copyId(task)}>Copy ID</button>
       <button type="button" @click=${() => togglePin("task", task.id)}>${pinned("task", task.id) ? "Unpin task" : "Pin task"}</button>
       <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
     </div>
@@ -791,7 +873,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
       <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${capital(value)}</option>`)}</select></label>
-      <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>
+      <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>${duePresets(() => $("task-detail").querySelector<HTMLInputElement>('input[name="due"]'))}
       <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label></div>
       <fieldset class="label-picks"><legend>Labels</legend>${labels.length ? labels.map((label) => html`<label><input type="checkbox" name="labels" value=${label.name} ?checked=${task.label_ids.includes(label.id)}><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</label>`) : html`<p class="muted small">No labels in this project.</p>`}</fieldset>
       <p role="alert"></p><div class="detail-actions"><button type="submit" class="primary">Save task</button><button type="button" @click=${cancel}>Cancel edit</button></div>

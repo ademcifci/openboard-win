@@ -246,13 +246,16 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
   await a.getByRole("button", { name: "Edit project" }).click();
   await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");
+  await a.locator("#project-editor").getByLabel("Project colour").selectOption("green");
+  await a.locator("#project-editor").getByLabel("Project icon").selectOption("🚀");
   await a.getByRole("button", { name: "Save project" }).click();
+  await a.locator("#projects .project-icon").getByText("🚀").waitFor();
   let projectSynced = false;
   for (let attempt = 0; attempt < 30 && !projectSynced; attempt++) {
     await b.getByRole("button", { name: "Sync now" }).click();
     await exportJson(b);
     const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
-    projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes");
+    projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes" && project.color === "green" && project.icon === "🚀");
     if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   if (!projectSynced) throw new Error("Project notes did not sync to the second browser");
@@ -303,6 +306,40 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).press("Delete");
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached" });
   await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached", timeout: 30000 });
+  // New task dialog with fields and a due preset, then Copy ID and Ctrl+Enter mark done.
+  await b.getByRole("button", { name: "New task…" }).click();
+  const newTask = b.getByRole("dialog", { name: /New task in/ });
+  await newTask.getByLabel("Title", { exact: true }).fill("Dialog task");
+  await newTask.getByLabel("Priority").selectOption("high");
+  await newTask.getByRole("button", { name: "Tomorrow" }).click();
+  if (!(await newTask.getByLabel("Due date", { exact: true }).inputValue())) throw new Error("Due preset did not fill the date");
+  await newTask.getByRole("checkbox", { name: "Label renamed" }).check();
+  await newTask.getByRole("button", { name: "Create task" }).click();
+  await newTask.waitFor({ state: "hidden" });
+  const dialogCard = a.locator("#tasks").getByRole("button", { name: /Dialog task/ });
+  await dialogCard.getByText("High", { exact: true }).waitFor({ timeout: 30000 });
+  await dialogCard.getByText("Label renamed").waitFor();
+  await dialogCard.getByText(/^Due /).waitFor();
+  const boardCard = b.locator("#board").getByRole("button", { name: /Dialog task/ });
+  const dialogId = (await boardCard.textContent()).trim().split(" ")[0];
+  await b.getByLabel("Task title").fill("Blocker task");
+  await b.getByRole("button", { name: "Add task" }).click();
+  await b.locator("#board").getByRole("button", { name: /Blocker task/ }).click();
+  await b.getByLabel("Link target").fill(dialogId);
+  await b.getByRole("button", { name: "Add link" }).click();
+  await dialogCard.getByText("Blocked", { exact: true }).waitFor({ timeout: 30000 });
+  await boardCard.click();
+  await b.getByRole("button", { name: "Copy ID" }).click();
+  await b.locator("#board-status").getByText(dialogId).waitFor();
+  await b.getByRole("button", { name: "Mark done" }).waitFor();
+  await boardCard.focus();
+  await b.keyboard.press("Control+Enter");
+  await b.getByRole("button", { name: "Mark done" }).waitFor({ state: "detached" });
+  for (const title of ["Dialog task", "Blocker task"]) {
+    b.once("dialog", (dialog) => dialog.accept());
+    await b.locator("#board").getByRole("button", { name: new RegExp(title) }).press("Delete");
+    await a.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor({ state: "detached", timeout: 30000 });
+  }
   for (const title of ["Order one", "Order two"]) {
     await b.getByLabel("Task title").fill(title);
     await b.getByRole("button", { name: "Add task" }).click();
@@ -454,7 +491,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
   await a.getByRole("button", { name: "Synced project", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).click();
-  await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent === "Synced project" && button.getAttribute("aria-current") === "true"));
+  await b.waitForFunction(() => [...document.querySelectorAll("#projects button")].some((button) => button.textContent.endsWith("Synced project") && button.getAttribute("aria-current") === "true"));
   await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   await b.reload();
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });

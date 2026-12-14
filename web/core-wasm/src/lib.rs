@@ -150,6 +150,8 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             if project.name != text(&args, "expected_name")?
                 || project.key != text(&args, "expected_key")?
                 || project.notes != text(&args, "expected_notes")?
+                || project.color != text(&args, "expected_color")?
+                || project.icon != text(&args, "expected_icon")?
             {
                 return Err(err(
                     "The project changed elsewhere. Copy your edits and reopen the form.",
@@ -161,6 +163,8 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                         name: text(&args, "name")?.into(),
                         key: text(&args, "key")?.into(),
                         notes: text(&args, "notes")?.into(),
+                        color: text(&args, "color")?.into(),
+                        icon: text(&args, "icon")?.into(),
                         ..project
                     })
                     .map_err(err)?,
@@ -439,6 +443,31 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
         }
         "restore_task" => {
             serde_json::to_string(&store.restore_task(text(&args, "id")?.into()).map_err(err)?)
+        }
+        // The agent's create_task validates every field and creates the task in one step.
+        "create_task_with" => serde_json::to_string(
+            &openboard_core::agent::call(&store, "create_task", &args).map_err(err)?,
+        ),
+        "blocked_counts" => serde_json::to_string(
+            &store
+                .blocked_counts(text(&args, "project_id")?.into())
+                .map_err(err)?,
+        ),
+        "mark_done" => {
+            let task = store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|task| task.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("This task no longer exists."))?;
+            if task.lane_id != text(&args, "expected_lane")? {
+                return Err(err("The task moved elsewhere. Try again."));
+            }
+            serde_json::to_string(
+                &store
+                    .set_task_status(task.id, openboard_core::TaskStatus::Done)
+                    .map_err(err)?,
+            )
         }
         "delete_task" => {
             store.delete_task(text(&args, "id")?.into()).map_err(err)?;
