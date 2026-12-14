@@ -17,6 +17,7 @@ if ($pub.StartsWith($priv, 'OrdinalIgnoreCase') -or $priv.StartsWith($pub, 'Ordi
 
 function Run([string]$dir, [string]$exe, [string[]]$a) {
     Push-Location $dir
+    $ErrorActionPreference = 'Continue' # PS 5.1 turns native stderr (cargo warnings) into errors under Stop; exit code decides
     try { & $exe @a; if ($LASTEXITCODE -ne 0) { throw "$exe $a failed with exit code $LASTEXITCODE" } } finally { Pop-Location }
 }
 
@@ -42,3 +43,4 @@ Copy-Item $exe (Join-Path $priv 'openboard.exe') -Force
 Write-Host "Mirrored $dist -> $pub"
 Write-Host "Copied sync.php and .htaccess -> $pub"
 Write-Host "Copied openboard.exe -> $priv (data and secret untouched)"
+exit 0 # robocopy leaves 1-7 in LASTEXITCODE on success
