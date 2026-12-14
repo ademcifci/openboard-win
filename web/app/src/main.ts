@@ -403,7 +403,9 @@ async function refresh() {
   $("filter-status").textContent = filtered ? `Showing ${visibleTasks.length} of ${tasks.length} tasks.` : "";
   const setArchive = async (task: Task, restore: boolean) => {
     if (editing) return;
+    const arm = expectFocus(restore ? "show" : "leave", task.id);
     try {
+      arm();
       await call(restore ? "restore_task" : "archive_task", { id: task.id });
       if (selectedTask === task.id) selectedTask = "";
       await refresh();
@@ -411,8 +413,11 @@ async function refresh() {
     } catch (error) { $("status").textContent = `Could not ${restore ? "restore" : "archive"} task: ${(error as Error).message}`; }
   };
   const deleteTask = async (task: Task) => {
-    if (editing || (settings.confirmDelete && !window.confirm(`Delete ${current?.key}-${task.number} “${task.title}”? This can't be undone. To keep it, archive it instead.`))) return;
+    if (editing) return;
+    const arm = expectFocus("leave", task.id);
+    if (settings.confirmDelete && !window.confirm(`Delete ${current?.key}-${task.number} “${task.title}”? This can't be undone. To keep it, archive it instead.`)) return;
     try {
+      arm();
       await call("delete_task", { id: task.id });
       if (selectedTask === task.id) selectedTask = "";
       $("board-status").textContent = `${task.title} deleted.`;
@@ -422,7 +427,9 @@ async function refresh() {
   const isDone = (task: Task) => lanes.find((lane) => lane.id === task.lane_id)?.status === "done";
   const markDone = async (task: Task) => {
     if (!current || editing || isDone(task)) return;
+    const arm = expectFocus("leave", task.id);
     try {
+      arm();
       await call("mark_done", { project_id: current.id, id: task.id, expected_lane: task.lane_id });
       $("board-status").textContent = `${task.title} marked done.`;
       await refresh(); void syncNow();
@@ -526,7 +533,9 @@ async function refresh() {
     const id = `${project.key}-${task.number}`;
     const change = async (changes: Record<string, unknown>, done: string) => {
       if (editing) return;
+      const arm = expectFocus("keep", task.id);
       try {
+        arm();
         await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes: { id, ...changes } });
         $("board-status").textContent = `${task.title}: ${done}.`;
         await refresh(); void syncNow();
@@ -586,6 +595,7 @@ async function refresh() {
   $("new-task").onclick = () => {
     if (!current || editing) return;
     const project = current;
+    const from = document.activeElement; // the New task button, where dialog.close() returns focus
     const submit = async (event: SubmitEvent) => {
       event.preventDefault();
       const form = event.currentTarget as HTMLFormElement;
@@ -599,7 +609,8 @@ async function refresh() {
       if (picked.length) args.labels = picked;
       await whileSubmitting(form, async () => {
         try {
-          await call("create_task_with", args);
+          const made = await call("create_task_with", args);
+          expectFocus("show", made.id, from)();
           dialog.close();
           $("board-status").textContent = `${args.title} added.`;
           await refresh(); void syncNow();
@@ -772,13 +783,25 @@ async function refresh() {
   const activeTaskId = activeTask?.dataset.taskId;
   render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)}${menuButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
-  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
+  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section aria-label=${lane.name} data-lane-id=${lane.id}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
     ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
+  }
+  if (pendingFocus) {
+    const { kind, at, from, target, lane } = pendingFocus; pendingFocus = undefined;
+    const now = document.activeElement;
+    // Focus is free to take when it fell to the page, or still sits where the command started (the button that opened a dialog, the Restore button).
+    if (Date.now() - at < 2000 && (!now || now === document.body || !now.isConnected || (kind !== "keep" && now === from))) {
+      const task = target ? tasks.find((item) => item.id === target || `${current?.key}-${item.number}` === target) : undefined;
+      const container = $(view === "list" ? "tasks" : "board");
+      const place = task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
+        : kind === "leave" ? (view === "list" ? $("list-view") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
+      place?.focus();
+    }
   }
   render(archived.map((task) => html`<li><span class="row-name">${current?.key}-${task.number} ${task.title}</span>
     <button type="button" @click=${() => setArchive(task, true)} aria-label=${`Restore ${task.title}`}>Restore</button></li>`), $("archived-tasks"));
@@ -1079,6 +1102,25 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     </form>`, $("task-detail"));
 }
 
+// Focus after a command (windows/FOCUS.md). Call at the very start, before confirm(); call the result right before the
+// command's own write, and the next render puts focus on the card (Show/Keep), or on the next card, the previous one
+// or the lane header (Leave), unless it is older than 2 s or the user moved focus elsewhere meanwhile.
+type PendingFocus = { kind: "leave" | "show" | "keep"; at: number; from: Element | null; target?: string; lane?: string };
+let pendingFocus: PendingFocus | undefined;
+function expectFocus(kind: PendingFocus["kind"], id: string, from = document.activeElement): () => void {
+  const pending: PendingFocus = { kind, at: 0, from, target: id };
+  if (kind === "leave") {
+    const card = from?.closest("#board, #tasks") ? from.closest("li")?.querySelector<HTMLElement>("button[data-task-id]") : null;
+    if (!card || card.dataset.taskId !== id) return () => {}; // not on the board, or acting on another card: leave focus alone
+    const scope = card.closest<HTMLElement>("section") ?? $("tasks");
+    const cards = Array.from(scope.querySelectorAll<HTMLElement>("button[data-task-id]"));
+    const at = cards.indexOf(card);
+    pending.target = (cards[at + 1] ?? cards[at - 1])?.dataset.taskId;
+    pending.lane = scope.dataset.laneId;
+  }
+  return () => { pending.at = Date.now(); pendingFocus = pending; };
+}
+
 const taskMenu = $("task-menu");
 let menuOwner: HTMLButtonElement | undefined;
 function closeMenu(restoreFocus = false) {
@@ -1291,6 +1333,7 @@ $("task-form").onsubmit = async (e) => {
       await refresh(); void syncNow();
     } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
   });
+  title.focus(); // the box was disabled while saving, which dropped focus; stay in it to add several in a row
 };
 const download = (name: string, json: string) => {
   const link = document.createElement("a");

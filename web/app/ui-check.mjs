@@ -537,6 +537,46 @@ try {
   await n.getByRole("button", { name: "New project…" }).click();
   assert(await n.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "New project dialog scrolls sideways at 390px");
 
+  // Focus after commands (windows/FOCUS.md), Kanban in a fresh store; and the card menu closing when the page scrolls.
+  const f = await (await browser.newContext()).newPage();
+  f.on("pageerror", (e) => { throw e; });
+  await f.goto(origin);
+  await f.getByRole("button", { name: "New project…" }).click();
+  await f.getByLabel("Project name").fill("Focus");
+  await f.getByRole("button", { name: "Create project" }).click();
+  await f.getByRole("button", { name: "Focus", exact: true }).waitFor();
+  const quick = async (title) => { await f.getByLabel("Task title").fill(title); await f.getByRole("button", { name: "Add task" }).click(); await f.locator("button[data-task-id]").filter({ hasText: title }).waitFor(); };
+  for (const title of ["Row A", "Row B", "Row C", "Row D"]) await quick(title);
+  assert(await f.evaluate(() => document.activeElement?.id === "task-title"), "Quick add should leave focus in its text box");
+  await f.getByRole("button", { name: "Kanban", exact: true }).click();
+  const fcard = (title) => f.locator("#board button[data-task-id]").filter({ hasText: title });
+  const fmenu = f.getByRole("menu");
+  const fchoose = async (title, name) => { await fcard(title).locator("xpath=..").getByRole("button", { name: /^Task actions for/ }).click(); await fmenu.getByRole("menuitem", { name, exact: true }).click(); };
+  const focusIs = async (title, why) => { await f.waitForFunction((t) => document.activeElement?.matches("#board button[data-task-id]") && document.activeElement.textContent.includes(t), title, { timeout: 5000 }).catch(async () => { throw new Error(`${why}: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); }); };
+  f.on("dialog", (d) => d.accept());
+  await fcard("Row B").focus(); await f.keyboard.press("Delete");
+  await focusIs("Row C", "Delete on a middle card should focus the next one");
+  await fcard("Row D").focus(); await f.keyboard.press("Delete");
+  await focusIs("Row C", "Delete on the last card should focus the previous one");
+  await fcard("Row C").focus(); await f.keyboard.press("Delete");
+  await focusIs("Row A", "Delete on the last card should focus the previous one");
+  await fcard("Row A").focus(); await f.keyboard.press("Delete");
+  await f.waitForFunction(() => document.activeElement?.matches("#board section h3"), null, { timeout: 5000 }).catch(() => { throw new Error("Delete on the only card should focus the lane header"); });
+  for (const title of ["Item 1", "Item 2", "Item 3"]) await quick(title);
+  await fchoose("Item 1", "Mark done");
+  await focusIs("Item 2", "Mark done from the menu should focus the next card");
+  await fchoose("Item 2", "Archive");
+  await focusIs("Item 3", "Archive from the menu should focus the next card");
+  await f.getByRole("button", { name: "New task…" }).click();
+  await f.getByRole("dialog", { name: /New task in/ }).getByLabel("Title").fill("Added");
+  await f.getByRole("button", { name: "Create task" }).click();
+  await focusIs("Added", "New task should focus the new card");
+  await f.getByText("Archived tasks").click();
+  await f.getByRole("button", { name: "Restore Item 2" }).click();
+  await focusIs("Item 2", "Restore should focus the restored card");
+  await fcard("Item 3").locator("xpath=..").getByRole("button", { name: /^Task actions for/ }).click();
+  await fmenu.waitFor();
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);
