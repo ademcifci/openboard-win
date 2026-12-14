@@ -601,6 +601,47 @@ try {
   await f.waitForFunction(() => document.activeElement !== document.body && !document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 })
     .catch(async () => { throw new Error(`Lane move in Kanban should leave focus on a neighbour: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
 
+  // Board and list are one Tab stop (roving tabindex): the card, then its actions button, then out of the board.
+  await quick("Item 4"); await quick("Item 5");
+  for (const [layout, host] of [["Kanban", "#board"], ["List", "#tasks"]]) {
+    await f.getByRole("button", { name: layout, exact: true }).click();
+    const cardOf = (text) => f.locator(`${host} button[data-task-id]`).filter({ hasText: text }).first();
+    const stops = () => f.locator(`${host} button[data-task-id][tabindex="0"]`);
+    const title = () => f.evaluate(() => document.activeElement?.querySelector(".card-title")?.textContent);
+    const lane = () => f.evaluate(() => document.activeElement?.closest("section")?.dataset.laneId);
+    const inside = () => f.evaluate((h) => !!document.activeElement?.closest(h), host);
+    await stops().first().waitFor({ timeout: 5000 });
+    await f.getByRole("button", { name: "New task…" }).focus();
+    await f.keyboard.press("Tab");
+    assert(await inside() && await f.evaluate(() => document.activeElement.matches("button[data-task-id]")) && await stops().count() === 1, `${layout}: Tab from the control before should land on the one card stop: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))} stops ${await stops().count()}`);
+    await f.keyboard.press("Tab");
+    assert(await f.evaluate(() => document.activeElement.matches(".task-menu-button")), `${layout}: next Tab should reach the card's actions button`);
+    await f.keyboard.press("Tab");
+    assert(!await inside(), `${layout}: the third Tab should leave the board`);
+    await cardOf("Item 4").focus();
+    const first = layout === "Kanban" ? await f.evaluate(() => document.activeElement.closest("section").querySelector("button[data-task-id] .card-title").textContent) : await f.locator("#tasks .card-title").first().textContent();
+    await f.keyboard.press("Home"); assert(await title() === first, `${layout}: Home should go to the first card: ${await title()}`);
+    await f.keyboard.press("End"); const last = await title(); assert(last !== first, `${layout}: End should go to the last card`);
+    await f.keyboard.press("ArrowUp"); assert(await title() !== last, `${layout}: Up should move`);
+    await f.keyboard.press("ArrowDown"); assert(await title() === last, `${layout}: Down should move`);
+    if (layout === "Kanban") {
+      const from = await lane();
+      await f.keyboard.press("ArrowRight"); assert(await lane() !== from, "Right should move to the next lane");
+      await f.keyboard.press("ArrowLeft"); assert(await lane() === from, "Left should move back");
+    }
+    // The stop survives a re-render (switching away and back) and, after Delete, is the focused card.
+    await cardOf(last).focus();
+    await f.getByRole("button", { name: layout === "Kanban" ? "List" : "Kanban", exact: true }).click();
+    await f.getByRole("button", { name: layout, exact: true }).click();
+    await stops().first().waitFor({ timeout: 5000 });
+    assert(await stops().count() === 1 && (await stops().first().textContent()).includes(last), `${layout}: the stop should survive a re-render: ${await stops().count()} ${await stops().allTextContents()} want ${last}`);
+    await cardOf(last).focus(); await f.keyboard.press("Delete");
+    await f.waitForFunction((h) => document.activeElement?.matches(`${h} button[data-task-id][tabindex="0"]`), host, { timeout: 5000 }).catch(() => { throw new Error(`${layout}: after Delete the focused card should be the Tab stop`); });
+    assert(await stops().count() === 1, `${layout}: exactly one stop after Delete`);
+    await f.keyboard.press("Tab"); await f.keyboard.press("Escape");
+    assert(await f.evaluate(() => document.activeElement.matches("button[data-task-id]")), `${layout}: Esc on the actions button should return to the card`);
+  }
+
   // Done lane shows: the page's clock runs ahead of the (worker-side) completion time.
   const dw = await (await browser.newContext()).newPage();
   dw.on("pageerror", (e) => { throw e; });

@@ -483,19 +483,22 @@ async function refresh() {
   };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
-    if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+    if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       const button = event.currentTarget as HTMLButtonElement;
       const section = button.closest<HTMLElement>("#board section");
       const buttons = Array.from((section ?? $("tasks")).querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
       const position = buttons.indexOf(button);
       let target: HTMLButtonElement | undefined;
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (event.key === "Home" || event.key === "End") {
+        target = event.key === "Home" ? buttons[0] : buttons[buttons.length - 1];
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         target = buttons[position + (event.key === "ArrowDown" ? 1 : -1)];
       } else if (section) {
         const sections = Array.from($("board").querySelectorAll<HTMLElement>("section"));
-        const adjacent = sections[sections.indexOf(section) + (event.key === "ArrowRight" ? 1 : -1)];
-        const candidates = adjacent && Array.from(adjacent.querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
-        if (candidates?.length) target = candidates[Math.min(position, candidates.length - 1)];
+        const step = event.key === "ArrowRight" ? 1 : -1; // skips lanes with no cards
+        let candidates: HTMLButtonElement[] = [];
+        for (let at = sections.indexOf(section) + step; sections[at] && !candidates.length; at += step) candidates = Array.from(sections[at].querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+        if (candidates.length) target = candidates[Math.min(position, candidates.length - 1)];
       }
       if (target) { event.preventDefault(); target.focus(); }
       return;
@@ -581,7 +584,10 @@ async function refresh() {
   };
   const menuButton = (task: Task) => html`<button type="button" class="task-menu-button" aria-label=${`Task actions for ${current?.key}-${task.number}`} aria-haspopup="menu" aria-expanded="false"
     @click=${(event: Event) => openMenu(task, event.currentTarget as HTMLButtonElement)}
-    @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openMenu(task, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button>`;
+    @keydown=${(event: KeyboardEvent) => {
+      if (event.key === "ArrowDown") { event.preventDefault(); openMenu(task, event.currentTarget as HTMLButtonElement); }
+      else if (event.key === "Escape") (event.currentTarget as HTMLElement).closest("li")?.querySelector<HTMLElement>("button[data-task-id]")?.focus();
+    }}><span aria-hidden="true">…</span></button>`;
   const moveProject = async (project: Project, index: number) => {
     try {
       await call("move_project", { id: project.id, index, expected: projects.map((item) => item.id) });
@@ -797,6 +803,7 @@ async function refresh() {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
   }
+  syncRoving();
   if (pendingFocus) {
     const { kind, at, from, target, lane, self } = pendingFocus; pendingFocus = undefined;
     const now = document.activeElement;
@@ -1129,6 +1136,23 @@ function expectFocus(kind: PendingFocus["kind"], id: string, from = document.act
   }
   return () => { pending.at = Date.now(); pendingFocus = pending; };
 }
+
+// The board (or list) is one Tab stop: the last focused card, else the first, with its "…" button right after it.
+let rovingTask = "";
+function syncRoving() {
+  const container = $(view === "list" ? "tasks" : "board");
+  const cards = Array.from(container.querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+  const stop = cards.find((card) => card.dataset.taskId === rovingTask) ?? cards[0];
+  for (const card of cards) {
+    card.tabIndex = card === stop ? 0 : -1;
+    card.closest("li")?.querySelector<HTMLElement>(".task-menu-button")?.setAttribute("tabindex", card === stop ? "0" : "-1");
+  }
+  container.querySelectorAll<HTMLElement>("h3").forEach((header, index) => { header.tabIndex = stop || index ? -1 : 0; });
+}
+document.addEventListener("focusin", (event) => {
+  const card = (event.target as HTMLElement).closest?.<HTMLElement>("#board button[data-task-id], #tasks button[data-task-id]");
+  if (card) { rovingTask = card.dataset.taskId ?? ""; syncRoving(); }
+});
 
 const taskMenu = $("task-menu");
 let menuOwner: HTMLButtonElement | undefined;

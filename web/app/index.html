@@ -107,8 +107,8 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     </form>
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
-    <div id="board" hidden></div>
-    <p class="muted small">Use arrow keys to move between tasks, F2 to edit, Ctrl+Enter to mark done, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes. Alt+N adds a task and Ctrl+Shift+L adds a link to the focused or open task.</p>
+    <div id="board" tabindex="-1" hidden></div>
+    <p class="muted small">Tab enters the board or list as one stop and Tab again reaches the card's actions button. Use arrow keys, Home and End to move between tasks, F2 to edit, Ctrl+Enter to mark done, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes. Alt+N adds a task and Ctrl+Shift+L adds a link to the focused or open task.</p>
     <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
       <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
