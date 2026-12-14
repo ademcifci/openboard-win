@@ -135,7 +135,7 @@ pub(super) fn dump(s: &ProjectStore) -> Vec<String> {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        cols.retain(|c| c != "seq");
+        cols.retain(|c| c != "seq" && !(t == "task_change" && super::LOCAL_HISTORY.contains(&c.as_str())));
         let exprs: Vec<String> = cols
             .iter()
             .map(|c| match (t, c.as_str()) {
@@ -418,7 +418,7 @@ fn rule6_unique_clashes_keep_the_lower_id() {
     converge(&p.a, &p.b, "rule 6");
     for s in [&p.a, &p.b] {
         assert_eq!(count(s, &format!("SELECT count(*) FROM pin WHERE task_id = '{x}'")), 1);
-        assert_eq!(count(s, &format!("SELECT count(*) FROM item_link WHERE source_id = '{x}'")), 1);
+        assert_eq!(count(s, &format!("SELECT count(*) FROM item_link WHERE source_item = '{x}'")), 1);
     }
     let lowest: String =
         p.a.connection().query_row(&format!("SELECT id FROM pin WHERE task_id = '{x}'"), [], |r| r.get(0)).unwrap();
@@ -683,10 +683,6 @@ fn rule11_history_edits_and_deletes_sync() {
     assert_eq!(p.a.task_history(t.id.clone()).unwrap(), p.b.task_history(t.id).unwrap());
 }
 
-fn noop(_: &Connection) -> Result<(), CoreError> {
-    Ok(())
-}
-
 fn drop_module_description(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE module DROP COLUMN description")?;
     Ok(())
@@ -713,8 +709,8 @@ fn migrations_that_drop_a_column_or_rebuild_a_table_work_with_sync_on() {
     s.sync_enable("x".into()).unwrap();
     {
         let conn = s.connection();
-        let list: [db::Migration; 12] =
-            [noop, noop, noop, noop, noop, noop, noop, noop, noop, noop, drop_module_description, rebuild_lane];
+        let mut list = db::MIGRATIONS.to_vec();
+        list.extend([drop_module_description as db::Migration, rebuild_lane]);
         super::before_migrations(&conn, list.len()).unwrap();
         db::migrate(&conn, &list).unwrap();
         super::after_migrations(&conn).unwrap();
@@ -1126,7 +1122,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,kind,source_id,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim);task_change(present,task_id,at,field,old_value,new_value);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -1141,7 +1137,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (3, EXPECTED.to_string()),
+        (4, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1178,7 +1174,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 3);
+    assert_eq!(v["protocol"], 4);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1186,8 +1182,8 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
-    let e = x::check_hello(br#"{"protocol":2,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(2), this one speaks 3"), "{e}");
+    let e = x::check_hello(br#"{"protocol":3,"vector":{}}"#).err().unwrap().to_string();
+    assert!(e.contains("speaks sync protocol Some(3), this one speaks 4"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");
@@ -1500,7 +1496,7 @@ fn a_deleted_link_endpoint_does_not_hide_another_missing_endpoint() {
     let fields = [
         ("present", serde_json::Value::Null),
         ("kind", serde_json::json!("relates")),
-        ("source_id", serde_json::json!(deleted)),
+        ("source_item", serde_json::json!(deleted)),
         ("target_item", serde_json::json!("unknown-task")),
         ("target_ref", serde_json::Value::Null),
         ("created_at", serde_json::json!(1)),
@@ -1614,4 +1610,48 @@ fn one_default_size_paged_move_completes() {
         assert_ne!(before, p.b.sync_vector().unwrap(), "default-size paging stalled");
     }
     panic!("default-size paging did not finish");
+}
+
+#[test]
+fn a_store_made_before_upstreams_core_keeps_its_link_and_syncs_it() {
+    let path = fresh_path();
+    let _files = Cleanup(vec![path.clone()]);
+    {
+        // What the last build before the merge wrote: schema 10, item_link with source_id, sync on.
+        let conn = Connection::open(&path).unwrap();
+        db::migrate(&conn, &db::MIGRATIONS[..10]).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE item_link (
+                 id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+                 source_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+                 target_item TEXT REFERENCES task(id) ON DELETE CASCADE, target_ref TEXT, created_at INTEGER NOT NULL,
+                 CHECK ((target_item IS NOT NULL) + (target_ref IS NOT NULL) = 1),
+                 CHECK ((kind = 'evidence') = (target_ref IS NOT NULL)),
+                 CHECK (target_item IS NULL OR target_item <> source_id));
+             CREATE UNIQUE INDEX item_link_unique ON item_link (source_id, kind, coalesce(target_item, target_ref));
+             CREATE INDEX item_link_by_target ON item_link (target_item);
+             INSERT INTO project (id,name,sort_order,created_at,key,next_number) VALUES ('p','Project',0,1,'PRJ',3);
+             INSERT INTO lane (id,project_id,name,status,sort_order) VALUES ('l','p','Backlog','backlog',0);
+             INSERT INTO task (id,project_id,lane_id,number,title,status,priority,sort_order,created_at)
+                 VALUES ('t','p','l',1,'One','backlog','none',0,1), ('u','p','l',2,'Two','backlog','none',1,1);
+             INSERT INTO item_link (id,kind,source_id,target_item,created_at) VALUES ('k','blocks','t','u',1);",
+        )
+        .unwrap();
+        super::enable(&conn, "a").unwrap();
+    }
+    let a = open(&path);
+    assert_eq!(a.links("t".into()).unwrap().len(), 1);
+    assert_eq!(a.item_links(None).unwrap()[0].source_item, "t");
+    // A second device, started from nothing, gets the link by sync; a link made there comes back.
+    let other = fresh_path();
+    let _other_files = Cleanup(vec![other.clone()]);
+    let b = open(&other);
+    b.sync_enable("b".into()).unwrap();
+    exchange(&a, &b);
+    assert_eq!(b.item_links(None).unwrap().len(), 1);
+    b.add_link("u".into(), LinkKind::Evidence, "https://example.com".into()).unwrap();
+    exchange(&a, &b);
+    // (The column order of the two item_link tables differs, so compare through the API, not the dump.)
+    assert_eq!(a.item_links(None).unwrap().len(), 2);
+    assert_eq!(a.item_links(None).unwrap(), b.item_links(None).unwrap());
 }

@@ -11,7 +11,7 @@ shows in the app within a second, and each edit is kept in the task's History.
 - Status is a lane. Use the lane name ("In Progress", "Review") or a status word:
   `backlog`, `todo`, `doing`, `done`. A project may have several lanes of one status.
 - Labels and modules are named per project. Unknown names are refused with the list of real ones;
-  run `openboard projects` to see them. Agents can't create labels or modules.
+  run `openboard projects` to see them, or create them with `label-add` / `module-add` (`create_label` / `create_module`).
 - Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
 - Due dates are `YYYY-MM-DD`.
 
@@ -21,18 +21,31 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
-              [--agent claude] [--session working]
-              [--blocked | --unblocked]             open work items in board order (--all adds done,
-                                                    --archived lists the archived ones instead,
+openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked | --unblocked]
+              [--all] [--archived] [--agent claude] [--session working]
+                                                    open work items in board order (--blocked shows only blocked items,
                                                     --unblocked only open items with no open blocker,
-                                                    --blocked only open items that have one)
-openboard show WEB-12                               one item with notes, links, and change history
+                                                    --all adds done, --archived lists the archived ones instead)
+openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
+              [--commit-id abc1234]
               [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+openboard label-add WEB "Perf" [--color orange]     create a label in a project
+openboard module-add WEB "Checkout" [--description …] create a module in a project
+openboard label-edit WEB Bug [--name …] [--color …] rename or recolor a label
+openboard module-edit WEB Launch [--name …] [--description …]
+openboard project-add "Mobile App" [--key APP] [--icon …] [--color teal]
+openboard project-edit WEB [--name …] [--key …] [--icon …] [--color …] [--notes …]
+openboard lane-add WEB Review --status doing [--index N]
+                                                    a board lane (todo, doing, done); N counts from
+                                                    0 after the backlog
+openboard lane-edit WEB Review [--name …] [--status …] [--index N]
+                                                    tasks in it follow a new status
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
+              [--commit-id abc1234 | --no-commit-id]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
               [--agent-session blocked | working --agent claude --claim KEY]
 openboard claim WEB-12 --agent claude [--force]     take it before you start: moves it to In Progress;
@@ -43,35 +56,81 @@ openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
-openboard link WEB-12 blocks WEB-14                 WEB-12 blocks WEB-14 (WEB-14 is blocked until WEB-12 is done)
-openboard link WEB-12 relates WEB-14                the two are related
-openboard link WEB-12 evidence <url-or-path>        point to proof: a URL or a file path
-openboard unlink WEB-12 blocks WEB-14               remove that link (same kind and target)
+openboard history WEB-12 [--actor codex]            the item's History; each entry has a `change` id
+openboard history WEB [--actor codex]               History of the project, its lanes, labels, modules
+openboard restore-change t12                        set back the value that History entry set, as a
+                                                    new edit (brings back an item deleted elsewhere)
+openboard link WEB-12 blocks WEB-15                 link items (`blocks`, `relates`) or add `evidence` (<url-or-path>)
+openboard unlink WEB-12 <link-id>                   remove a link by its id from `show`
+openboard connect WEB-12 github "o/r#24" [--url …]  for connectors (command only): tie an item to one
+                                                    outside item per connector (again moves it)
+openboard connections [WEB-12] [--connector github] [--outside-id "o/r#24"]
+                                                    outside links; with --outside-id, the item it's tied to
+openboard connect-state WEB-12 github '{"title":"…"}'
+                                                    what both sides last agreed on ('' clears)
+openboard disconnect WEB-12 github                  untie it; nothing changes over there
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
+openboard export [FILE] [--project WEB]             all data, or one project, as an export file
+                                                    (printed when there is no FILE)
+openboard import FILE [--replace --yes]             add an export file's items (same ids are
+                                                    overwritten); --replace deletes everything first
+openboard changes [--since SEQ] [--follow] [--skip-device ID] [--connector NAME]
+                                                    every change after SEQ, one JSON line each
+                                                    (--follow keeps printing new ones; leave out
+                                                    what device ID made), for sync and connectors;
+                                                    --connector starts at its saved position and
+                                                    leaves out its own writes (OPENBOARD_ACTOR=NAME)
+openboard connector-state github [--position SEQ] [--set KEY=VALUE]… [--unset KEY]… [--clear]
+                                                    what a connector keeps on this device: its place
+                                                    in the feed and small values (not synced or
+                                                    exported); in a batch it saves with the writes
+openboard apply < CHANGES                           apply change lines from another device: per
+                                                    field the newest edit wins, older ones are kept
+                                                    in History
+openboard batch < CALLS                             many calls, one transaction: JSON lines like
+                                                    {"tool": "update_task", "args": {"id": "WEB-12", …}};
+                                                    "$1.id" is call 1's answer's id; the first failure
+                                                    saves nothing (no delete, export, or import)
+openboard connector list | show ID                  installed connectors, their settings and last run
+openboard connector add FOLDER [--yes]              shows what it asks for; --yes adds it (an update
+                                                    keeps its settings and secrets)
+openboard connector set ID KEY [VALUE] [--project P] [--unset]
+                                                    a setting; a secret is read from stdin
+openboard connector enable|disable ID [--project P] turn it, or its work for a project, on or off
+openboard connector every ID 10m|"0 9 * * 1-5"|default
+                                                    run a scheduled connector less often, or at the
+                                                    times of a cron line (local time)
+openboard connector run ID [--check | --options NAME | --action ID [--input PATH]]
+openboard connector log ID | remove ID --yes
+openboard connector serve                           run turned-on connectors by their mode until stopped
+                                                    (when the app isn't open; one of the two at a time)
 openboard mcp                                       run as an MCP server on stdin and stdout
 ```
 
+A connector is a folder with `connector.json` and a program, kept beside the store (`Connectors/`).
+When it runs, it gets `OPENBOARD` (this command), `OPENBOARD_STORE`, `OPENBOARD_CONNECTOR`, and
+`OPENBOARD_ACTOR` set to its id, its settings as JSON on stdin, and may only make the calls its
+permissions allow (`read`, `write-tasks`, `links`, `create`, `delete`, `apply`).
+
 Notes are Markdown (headings, lists, `- [ ]` checklists, quotes, code, bold, italic, links); the app shows them formatted.
 
-Links: `blocks` and `relates` join two items (they may be in different projects), `evidence` points to
-a URL or file path. Refused: an item linked to itself, a duplicate, and `blocks` loops. An item is
-*blocked* while an item that blocks it is neither done nor archived; each item in `tasks` shows
-`blocked`, the number of such blockers, and `show` lists `links` as `blocks`, `blocked_by`,
-`relates`, and `evidence`. Archiving an item keeps its links; deleting it removes them. A link
-is only information: nothing stops you from starting a blocked item.
+Link each project to a local Git working tree in Project Settings or with `openboard repository`. Commit IDs resolve to a full commit hash and Git's exact committer timestamp (ISO 8601 with timezone). The timestamp is read-only; only its visibility changes. The UI shows seven characters and copies the full hash; agent output and exports retain the full hash. `--no-commit-id` unlinks the commit and clears its derived timestamp. Repository paths are machine-local and excluded from exports. Existing resolved commits remain readable when the repository is offline.
 
 `--label` repeats; on `edit` it replaces all labels, while `--add-label` and `--remove-label`
 change some. `--append-notes` adds a paragraph to the notes; prefer it to rewriting `--notes`.
+Each change records an `actor` in History: set `OPENBOARD_ACTOR` on the CLI (defaults to `"cli"`),
+while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 ## MCP
 
-Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
-`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`,
-`release_task`, `archive_task`, `restore_task`, `link_tasks`, `unlink_tasks` (`id`, `kind`, `target`;
-`list_tasks` also takes `blocked: true | false`, `agent`, `session`). They take the same fields as the
-command, in snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `agent_session`). There
-is no delete tool: archive instead, which the user
-can undo in the app.
+Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
+`list_tasks`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
+`update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
+`get_history`, `restore_change`. They take the same fields as the command, in snake_case (`append_notes`,
+`add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
+the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing
+projects and lanes (and editing labels and modules) are on the command only;
+`get_task` shows an item's `outside_links`.
 
 ## Claiming work
 
@@ -118,7 +177,8 @@ is kept in `mac-reference/` (see its README) to read, not to edit or build; do n
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_tasks`, `unlink_tasks`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/feed.rs` the change feed (every edit writes a row; `openboard changes` and connectors read it), `src/clock.rs` edit clocks, `src/apply.rs` applying a change from another device or a connector, `src/restore.rs` restore a History entry, `src/git.rs` commit lookup for a linked repository, `src/connector/` connectors (manifest, runner, scheduler, secrets; `CONNECTORS.md`). `src/sync/` is our own sync (`PROTOCOL.md`); it writes rows directly, so what arrives by sync is not in the change feed.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, `get_history`, `restore_change`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `windows/` the app: WinUI 3 (`OpenBoard.Win`) over the same Rust core through a small C interface (`core/src/ffi.rs`, called from `OpenBoard.Core`), not UniFFI. It is native to Windows, not a copy of the Mac app (`CLAUDE.md`). `windows/PARITY.md` lists every feature, where it lives and how it is tested; `windows/README.md` has the build, test and release commands. Where things are: `MainWindow.xaml(.cs)` the shell, title bar, sidebar and palette routing; `AppSession.cs` shared state and the store poll; `BoardPage*.cs` board, list, card menu and drag; `TaskPanelPage` the panel; `LiveMarkdownNotesControl`, `MarkdownPreview`, `ChecklistText`, `ListContinuation` the notes; `ShellNoticeBar` the title-bar notice; `Themes/` and `Design/` the styles. Release: `windows/VERSION`, `package.ps1 [-Installer] [-Msi]`, `installer/` (Inno Setup and WiX).
 - `samples/sample-data.json` is an export file with test data (5 projects, cycles, modules, labels). A Rust test imports it, so keep it in step with the export format.
 - Agent claims: a task's `agent` and `agent_session` (`working`, `blocked`, `idle`, or empty) change only through `claim_task`, `release_task`, and `set_agent_session` in `store.rs`, which take an expected owner (agent name and claim key) and check it inside the transaction. The claim key (`agent_claim`, made by `claim_task` and cleared when the claim ends) tells apart two sessions with one agent name; only the `claim_task` answer shows it, and it is never exported or sent over the C ABI. Every agent is its own process with its own connection, so the store opens its connection with `BEGIN IMMEDIATE` as the default: a write transaction takes the file's write lock before it reads, and a store method that changes tasks, lanes, or their order reads what it changes inside its transaction. `upsert_task` leaves both columns alone on an existing row, so a save from an older copy can't undo a claim. Every path that finishes or archives a task (moves, lane retypes and deletes, archive) ends its claim through `end_claim_if_finished`. Import keeps a claim live in the store, brings a file's held claims in as `idle`, and drops invalid names. The Windows interface for showing and releasing claims is still to be added.
@@ -137,5 +197,5 @@ is kept in `mac-reference/` (see its README) to read, not to edit or build; do n
 
 ## Rules
 
-- New fields get a migration appended to `MIGRATIONS` in `db.rs` with a default value, so existing data keeps loading. Migrations run with foreign keys off and must pass `foreign_key_check`, and the store is copied to `<store>.before-schema-N.sqlite` first. Item links are the exception: the `item_link` table is created by `ensure_item_links` on every open and takes no schema number, and `links` in the export file is optional, so upstream's own migrations and export version still fit; keep both that way. Bump the export `VERSION` in `transfer.rs` when the file shape changes, and keep importing older versions.
+- New fields get a migration appended to `MIGRATIONS` in `db.rs` with a default value, so existing data keeps loading. Migrations run with foreign keys off and must pass `foreign_key_check`, and the store is copied to `<store>.before-schema-N.sqlite` first. `MIGRATIONS` is exactly upstream's list, in its order and numbering (core merged from upstream in one go): take its new migrations as they come and never put one of ours between them. The one thing outside it is `rename_item_link_source` (stores we shipped before the merge named the link column `source_id`). Export `VERSION` and `ItemLink` are upstream's too. Bump the export `VERSION` in `transfer.rs` when the file shape changes, and keep importing older versions.
 - Design to 800 x 600 effective pixels at the smallest. Use Fluent controls and the system accent. Every action has a menu item and a shortcut; plain-key shortcuts (Delete, F2, digits) must not fire while a text box has focus (`IsTyping()`). One dialog at a time (`ShellDialogs`). The `TitleBar` control marks its slots clickable once, so anything interactive placed in the title bar needs its own clickable region (see `UpdateNoticePlacement`). Installers are per user, never delete the user's projects, and keep `AppId` (Inno Setup) and `UpgradeCode` (WiX) unchanged.

@@ -26,7 +26,7 @@ sync-http = ["dep:hmac", "dep:sha1", "dep:sha2", "dep:data-encoding", "dep:subtl
 # The desktop as a client of an HTTP sync server (sync/client.rs, `openboard sync server`). Implies sync-net: the
 # credential store, the background loop and the CLI it plugs into live there. Not for wasm (the browser uses fetch).
 sync-http-client = ["sync-http", "sync-net", "dep:ureq", "dep:rustls"]
-sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:keyring", "dep:windows-sys"]
+sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:windows-sys"]
 
 [dependencies]
 iroh = { version = "1.6", optional = true, default-features = false, features = ["tls-ring"] }
@@ -60,9 +60,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "js"] }
 web-time = "1"
 
-# The OS credential store holds the sync key. Elsewhere a key file is used instead (see sync/net.rs).
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-keyring = { version = "4.2", optional = true }
+# The OS password store: connector secrets (connector/secrets.rs) and, on Windows and macOS, the sync key (sync/net.rs).
+# Not for the browser build; there the connector modules are left out.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }

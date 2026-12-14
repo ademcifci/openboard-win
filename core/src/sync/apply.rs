@@ -211,9 +211,9 @@ fn clash_with(tx: &Connection, t: &str, id: &str, v: &BTreeMap<&str, Value>) -> 
             .optional()?,
         "item_link" => tx
             .query_row(
-                "SELECT id FROM item_link WHERE source_id = ?1 AND kind = ?2
+                "SELECT id FROM item_link WHERE source_item = ?1 AND kind = ?2
                    AND coalesce(target_item, target_ref) = coalesce(?3, ?4) AND id <> ?5",
-                params![get("source_id"), get("kind"), get("target_item"), get("target_ref"), id],
+                params![get("source_item"), get("kind"), get("target_item"), get("target_ref"), id],
                 |r| r.get(0),
             )
             .optional()?,
@@ -376,7 +376,11 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
                 field: format!("{field} replaced by sync"),
                 old_value: local.clone(),
                 new_value: remote,
+                actor: String::new(),
+                outcome: String::new(),
+                seq: 0,
             },
+            true,
         )?;
         s.conflicts.push(Conflict { task: task.clone(), field: field.clone() });
     }
@@ -618,7 +622,7 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
         for (t, sql) in [
             ("task_change", "SELECT sync_id FROM task_change WHERE task_id = ?1"),
             ("task_label", "SELECT task_id || '|' || label_id FROM task_label WHERE task_id = ?1"),
-            ("item_link", "SELECT id FROM item_link WHERE source_id = ?1 OR target_item = ?1"),
+            ("item_link", "SELECT id FROM item_link WHERE source_item = ?1 OR target_item = ?1"),
             ("pin", "SELECT id FROM pin WHERE task_id = ?1"),
         ] {
             family.extend(ids(sql)?.into_iter().map(|id| (t, id)));
@@ -643,7 +647,7 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
                  UNION ALL SELECT 'module', id FROM module WHERE project_id = ?1 UNION ALL SELECT 'cycle', id FROM cycle WHERE project_id = ?1
                  UNION ALL SELECT 'pin', id FROM pin WHERE project_id = ?1 UNION ALL SELECT 'task', id FROM task WHERE project_id = ?1
                  UNION ALL SELECT 'task_label', task_id || '|' || label_id FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
-                 UNION ALL SELECT 'item_link', id FROM item_link WHERE source_id IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'item_link', id FROM item_link WHERE source_item IN (SELECT id FROM task WHERE project_id = ?1)
                  UNION ALL SELECT 'task_change', sync_id FROM task_change WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)",
             )?
             .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -722,7 +726,7 @@ fn fix_status(tx: &Connection) -> Result<(), CoreError> {
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     for id in finished {
-        crate::store::end_claim_if_finished(tx, &db::task(tx, &id)?)?;
+        crate::store::end_claim_if_finished(tx, &db::task(tx, &id)?, "sync")?;
     }
     Ok(())
 }
@@ -760,7 +764,11 @@ fn renumber(tx: &Connection, own: &str, s: &mut Summary) -> Result<(), CoreError
                     field: format!("renumbered from {key}-{number}"),
                     old_value: format!("{key}-{number}"),
                     new_value: format!("{key}-{new}"),
+                    actor: String::new(),
+                    outcome: String::new(),
+                    seq: 0,
                 },
+                true,
             )?;
             s.renumbered.push(Renumbered { task: id, from: number, to: new });
         }

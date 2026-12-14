@@ -2294,7 +2294,7 @@ mod tests {
                 second_id.as_ptr(),
             )
         });
-        assert!(again["error"].as_str().unwrap().contains("already linked"), "{again}");
+        assert!(again["error"].as_str().unwrap().contains("already exists"), "{again}");
         let bad_kind = c("mentions");
         let error = call_text(unsafe {
             openboard_add_link(
