@@ -38,6 +38,14 @@ public sealed class SyncTextTests
     public void LastSynced_counts_back_from_now(int? secondsAgo, string expected) =>
         Assert.Equal(expected, SyncText.LastSynced(secondsAgo is { } s ? Now.ToUnixTimeSeconds() - s : null, Now));
 
+    [Theory]
+    [InlineData(-1, "Code expired. Choose Show sign-in code for a fresh code.")]
+    [InlineData(0, "Code expired. Choose Show sign-in code for a fresh code.")]
+    [InlineData(1, "Code expires in 1 second.")]
+    [InlineData(1001, "Code expires in 2 seconds.")]
+    public void ServerCodeExpiry_counts_up_to_the_expiry(int milliseconds, string expected) =>
+        Assert.Equal(expected, SyncText.ServerCodeExpiry(Now.AddMilliseconds(milliseconds), Now));
+
     [Fact]
     public void PairedWith_names_the_device() => Assert.Equal("Paired with Office PC", SyncText.PairedWith("Office PC"));
 

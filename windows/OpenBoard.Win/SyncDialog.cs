@@ -6,6 +6,9 @@ using Microsoft.UI.Xaml.Input;
 using OpenBoard.Core;
 using OpenBoard.Shell;
 using OpenBoard_Win.Design;
+using QRCoder;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
 
 namespace OpenBoard_Win;
 
@@ -48,6 +51,27 @@ public sealed class SyncDialog : ContentDialog
     private readonly CheckBox _localOnly = new() { Content = "Local network only (no relay; your PCs must be on the same network)" };
     private readonly Button _saveNetwork = new() { Content = "Save network settings" };
     private readonly TextBlock _networkMessage = Live();
+
+    private readonly StackPanel _serverOut = new() { Spacing = 8 };
+    private readonly StackPanel _serverIn = new() { Spacing = 8 };
+    private readonly TextBox _serverUrl = new() { Header = "Server address", PlaceholderText = "https://" };
+    private readonly TextBox _serverSecret = new() { Header = "Setup secret (to claim a new server)" };
+    private readonly Button _claim = new() { Content = "Claim server" };
+    private readonly TextBox _serverLogin = new() { Header = "Sign-in code (to join a server)" };
+    private readonly Button _signIn = new() { Content = "Sign in" };
+    private readonly TextBlock _serverState = DialogChrome.Hint(string.Empty);
+    private readonly Button _serverShowCode = new() { Content = "Show sign-in code" };
+    private readonly TextBox _serverCode = new() { IsReadOnly = true, Visibility = Visibility.Collapsed, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono") };
+    private readonly StackPanel _serverProvision = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly Image _serverQr = new() { Width = 200, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+    private readonly TextBox _serverSetupKey = new() { Header = "Authenticator setup key", IsReadOnly = true, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _serverCodeExpiry = DialogChrome.Hint(string.Empty);
+    private readonly Button _serverRotate = new() { Content = "Rotate code" };
+    private readonly Button _serverForget = new() { Content = "Forget server" };
+    private readonly StackPanel _serverDevices = new() { Spacing = 8 };
+    private readonly TextBlock _serverMessage = Live();
+    private string? _serverUrlShown = "\0";
+    private DateTimeOffset? _serverCodeExpires;
 
     public SyncDialog(string storePath, SyncStatus status)
     {
@@ -139,6 +163,38 @@ public sealed class SyncDialog : ContentDialog
         _onPanel.Children.Add(_saveNetwork);
         _onPanel.Children.Add(_networkMessage);
 
+        _onPanel.Children.Add(DialogChrome.Section("Server"));
+        AutomationProperties.SetName(_serverCode, "Server sign-in code");
+        DialogChrome.StyleField(_serverCode);
+        _claim.Click += async (_, _) => await ServerSignInAsync(claim: true);
+        _signIn.Click += async (_, _) => await ServerSignInAsync(claim: false);
+        _serverShowCode.Click += async (_, _) => await ServerCodeAsync(rotate: false);
+        _serverRotate.Click += (_, _) => Ask(
+            "Rotate the server code? Authenticator apps using the old setup key will need the new one.",
+            "Yes, rotate code", _serverRotate, () => ServerCodeAsync(rotate: true));
+        _serverForget.Click += (_, _) => Ask(
+            "This PC signs out of the server. The server keeps its data.", "Yes, forget server", _serverForget, ServerForgetAsync);
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverUrl));
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverSecret));
+        _serverOut.Children.Add(_claim);
+        _serverOut.Children.Add(DialogChrome.EnsureLabeled(_serverLogin));
+        _serverOut.Children.Add(_signIn);
+        _serverIn.Children.Add(_serverState);
+        _serverIn.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _serverShowCode, _serverRotate } });
+        _serverIn.Children.Add(_serverCode);
+        _serverIn.Children.Add(_serverCodeExpiry);
+        AutomationProperties.SetName(_serverQr, "Authenticator setup QR code");
+        _serverProvision.Children.Add(DialogChrome.Hint("Scan with an authenticator app, or enter the setup key below."));
+        _serverProvision.Children.Add(_serverQr);
+        _serverProvision.Children.Add(DialogChrome.EnsureLabeled(_serverSetupKey));
+        _serverIn.Children.Add(_serverProvision);
+        _serverIn.Children.Add(DialogChrome.Section("Devices on the server"));
+        _serverIn.Children.Add(_serverDevices);
+        _serverIn.Children.Add(_serverForget);
+        _onPanel.Children.Add(_serverOut);
+        _onPanel.Children.Add(_serverIn);
+        _onPanel.Children.Add(_serverMessage);
+
         Content = DialogChrome.Scroll(new StackPanel
         {
             Spacing = 12,
@@ -152,7 +208,7 @@ public sealed class SyncDialog : ContentDialog
         });
 
         Apply(status);
-        _poll.Tick += async (_, _) => await RefreshAsync();
+        _poll.Tick += async (_, _) => { UpdateServerCodeExpiry(); await RefreshAsync(); };
         Opened += (_, _) => _poll.Start();
         Closed += (_, _) => _poll.Stop();
     }
@@ -191,6 +247,7 @@ public sealed class SyncDialog : ContentDialog
             _pairedLine.Text = SyncText.PairedWith(paired.Name);
         }
 
+        ApplyServer(status.Server);
         var now = DateTimeOffset.UtcNow;
         var signature = string.Join('\n', status.Peers.Select(p =>
             $"{p.Device}|{p.Name}|{p.Online}|{SyncText.LastSynced(p.LastSync, now)}|{p.LastError}"));
@@ -229,6 +286,135 @@ public sealed class SyncDialog : ContentDialog
                 .FirstOrDefault(b => b?.Tag as string == focusedDevice);
             again?.Focus(FocusState.Programmatic);
         }
+    }
+
+    private void ApplyServer(SyncServerState? server)
+    {
+        _serverOut.Visibility = server is null ? Visibility.Visible : Visibility.Collapsed;
+        _serverIn.Visibility = server is null ? Visibility.Collapsed : Visibility.Visible;
+        if (server is null) { _serverUrlShown = null; return; }
+        var seen = server.LastSync is { } t ? DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().ToString("g") : "not yet";
+        _serverState.Text = $"{server.Url}: {SyncText.Presence(server.Online)}. Last sync: {seen}." +
+            (string.IsNullOrEmpty(server.LastError) ? string.Empty : $" Last error: {server.LastError}");
+        if (_serverUrlShown == server.Url) return;
+        _serverUrlShown = server.Url;
+        _ = LoadServerDevicesAsync(() => StoreClient.SyncServerDevices(_store));
+    }
+
+    private async Task LoadServerDevicesAsync(Func<SyncServerDevices> load)
+    {
+        try
+        {
+            var list = await Task.Run(load);
+            _serverDevices.Children.Clear();
+            foreach (var d in list.Devices)
+            {
+                var remove = new Button { Content = "Remove" };
+                AutomationProperties.SetName(remove, $"Remove {d.Name}");
+                remove.Click += (_, _) => Ask($"Remove {d.Name} from the server? It will have to sign in again.", "Yes, remove", remove,
+                    () => LoadServerDevicesAsync(() => StoreClient.SyncServerRemove(_store, d.Device)));
+                var seen = DateTimeOffset.FromUnixTimeSeconds(d.LastSeen).ToLocalTime().ToString("g");
+                _serverDevices.Children.Add(new StackPanel
+                {
+                    Spacing = 4,
+                    Children = { DialogChrome.Hint($"{d.Name}, last seen {seen}"), remove },
+                });
+            }
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not load the server's devices: {error.Message}"; }
+    }
+
+    private async Task ServerSignInAsync(bool claim)
+    {
+        var url = _serverUrl.Text.Trim();
+        var secret = (claim ? _serverSecret : _serverLogin).Text.Trim();
+        if (url.Length == 0 || secret.Length == 0)
+        {
+            _serverMessage.Text = claim ? "Type the server address and the setup secret first." : "Type the server address and the sign-in code first.";
+            (url.Length == 0 ? _serverUrl : claim ? _serverSecret : _serverLogin).Focus(FocusState.Programmatic);
+            return;
+        }
+        _claim.IsEnabled = _signIn.IsEnabled = false;
+        _serverMessage.Text = claim ? "Claiming..." : "Signing in...";
+        try
+        {
+            if (await BackupFailureAsync("connect") is { } failure) { _serverMessage.Text = failure; return; }
+            await Task.Run(() => claim ? (object)StoreClient.SyncServerClaim(_store, url, secret) : StoreClient.SyncServerLogin(_store, url, secret));
+            _serverSecret.Text = _serverLogin.Text = string.Empty;
+            _serverMessage.Text = claim ? "Server claimed. This PC is signed in." : "Signed in.";
+            await RefreshAsync();
+            _serverShowCode.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not sign in: {error.Message}"; }
+        finally { _claim.IsEnabled = _signIn.IsEnabled = true; }
+    }
+
+    private async Task ServerCodeAsync(bool rotate)
+    {
+        _serverShowCode.IsEnabled = _serverRotate.IsEnabled = false;
+        _serverCode.Visibility = Visibility.Collapsed;
+        _serverCodeExpires = null;
+        _serverCodeExpiry.Text = string.Empty;
+        _serverProvision.Visibility = Visibility.Collapsed;
+        _serverQr.Source = null;
+        _serverSetupKey.Text = string.Empty;
+        try
+        {
+            var code = await Task.Run(() => rotate ? StoreClient.SyncServerRotate(_store) : StoreClient.SyncServerCode(_store));
+            _serverCode.Text = code.Code;
+            _serverCode.Visibility = Visibility.Visible;
+            _serverCodeExpires = DateTimeOffset.UtcNow.AddSeconds(code.SecondsLeft);
+            UpdateServerCodeExpiry();
+            var uri = new Uri(code.Otpauth);
+            _serverSetupKey.Text = uri.Query.TrimStart('?').Split('&')
+                .Select(part => part.Split('=', 2))
+                .Where(part => part.Length == 2 && part[0] == "secret")
+                .Select(part => Uri.UnescapeDataString(part[1])).FirstOrDefault() ?? string.Empty;
+            _serverSetupKey.Visibility = Visibility.Visible;
+            var png = await Task.Run(() => PngByteQRCodeHelper.GetQRCode(code.Otpauth, QRCodeGenerator.ECCLevel.Q, 5));
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(png);
+                await writer.StoreAsync();
+            }
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            _serverQr.Source = bitmap;
+            _serverQr.Visibility = Visibility.Visible;
+            _serverProvision.Visibility = Visibility.Visible;
+            _serverMessage.Text = rotate ? "Code rotated. The old code no longer works." : "Sign-in code shown.";
+            _serverCode.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not get the sign-in code: {error.Message}"; }
+        finally { _serverShowCode.IsEnabled = _serverRotate.IsEnabled = true; }
+    }
+
+    private void UpdateServerCodeExpiry()
+    {
+        if (_serverCodeExpires is not { } expires) return;
+        _serverCodeExpiry.Text = SyncText.ServerCodeExpiry(expires, DateTimeOffset.UtcNow);
+    }
+
+    private async Task ServerForgetAsync()
+    {
+        try
+        {
+            Apply(await Task.Run(() => StoreClient.SyncServerForget(_store)));
+            _serverCode.Visibility = Visibility.Collapsed;
+            _serverCode.Text = string.Empty;
+            _serverCodeExpires = null;
+            _serverCodeExpiry.Text = string.Empty;
+            _serverProvision.Visibility = Visibility.Collapsed;
+            _serverQr.Source = null;
+            _serverQr.Visibility = Visibility.Collapsed;
+            _serverSetupKey.Text = string.Empty;
+            _serverSetupKey.Visibility = Visibility.Collapsed;
+            _serverMessage.Text = "Server forgotten.";
+            _serverUrl.Focus(FocusState.Programmatic);
+        }
+        catch (Exception error) { _serverMessage.Text = $"Could not forget the server: {error.Message}"; }
     }
 
     private void Ask(string question, string verb, Control origin, Func<Task> run)
@@ -307,7 +493,7 @@ public sealed class SyncDialog : ContentDialog
     }
 
     /// <summary>Syncing a new device can change a lot, so the store is exported to a backup first. No backup, no pairing.</summary>
-    private async Task<string?> BackupFailureAsync()
+    private async Task<string?> BackupFailureAsync(string action = "pair")
     {
         try
         {
@@ -316,7 +502,7 @@ public sealed class SyncDialog : ContentDialog
         }
         catch (Exception error)
         {
-            return $"Nothing was paired, because the backup before pairing failed: {error.Message}";
+            return $"Could not {action} because the backup failed: {error.Message}";
         }
     }
 
