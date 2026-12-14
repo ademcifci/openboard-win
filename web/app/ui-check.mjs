@@ -226,6 +226,8 @@ try {
   await h.getByRole("button", { name: /^P1\s*2 open, 0 done$/ }).waitFor();
   await h.getByRole("button", { name: /^P2\s*0 open, 0 done$/ }).waitFor();
   assert(await h.locator("#home-due li").count() === 1, "Due soon should list only the task due tomorrow");
+  assert(await h.locator('#projects [aria-current]:not([aria-current="false"])').count() === 0 && await h.locator("#home-button").getAttribute("aria-current") === "true", "A project is marked current on Home");
+  assert(await h.locator("#status").textContent() === "2 projects", `Home status should only count projects: ${await h.locator("#status").textContent()}`);
   await h.reload();
   await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
   await h.getByRole("button", { name: /Due tomorrow/ }).click();

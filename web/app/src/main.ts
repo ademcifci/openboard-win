@@ -867,7 +867,7 @@ async function refresh() {
       </div>
     </section>` : null, $("task-detail"));
   if (home || !current) await renderHome(projects, version);
-  $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
+  $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}${home ? "" : `, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`}`;
   if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
     first = false;
