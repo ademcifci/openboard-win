@@ -327,6 +327,7 @@ try {
   // Item 6: notes toolbar and code blocks (h is on the 800x600 window by now, with the Tasks tab remembered as Labels).
   await h.addInitScript(() => { window.__copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copied = text; } }, configurable: true }); });
   await h.reload();
+  await h.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
   await tabs.getByRole("button", { name: "Board", exact: true }).click();
   const detail = h.getByRole("complementary", { name: "Task details" });
   await h.locator("#tasks").getByRole("button", { name: /No date/ }).click();
@@ -367,6 +368,42 @@ try {
     const [keyword, comment, base] = [await colour(".tok-keyword"), await colour(".tok-comment"), await block.locator("pre").evaluate((pre) => getComputedStyle(pre).color)];
     assert(keyword !== base && comment !== base && keyword !== comment, `Code colours are not distinct in ${scheme}`);
   }
+
+  // Web addresses: #/p/KEY/view, #/t/KEY-N, #/ for Home; reload, Back and typed addresses open them.
+  const a = await (await browser.newContext()).newPage();
+  a.on("pageerror", (e) => { throw e; });
+  await a.goto(origin);
+  for (const name of ["One", "Two"]) {
+    await a.getByLabel("Project name").fill(name);
+    await a.getByRole("button", { name: "Create project" }).click();
+    await a.getByRole("heading", { name, level: 2 }).waitFor();
+  }
+  const hash = () => a.evaluate(() => location.hash);
+  const hashIs = (expected, why) => a.waitForFunction((h) => location.hash === h, expected, { timeout: 5000 }).catch(async () => { throw new Error(`${why}: ${await hash()}`); });
+  await hashIs("#/p/TWO/list", "The address should name the open project and view");
+  await a.getByRole("button", { name: "One", exact: true }).click();
+  await a.getByRole("heading", { name: "One", level: 2 }).waitFor();
+  await a.getByLabel("Task title").fill("First");
+  await a.getByRole("button", { name: "Add task" }).click();
+  await a.locator("#tasks").getByRole("button", { name: /First/ }).click();
+  await hashIs("#/t/ONE-1", "Opening a task should put it in the address");
+  await a.reload();
+  await a.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "First" }).waitFor({ timeout: 20000 });
+  await a.getByRole("button", { name: "Two", exact: true }).click();
+  await a.getByRole("heading", { name: "Two", level: 2 }).waitFor();
+  await hashIs("#/p/TWO/list", "Switching project should change the address");
+  await a.goBack();
+  await a.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "First" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("Back did not return to the task"); });
+  await a.evaluate(() => { location.hash = "#/p/NOPE"; });
+  await a.locator("#status").getByText("No project NOPE").waitFor({ timeout: 5000 });
+  await a.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await hashIs("#/", "An unknown project should show Home");
+  await a.evaluate(() => { location.hash = "#/p/two/modules"; });
+  await a.locator("#project-tabs").locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 });
+  await hashIs("#/p/TWO/modules", "A typed address should be normalised");
+  await a.getByRole("button", { name: "Board", exact: true }).click();
+  await hashIs("#/p/TWO/list", "The Board tab should show the view in the address");
+  assert(await a.evaluate(() => location.pathname) === "/", "The address changed the path");
 
   // Overview tab (desktop OverviewPage): numbers on a small seeded project, and label/module rows open the filtered Board.
   const o = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();

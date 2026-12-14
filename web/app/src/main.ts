@@ -906,12 +906,49 @@ async function refresh() {
       </div>
     </section>` : null, $("task-detail"));
   if (home || !current) await renderHome(projects, version);
-  $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}${home ? "" : `, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`}`;
+  $("status").textContent = `${routeNote ? `${routeNote} · ` : ""}${projects.length} ${projects.length === 1 ? "project" : "projects"}${home ? "" : `, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`}`;
+  [routeProject, routeTask] = home ? [undefined, undefined] : [current, task];
+  syncHash();
   if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));
   }
+}
+
+// Web addresses: #/ is Home, #/p/KEY[/board|list|modules|labels|overview], #/t/KEY-12. Only the fragment changes, so they work at a site root and in a subfolder.
+let routeNote = "";
+let restoring = true; // the next address write replaces the history entry (a restore); later ones add one (the user moved)
+let routeProject: Project | undefined;
+let routeTask: Task | undefined;
+function syncHash() {
+  const [project, task] = [routeProject, routeTask];
+  const key = project && encodeURIComponent(project.key);
+  const wanted = !project ? "#/" : task && tab === "tasks" ? `#/t/${key}-${task.number}` : `#/p/${key}/${tab === "tasks" ? view : tab}`;
+  if (wanted !== location.hash) {
+    if (!restoring) routeNote = "";
+    history[restoring ? "replaceState" : "pushState"](null, "", wanted);
+  }
+  restoring = false;
+}
+async function openHash() {
+  const route = location.hash.match(/^#\/(?:p\/([^/]+)(?:\/(board|list|modules|labels|overview))?|t\/([^/]+)-(\d+))?$/);
+  if (!route || editing) return; // no address of ours: the remembered project stands
+  const [, pKey, part, tKey, number] = route;
+  let key: string;
+  try { key = decodeURIComponent(pKey ?? tKey ?? ""); } catch { return; }
+  restoring = true; routeNote = ""; projectSelectionVersion++;
+  const project = key ? (await call("projects") as Project[]).find((item) => item.key.toLowerCase() === key.toLowerCase()) : undefined;
+  if (!project) { if (key) routeNote = `No project ${key}`; setHome(true); return; }
+  projectId = project.id; selectedTask = ""; setHome(false);
+  $("task-detail").hidden = true; $("project-setup").hidden = true;
+  if (number) {
+    const task = (await call("tasks", { project_id: project.id }) as Task[]).find((item) => item.number === Number(number));
+    if (task) selectedTask = task.id; else routeNote = `No task ${project.key}-${number}`;
+    setTab("tasks");
+  } else if (part === "board" || part === "list") {
+    view = part; layouts[project.id] = part; setUi("layouts", JSON.stringify(layouts)); setTab("tasks");
+  } else if (part) setTab(part === "overview" || part === "modules" || part === "labels" ? part : "tasks");
 }
 
 // Kept while the task is unchanged, so background refreshes do not replace the DOM under the keyboard focus.
@@ -1134,6 +1171,7 @@ function setTab(name: typeof tab) {
   tab = name; applyTab();
   $("project-setup-status").textContent = ""; // "Added." and the like belong to the tab they came from
   if (name === "overview") void refresh(); // the Overview is only rendered while shown
+  if (!first) syncHash(); // before the first refresh there is no project to name
   if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
 }
 document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => { button.onclick = () => setTab(button.dataset.tab as typeof tab); });
@@ -1311,4 +1349,5 @@ $<HTMLInputElement>("import-file").onchange = async (event) => {
 navigator.storage?.persist?.();
 if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
 window.addEventListener("online", () => { void syncNow(); });
-if (!signoutStage) refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));
+window.addEventListener("hashchange", () => { void openHash().then(() => refresh()); });
+if (!signoutStage) openHash().then(() => refresh()).catch((e) => ($("status").textContent = `Error: ${e.message}`));
