@@ -17,6 +17,7 @@ for (const [name, type, opts] of targets) {
     const page = await (await browser.newContext()).newPage();
     await page.goto("http://127.0.0.1:4173/");
     const pn = "Spike " + Date.now();
+    await page.getByRole("button", { name: "New project…" }).click();
     await page.getByLabel("Project name").fill(pn);
     await page.getByRole("button", { name: "Create project" }).click();
     await page.getByRole("listitem").filter({ hasText: pn }).waitFor();

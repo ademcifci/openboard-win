@@ -227,21 +227,21 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #task-detail .link-form [role="alert"]:empty { display: none; }
 #task-detail ol.history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 #task-detail ol.history li { display: flex; flex-direction: column; }
-:is(#task-detail, #new-task-dialog) .edit-form { flex-direction: column; align-items: stretch; gap: 12px; }
-:is(#task-detail, #new-task-dialog) .edit-form label { font-weight: 600; font-size: 12px; }
-:is(#task-detail, #new-task-dialog) .edit-form label :is(input, select, textarea) { font-weight: 400; font-size: 14px; }
-:is(#task-detail, #new-task-dialog) .edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-:is(#task-detail, #new-task-dialog) .label-picks { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-:is(#task-detail, #new-task-dialog) .label-picks legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
-:is(#task-detail, #new-task-dialog) .label-picks label { flex-direction: row; align-items: center; gap: 6px; width: auto; min-height: 28px; font-weight: 400; font-size: 14px; }
-:is(#task-detail, #new-task-dialog) .edit-form [role="alert"]:empty { display: none; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .edit-form { flex-direction: column; align-items: stretch; gap: 12px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .edit-form label { font-weight: 600; font-size: 12px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .edit-form label :is(input, select, textarea) { font-weight: 400; font-size: 14px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .label-picks { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .label-picks legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .label-picks label { flex-direction: row; align-items: center; gap: 6px; width: auto; min-height: 28px; font-weight: 400; font-size: 14px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .edit-form [role="alert"]:empty { display: none; }
 #task-detail h3 { font-size: 14px; margin-top: 4px; }
 #task-detail dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; row-gap: 6px; font-size: 13px; }
 #task-detail dt { color: var(--muted); }
 #task-detail dd { margin: 0; }
-:is(#task-detail, #new-task-dialog) form { align-items: flex-start; }
-:is(#task-detail, #new-task-dialog) form label { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 13px; }
-:is(#task-detail, #new-task-dialog) .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) form { align-items: flex-start; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) form label { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 13px; }
+:is(#task-detail, #new-task-dialog, #new-project-dialog) .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #task-detail .notes { overflow-wrap: anywhere; line-height: 1.5; }
 #task-detail .notes :is(p, ul, ol, pre, blockquote, table) { margin: 0 0 8px; }
 #task-detail .notes li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.2em; }
@@ -284,10 +284,10 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #settings-dialog label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; }
 #settings-dialog input[type="radio"] { accent-color: var(--accent); }
 #settings { margin: 0 4px; }
-#new-task-dialog { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
-#new-task-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
-#new-task-dialog h2 { font-size: 18px; }
-#new-task-dialog form { display: flex; }
+#new-task-dialog, #new-project-dialog { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
+#new-task-dialog::backdrop, #new-project-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
+#new-task-dialog h2, #new-project-dialog h2 { font-size: 18px; }
+#new-task-dialog form, #new-project-dialog form { display: flex; }
 .content-top { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 #project-view { display: flex; flex-direction: column; gap: 12px; }
 .tab { display: flex; flex-direction: column; gap: 12px; }

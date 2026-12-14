@@ -30,6 +30,7 @@ try {
   await page.getByRole("button", { name: "Set up server" }).click();
   await page.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 30000 });
   const seed = (await page.locator("#sync-setup").textContent()).split(": ").at(-1);
+  await page.getByRole("button", { name: "New project…" }).click();
   await page.getByLabel("Project name").fill("VM sync");
   await page.getByRole("button", { name: "Create project" }).click();
   await page.getByRole("button", { name: "VM sync", exact: true }).waitFor();

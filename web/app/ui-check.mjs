@@ -22,6 +22,7 @@ try {
   page.on("pageerror", (e) => { throw e; });
   await page.goto(origin);
   for (const name of ["One", "Two"]) {
+    await page.getByRole("button", { name: "New project…" }).click();
     await page.getByLabel("Project name").fill(name);
     await page.getByRole("button", { name: "Create project" }).click();
     await page.getByRole("button", { name, exact: true }).waitFor();
@@ -138,6 +139,7 @@ try {
   const m = await (await browser.newContext()).newPage();
   m.on("pageerror", (e) => { throw e; });
   await m.goto(origin);
+  await m.getByRole("button", { name: "New project…" }).click();
   await m.getByLabel("Project name").fill("Menu");
   await m.getByRole("button", { name: "Create project" }).click();
   await m.getByRole("button", { name: "Menu", exact: true }).waitFor();
@@ -259,6 +261,7 @@ try {
   await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
   await h.getByText("No projects yet", { exact: false }).waitFor();
   for (const name of ["P1", "P2"]) {
+    await h.getByRole("button", { name: "New project…" }).click();
     await h.getByLabel("Project name").fill(name);
     await h.getByRole("button", { name: "Create project" }).click();
     await h.getByRole("heading", { name, level: 2 }).waitFor();
@@ -374,6 +377,7 @@ try {
   a.on("pageerror", (e) => { throw e; });
   await a.goto(origin);
   for (const name of ["One", "Two"]) {
+    await a.getByRole("button", { name: "New project…" }).click();
     await a.getByLabel("Project name").fill(name);
     await a.getByRole("button", { name: "Create project" }).click();
     await a.getByRole("heading", { name, level: 2 }).waitFor();
@@ -409,6 +413,7 @@ try {
   const o = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   o.on("pageerror", (e) => { throw e; });
   await o.goto(origin);
+  await o.getByRole("button", { name: "New project…" }).click();
   await o.getByLabel("Project name").fill("Ov");
   await o.getByRole("button", { name: "Create project" }).click();
   await o.getByRole("heading", { name: "Ov", level: 2 }).waitFor();
@@ -491,6 +496,44 @@ try {
   await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
   await o.setViewportSize({ width: 390, height: 844 });
   assert(await o.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Overview scrolls sideways at 390px");
+
+  // Item 5: New project asks for key, colour and icon up front; errors stay in the dialog.
+  const n = await (await browser.newContext()).newPage();
+  n.on("pageerror", (e) => { throw e; });
+  await n.setViewportSize({ width: 800, height: 600 });
+  await n.goto(origin);
+  const opener = n.getByRole("button", { name: "New project…" });
+  const pd = n.getByRole("dialog", { name: "New project" });
+  await opener.click();
+  await pd.waitFor();
+  await n.keyboard.press("Escape");
+  await pd.waitFor({ state: "hidden" });
+  assert(await opener.evaluate((button) => document.activeElement === button), "Focus did not return to New project after Esc");
+  await n.getByRole("button", { name: "Settings" }).focus();
+  await n.keyboard.press("Control+Alt+O");
+  await pd.waitFor();
+  await pd.getByLabel("Project name").fill("Web stuff");
+  await n.waitForFunction(() => document.querySelector('#new-project-dialog input[name="key"]').value === "WS", null, { timeout: 5000 }).catch(() => { throw new Error("The key was not suggested from the name"); });
+  await pd.getByLabel("Project key").fill("toolong");
+  await pd.getByRole("button", { name: "Create project" }).click();
+  await pd.getByText("A project key is 1 to 5 letters", { exact: false }).waitFor();
+  assert(await pd.getByLabel("Project name").inputValue() === "Web stuff", "A refused key lost the name");
+  assert(await n.locator("#projects li").count() === 0, "A refused key still created a project");
+  await pd.getByLabel("Project key").fill("webx");
+  await pd.getByLabel("Project colour").selectOption("red");
+  await pd.getByLabel("Project icon").selectOption("🚀");
+  await pd.getByRole("button", { name: "Create project" }).click();
+  await pd.waitFor({ state: "hidden" });
+  await n.locator("#projects").getByRole("button", { name: "Web stuff", exact: true }).waitFor();
+  assert(/^#\/p\/WEBX\//.test(await n.evaluate(() => location.hash)), `The address should name the new project: ${await n.evaluate(() => location.hash)}`);
+  await n.getByText("Manage Web stuff").click();
+  await n.getByRole("button", { name: "Edit project" }).click();
+  await n.getByLabel("Project key").waitFor();
+  const got = await n.evaluate(() => [...document.querySelectorAll("#project-editor input, #project-editor select")].map((f) => f.value).join());
+  assert(got === "Web stuff,WEBX,red,🚀", `The new project should have its key, colour and icon: ${got}`);
+  await n.setViewportSize({ width: 390, height: 844 });
+  await n.getByRole("button", { name: "New project…" }).click();
+  assert(await n.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "New project dialog scrolls sideways at 390px");
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {

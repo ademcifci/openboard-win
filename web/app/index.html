@@ -26,12 +26,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <h2 id="projects-heading">Projects</h2>
       <ul id="projects" class="plain"></ul>
       <p id="project-archive-status" role="status" class="small"></p>
-      <form id="project-form" class="inline-add">
-        <label for="project-name" class="sr-only">Project name</label>
-        <input id="project-name" required placeholder="New project">
-        <button aria-label="Create project">Create</button>
-        <p id="project-create-error" role="alert"></p>
-      </form>
+      <button id="new-project" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Alt+O">New project…</button>
       <details class="side-details"><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
     </section>
     <section id="side-parts" class="side-group" aria-label="Modules and labels" hidden></section>
@@ -144,6 +139,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 
   <aside id="task-detail" aria-label="Task details" hidden></aside>
 </main>
+<dialog id="new-project-dialog" aria-labelledby="new-project-heading"></dialog>
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
 <div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>

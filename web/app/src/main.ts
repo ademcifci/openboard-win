@@ -1155,6 +1155,7 @@ document.addEventListener("keydown", (event) => {
     target.click();
     if (follow) target.focus();
   }
+  else if (event.ctrlKey && event.altKey && !event.shiftKey && event.code === "KeyO") { event.preventDefault(); openNewProject(); }
   else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyL") {
     event.preventDefault();
     void addLinkTo((document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask);
@@ -1272,22 +1273,43 @@ for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", 
   };
 }
 
-$("project-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const form = e.currentTarget as HTMLFormElement;
-  const name = $<HTMLInputElement>("project-name");
-  const selection = projectSelectionVersion;
-  const value = name.value;
-  $("project-create-error").textContent = "";
-  await whileSubmitting(form, async () => {
-    try {
-      const created = await call("create_project", { name: value });
-      if (selection === projectSelectionVersion && !editing) { projectId = created.id; setHome(false); $("task-detail").hidden = true; $("project-setup").hidden = true; }
-      name.value = "";
-      await refresh(); void syncNow();
-    } catch (error) { $("project-create-error").textContent = `Could not create project: ${(error as Error).message}`; }
-  });
+// New project asks for name, key, colour and icon up front; the key is suggested from the name until it is edited.
+const projectDialog = $<HTMLDialogElement>("new-project-dialog");
+const openNewProject = () => {
+  if (editing || document.querySelector("dialog[open]")) return;
+  let keyTouched = false, suggestion = 0;
+  const submit = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const selection = projectSelectionVersion;
+    await whileSubmitting(form, async () => {
+      try {
+        const created = await call("create_project", { name: String(data.get("name")), key: String(data.get("key")), color: String(data.get("color")), icon: String(data.get("icon")) });
+        projectDialog.close();
+        if (selection === projectSelectionVersion && !editing) { projectId = created.id; setHome(false); $("task-detail").hidden = true; $("project-setup").hidden = true; }
+        await refresh(); void syncNow();
+      } catch (error) { form.querySelector<HTMLElement>("[role=alert]")!.textContent = `Could not create project: ${(error as Error).message}`; }
+    });
+  };
+  render(html`<form class="edit-form" @submit=${submit}>
+    <h2 id="new-project-heading">New project</h2>
+    <label>Project name <input name="name" required @input=${async (event: Event) => {
+      if (keyTouched) return;
+      const [version, name, key] = [++suggestion, (event.target as HTMLInputElement).value, projectDialog.querySelector<HTMLInputElement>('input[name="key"]')!];
+      const suggested = name.trim() ? await call("suggest_project_key", { name }).catch(() => "") : "";
+      if (version === suggestion) key.value = suggested;
+    }}></label>
+    <label>Project key <input name="key" autocomplete="off" aria-describedby="new-project-key-hint" @input=${() => { keyTouched = true; }}></label>
+    <p id="new-project-key-hint" class="muted small">Starts the task IDs, such as KEY-1. Letters and digits, up to 5, starting with a letter. Leave it empty to use the suggestion.</p>
+    <div class="edit-grid"><label>Project colour <select name="color"><option value="">Automatic</option>${Object.keys(tokens).map((token) => html`<option value=${token}>${capital(token)}</option>`)}</select></label>
+    <label>Project icon <select name="icon"><option value="">None (colour dot)</option>${iconPresets.map((icon) => html`<option value=${icon}>${icon}</option>`)}</select></label></div>
+    <p role="alert"></p><div class="detail-actions"><button type="submit" class="primary">Create project</button><button type="button" @click=${() => projectDialog.close()}>Cancel</button></div>
+  </form>`, projectDialog);
+  projectDialog.onclose = () => render(null, projectDialog);
+  projectDialog.showModal();
 };
+$("new-project").onclick = openNewProject;
 $("task-form").onsubmit = async (e) => {
   e.preventDefault();
   const form = e.currentTarget as HTMLFormElement;
@@ -1311,7 +1333,7 @@ const download = (name: string, json: string) => {
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
 // Only what the web handles (see the keydown handlers above); the settings dialog lists these.
-const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
+const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
   ["Ctrl+,", "Settings"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
   ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
 const settingsDialog = $<HTMLDialogElement>("settings-dialog");

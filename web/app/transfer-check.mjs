@@ -38,6 +38,7 @@ try {
   await a.getByRole("button", { name: "Set up server" }).click();
   await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
   const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
+  await a.getByRole("button", { name: "New project…" }).click();
   await a.getByLabel("Project name").fill("Transfer project");
   await a.getByRole("button", { name: "Create project" }).click();
   await a.getByRole("button", { name: "Transfer project", exact: true }).waitFor();

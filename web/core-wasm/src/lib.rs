@@ -170,9 +170,16 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                     .map_err(err)?,
             )
         }
-        "create_project" => serde_json::to_string(
+        // Key, icon and colour are optional; empty picks the core's own default.
+        "create_project" => {
+            let optional = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            let mut draft = openboard_core::NewProject::named(text(&args, "name")?.into());
+            (draft.key, draft.icon, draft.color) = (optional("key"), optional("icon"), optional("color"));
+            serde_json::to_string(&store.create_project_from(draft).map_err(err)?)
+        }
+        "suggest_project_key" => serde_json::to_string(
             &store
-                .create_project(text(&args, "name")?.into())
+                .suggest_project_key(text(&args, "name")?.into())
                 .map_err(err)?,
         ),
         "tasks" => serde_json::to_string(
