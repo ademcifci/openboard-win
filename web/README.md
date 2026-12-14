@@ -13,7 +13,7 @@ supports title, notes, lane, priority, type, due date, module and labels. Tasks 
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
-edited, deleted and assigned to tasks. Board lanes can be reordered.
+edited, deleted and assigned to tasks. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
 Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
