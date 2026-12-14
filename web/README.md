@@ -21,6 +21,10 @@ Tasks, modules and cycles can be pinned and reordered in the project's pinned li
 The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
 the right. It follows the system's light or dark theme; on phones the panes stack with the board after the project list.
+New tasks are added from a dialog; due-date fields there and in the editor have the desktop's presets. A project's
+colour and icon (the desktop's emoji set, or a colour dot) are set in Manage project and shown in the sidebar. The
+task details have Mark done (also `Ctrl+Enter` on a focused card) and Copy ID, and cards with an open blocker show a
+Blocked chip.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.

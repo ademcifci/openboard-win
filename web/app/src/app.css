@@ -101,7 +101,7 @@ main[data-signout] .content, main[data-signout] #task-detail, main[data-signout]
 .side-details summary { font-size: 12px; padding: 0 4px; }
 .side-details[open] { display: flex; flex-direction: column; gap: 6px; }
 
-.content { flex: 999 1 560px; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+.content { flex: 999 1 480px; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
 .content-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .content-header h2 { font-size: 24px; margin-top: 2px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
