@@ -28,12 +28,12 @@ Blocked chip.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.
-Board cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
+Kanban cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
 focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes. The list and
-board can be filtered by task type and priority.
+Kanban views can be filtered by task type and priority.
 Export JSON downloads the whole store, and Export project (in Manage project) downloads one project. Import JSON merges a
 file into the store (never replaces it, so a wipe cannot sync to every device) and reports what was added or updated.
-The browser remembers the last project, each project's List or Board layout and whether the sidebar is hidden (in local
+The browser remembers the last project, each project's List or Kanban layout and tab and whether the sidebar is hidden (in local
 storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
 stacked block).
 Settings (the sidebar button, or `Ctrl+,`) holds Confirm before deleting a task, Add new tasks to the top of the lane, the
@@ -42,8 +42,10 @@ Each card and list row has a Task actions (`…`) button right after it in tab o
 details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Type, Labels, Archive and Delete. `Alt+N` opens New task and
 `Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog.
 Home (the sidebar item above the projects, and the start page until a project has been opened) shows a tile per project with
-its open and done counts, and the open tasks due within a week across projects. Each project has Tasks, Modules and Labels
-tabs under its title (remembered per project); modules and labels are managed on their own tabs, while lanes, cycles and the
+its open and done counts, and the open tasks due within a week across projects. Each project has Overview, Board, Modules and Labels
+tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,
+overdue and done counts, progress, due soon, recently completed, and labels and modules with done counts; a label or module
+opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes, cycles and the
 project's fields stay in Manage project.
 A formatting toolbar above the notes field (in the editor and the New task dialog: Bold, Italic, Heading, Quote, Checklist,
 Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in the field) wraps the selection or prefixes its

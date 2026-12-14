@@ -83,9 +83,10 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     <div id="project-view">
       <header class="content-header"><h2 id="project-title">Tasks</h2></header>
       <nav id="project-tabs" class="segmented" aria-label="Project sections">
-        <button type="button" data-tab="tasks">Tasks</button><button type="button" data-tab="modules">Modules</button><button type="button" data-tab="labels">Labels</button>
+        <button type="button" data-tab="overview">Overview</button><button type="button" data-tab="tasks">Board</button><button type="button" data-tab="modules">Modules</button><button type="button" data-tab="labels">Labels</button>
       </nav>
       <p id="project-setup-status" role="status" class="small"></p>
+      <section id="tab-overview" class="tab tab-pane" aria-label="Overview" hidden></section>
       <div id="tab-tasks" class="tab">
         <div class="toolbar">
         <div role="group" aria-label="Filter tasks" class="toolbar">
@@ -96,7 +97,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
         </div>
         <div role="group" aria-label="Task view" class="segmented">
           <button id="list-view" type="button" aria-pressed="true">List</button>
-          <button id="board-view" type="button" aria-pressed="false">Board</button>
+          <button id="board-view" type="button" aria-pressed="false">Kanban</button>
         </div>
         </div>
     <p id="filter-status" role="status" class="muted small"></p>

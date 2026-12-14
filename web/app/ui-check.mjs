@@ -31,7 +31,7 @@ try {
 
   // Item 2: project, layout per project, sidebar.
   await page.getByRole("button", { name: "Two", exact: true }).click();
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: "Kanban", exact: true }).click();
   await page.getByRole("button", { name: "One", exact: true }).click();
   await page.locator("#tasks:not([hidden])").waitFor({ state: "attached" });
   await page.getByRole("button", { name: "Two", exact: true }).click();
@@ -86,7 +86,7 @@ try {
   await settingsButton.click();
   await dialog.getByLabel("Confirm before deleting a task").uncheck();
   await dialog.getByLabel("Add new tasks to the top of the lane").check();
-  await dialog.getByLabel("Board").check();
+  await dialog.getByLabel("Kanban").check();
   await dialog.getByLabel("Dark").check();
   await dialog.getByRole("button", { name: "Close" }).click();
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
@@ -95,7 +95,7 @@ try {
   assert(await theme() === "dark", "Appearance did not survive reload");
   await settingsButton.click();
   assert(!(await dialog.getByLabel("Confirm before deleting a task").isChecked()) && await dialog.getByLabel("Add new tasks to the top of the lane").isChecked()
-    && await dialog.getByLabel("Board").isChecked() && await dialog.getByLabel("Dark").isChecked(), "Settings did not survive reload");
+    && await dialog.getByLabel("Kanban").isChecked() && await dialog.getByLabel("Dark").isChecked(), "Settings did not survive reload");
   await dialog.getByLabel("System").check();
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -129,13 +129,13 @@ try {
   await m.getByLabel("Label name").fill("Urgent bits");
   await m.getByRole("button", { name: "Add label" }).click();
   await m.locator("#label-list").getByText("Urgent bits", { exact: true }).waitFor();
-  await sections.getByRole("button", { name: "Tasks", exact: true }).click();
+  await sections.getByRole("button", { name: "Board", exact: true }).click();
   for (const title of ["Alpha", "Beta", "Gamma"]) {
     await m.getByLabel("Task title").fill(title);
     await m.getByRole("button", { name: "Add task" }).click();
     await m.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
   }
-  await m.getByRole("button", { name: "Board", exact: true }).click();
+  await m.getByRole("button", { name: "Kanban", exact: true }).click();
   const card = (title) => m.locator("#board").getByRole("button", { name: new RegExp(title) });
   const actions = (title) => m.locator("#board li").filter({ hasText: title }).getByRole("button", { name: /^Task actions for/ });
   const menu = m.getByRole("menu");
@@ -234,7 +234,7 @@ try {
   await h.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "Due tomorrow" }).waitFor();
   const tabs = h.getByRole("navigation", { name: "Project sections" });
   const currentTab = async () => (await tabs.locator('[aria-current="page"]').allTextContents()).join();
-  assert(await currentTab() === "Tasks", "The Tasks tab should be current by default");
+  assert(await currentTab() === "Board", "The Board tab should be current by default");
   await tabs.getByRole("button", { name: "Modules", exact: true }).click();
   await h.getByLabel("Module name").fill("Search");
   await h.getByRole("button", { name: "Add module" }).click();
@@ -245,7 +245,7 @@ try {
   assert(await currentTab() === "Modules", "Reload did not keep the project's tab");
   await h.getByRole("button", { name: "P2", exact: true }).click();
   await h.getByRole("heading", { name: "P2", level: 2 }).waitFor();
-  assert(await currentTab() === "Tasks", "Another project should start on its own tab");
+  assert(await currentTab() === "Board", "Another project should start on its own tab");
   await h.getByRole("button", { name: "P1", exact: true }).click();
   await h.getByRole("heading", { name: "P1", level: 2 }).waitFor();
   assert(await currentTab() === "Modules", "Switching back lost the project's tab");
@@ -263,7 +263,7 @@ try {
   // Item 6: notes toolbar and code blocks (h is on the 800x600 window by now, with the Tasks tab remembered as Labels).
   await h.addInitScript(() => { window.__copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copied = text; } }, configurable: true }); });
   await h.reload();
-  await tabs.getByRole("button", { name: "Tasks", exact: true }).click();
+  await tabs.getByRole("button", { name: "Board", exact: true }).click();
   const detail = h.getByRole("complementary", { name: "Task details" });
   await h.locator("#tasks").getByRole("button", { name: /No date/ }).click();
   await detail.getByRole("button", { name: "Edit task" }).click();
@@ -303,6 +303,67 @@ try {
     const [keyword, comment, base] = [await colour(".tok-keyword"), await colour(".tok-comment"), await block.locator("pre").evaluate((pre) => getComputedStyle(pre).color)];
     assert(keyword !== base && comment !== base && keyword !== comment, `Code colours are not distinct in ${scheme}`);
   }
+
+  // Overview tab (desktop OverviewPage): numbers on a small seeded project, and label/module rows open the filtered Board.
+  const o = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
+  o.on("pageerror", (e) => { throw e; });
+  await o.goto(origin);
+  await o.getByLabel("Project name").fill("Ov");
+  await o.getByRole("button", { name: "Create project" }).click();
+  await o.getByRole("heading", { name: "Ov", level: 2 }).waitFor();
+  const sectionTabs = o.getByRole("navigation", { name: "Project sections" });
+  assert((await sectionTabs.getByRole("button").allTextContents()).join() === "Overview,Board,Modules,Labels", "The tabs should be Overview, Board, Modules, Labels");
+  assert(await sectionTabs.locator('[aria-current="page"]').textContent() === "Board", "A new project should open on Board");
+  await sectionTabs.getByRole("button", { name: "Labels", exact: true }).click();
+  await o.getByLabel("Label name").fill("Bug fix");
+  await o.getByRole("button", { name: "Add label" }).click();
+  await o.locator("#label-list").getByText("Bug fix", { exact: true }).waitFor();
+  await sectionTabs.getByRole("button", { name: "Modules", exact: true }).click();
+  await o.getByLabel("Module name").fill("Search");
+  await o.getByRole("button", { name: "Add module" }).click();
+  await o.locator("#module-list").getByText("Search", { exact: true }).waitFor();
+  await sectionTabs.getByRole("button", { name: "Board", exact: true }).click();
+  const seed = async (title, fill) => {
+    await o.getByRole("button", { name: /^New task/ }).click();
+    const dialog = o.getByRole("dialog", { name: /New task in/ });
+    await dialog.getByLabel("Title", { exact: true }).fill(title);
+    await fill(dialog);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await o.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
+  };
+  await seed("Late one", (d) => d.getByLabel("Due date", { exact: true }).fill("2020-01-01"));
+  await seed("Moving one", async (d) => {
+    await d.getByLabel("Lane").selectOption({ label: "In Progress" });
+    await d.getByRole("button", { name: "Tomorrow" }).click();
+    await d.getByRole("checkbox", { name: "Bug fix" }).check();
+    await d.getByLabel("Module").selectOption({ label: "Search" });
+  });
+  await seed("Finished one", (d) => d.getByLabel("Lane").selectOption({ label: "Done" }));
+  await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
+  const overview = o.locator("#tab-overview");
+  await overview.locator("dl.stats").waitFor();
+  const stats = await overview.locator("dl.stats > div").evaluateAll((items) => items.map((item) => `${item.querySelector("dt").textContent}=${item.querySelector("dd").textContent}`).join());
+  assert(stats === "Open=2,In progress=1,Overdue=1,Done=1", `Overview numbers: ${stats}`);
+  await overview.getByText("33% complete · 3 total").waitFor();
+  assert(await overview.locator("#overview-progress").getAttribute("value") === "33", "The progress bar should show 33");
+  const list = (name) => overview.getByRole("region", { name }).getByRole("listitem").allTextContents();
+  assert((await list("Due soon")).map((text) => text.replace(/\s+/g, " ").trim()).join("|").match(/Late one.*\|.*Moving one/), "Due soon should list the late task, then tomorrow's");
+  assert((await list("Recently completed")).join().includes("Finished one"), "Recently completed should list the done task");
+  assert((await list("Labels")).join().includes("Bug fix · 0/1 done") && (await list("Modules")).join().includes("Search · 0/1 done"), "Label and module rows should show their done counts");
+  await o.reload();
+  await sectionTabs.locator('[aria-current="page"]', { hasText: "Overview" }).waitFor({ timeout: 10000 }).catch(() => { throw new Error("Reload did not keep the Overview tab"); });
+  await overview.getByRole("button", { name: /^Bug fix/ }).click();
+  await sectionTabs.locator('[aria-current="page"]', { hasText: "Board" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A label row should open the Board"); });
+  await o.locator("details.filter-menu summary", { hasText: "Labels (1)" }).waitFor();
+  await o.locator("#tasks").getByRole("button", { name: /Moving one/ }).waitFor();
+  assert(await o.locator("#tasks").getByRole("button", { name: /Late one/ }).count() === 0, "The label filter should hide the other tasks");
+  await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
+  await overview.getByRole("button", { name: /^Search/ }).click();
+  await o.waitForFunction(() => [...document.querySelectorAll("#filter-scope select")].some((select) => select.selectedOptions[0]?.textContent === "Search"), null, { timeout: 5000 })
+    .catch(() => { throw new Error("A module row should set the module filter"); });
+  await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
+  await o.setViewportSize({ width: 390, height: 844 });
+  assert(await o.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Overview scrolls sideways at 390px");
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {

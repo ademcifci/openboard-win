@@ -55,8 +55,9 @@ try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged 
 const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : settings.layout;
 let tabs: Record<string, string> = {};
 try { tabs = JSON.parse(ui("tabs") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
-const tabFor = (id: string): "tasks" | "modules" | "labels" => tabs[id] === "modules" || tabs[id] === "labels" ? tabs[id] as "modules" | "labels" : "tasks";
-let tab: "tasks" | "modules" | "labels" = "tasks";
+// "tasks" is the Board tab (its stored name); a project with nothing remembered opens on Board, as on the desktop.
+const tabFor = (id: string): "overview" | "tasks" | "modules" | "labels" => tabs[id] === "overview" || tabs[id] === "modules" || tabs[id] === "labels" ? tabs[id] as "overview" | "modules" | "labels" : "tasks";
+let tab: "overview" | "tasks" | "modules" | "labels" = "tasks";
 let projectId = ui("project") ?? "";
 // Home is the start page until a project has been opened, and stays chosen once picked.
 let home = ui("home") === "1" || !ui("project");
@@ -104,7 +105,7 @@ const dueText = (date: string) => {
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
+type Task = { completed_at?: number | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
@@ -787,6 +788,29 @@ async function refresh() {
   $("board").hidden = view !== "board";
   $("list-view").setAttribute("aria-pressed", String(view === "list"));
   $("board-view").setAttribute("aria-pressed", String(view === "board"));
+  // Overview, as the desktop's OverviewPage: counts, progress, due soon, recently completed, and labels and modules with done counts.
+  const open = tasks.filter((item) => !doneLanes.has(item.lane_id));
+  const finished = tasks.length - open.length;
+  const percent = tasks.length ? Math.round(100 * finished / tasks.length) : 0;
+  const rows = (items: Task[], empty: string, showDue = false) => items.length ? html`<ul class="plain rows">${items.map((item) => html`<li><button type="button" class="due-row" @click=${() => { setTab("tasks"); openTask(item); }}><span class="card-key">${current?.key}-${item.number}</span> ${item.title}${showDue && item.due_date ? ` · ${dueText(item.due_date)}` : ""}</button></li>`)}</ul>` : html`<p class="muted small">${empty}</p>`;
+  const groups = (items: (Named & { match: (item: Task) => boolean })[], empty: string, pick: (id: string) => void) => items.length ? html`<ul class="plain rows">${items.map((group) => {
+    const members = tasks.filter(group.match);
+    return html`<li><button type="button" class="due-row" @click=${() => pick(group.id)}>${group.name} · ${members.filter((item) => doneLanes.has(item.lane_id)).length}/${members.length} done</button></li>`;
+  })}</ul>` : html`<p class="muted small">${empty}</p>`;
+  const stat = (name: string, value: number) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`;
+  const byName = <T extends Named>(items: T[]) => [...items].sort((a, b) => a.name.localeCompare(b.name));
+  render(current && tab === "overview" ? html`<p class="muted">${current.key} · project overview</p>${current.notes ? html`<p class="overview-notes">${current.notes}</p>` : null}
+    <dl class="stats">${stat("Open", open.length)}${stat("In progress", open.filter((item) => lanes.find((lane) => lane.id === item.lane_id)?.status === "doing").length)}
+      ${stat("Overdue", open.filter((item) => item.due_date && item.due_date < today).length)}${stat("Done", finished)}</dl>
+    <div class="progress"><label for="overview-progress">Progress</label><progress id="overview-progress" max="100" .value=${percent}></progress><span class="muted small">${percent}% complete · ${tasks.length} total</span></div>
+    <div class="overview-grid">
+      <section aria-labelledby="ov-due"><h3 id="ov-due">Due soon</h3>${rows(open.filter((item) => item.due_date && item.due_date <= weekOut).sort((a, b) => a.due_date!.localeCompare(b.due_date!)).slice(0, 8), "Nothing due in the next 7 days.", true)}</section>
+      <section aria-labelledby="ov-done"><h3 id="ov-done">Recently completed</h3>${rows(tasks.filter((item) => doneLanes.has(item.lane_id)).sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0)).slice(0, 8), "Nothing finished yet.")}</section>
+      <section aria-labelledby="ov-labels"><h3 id="ov-labels">Labels</h3>${groups(byName(labels).map((label) => ({ ...label, match: (item: Task) => item.label_ids.includes(label.id) })), "No labels yet.",
+        (id) => { setTab("tasks"); if (labelFilter.has(id)) labelFilter.delete(id); else labelFilter.add(id); void refresh(); })}</section>
+      <section aria-labelledby="ov-modules"><h3 id="ov-modules">Modules</h3>${groups(byName(modules).map((module) => ({ ...module, match: (item: Task) => item.module_id === module.id })), "No modules yet.",
+        (id) => { setTab("tasks"); moduleFilter = id; void refresh(); })}</section>
+    </div>` : null, $("tab-overview"));
   const task = tasks.find((t) => t.id === selectedTask);
   const [links, history]: [Link[], TaskChange[]] = task && !editing
     ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id })]) : [[], []];
@@ -1074,13 +1098,14 @@ function setHome(value: boolean) {
   applyHome();
 }
 function applyTab() {
-  for (const name of ["tasks", "modules", "labels"]) $(`tab-${name}`).hidden = name !== tab;
+  for (const name of ["overview", "tasks", "modules", "labels"]) $(`tab-${name}`).hidden = name !== tab;
   document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => {
     if (button.dataset.tab === tab) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   });
 }
 function setTab(name: typeof tab) {
   tab = name; applyTab();
+  if (name === "overview") void refresh(); // the Overview is only rendered while shown
   if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
 }
 document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => { button.onclick = () => setTab(button.dataset.tab as typeof tab); });
@@ -1222,7 +1247,7 @@ const openSettings = () => {
     <h2 id="settings-heading">Settings</h2>
     <label><input type="checkbox" .checked=${settings.confirmDelete} @change=${(event: Event) => change({ confirmDelete: (event.target as HTMLInputElement).checked })}> Confirm before deleting a task</label>
     <label><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
-    ${radios("layout", "Default layout", [["list", "List"], ["board", "Board"]])}
+    ${radios("layout", "Default layout", [["list", "List"], ["board", "Kanban"]])}
     ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
     <div class="detail-actions"><button type="button" class="primary" @click=${() => settingsDialog.close()}>Close</button></div>
   </form>`, settingsDialog);

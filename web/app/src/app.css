@@ -283,6 +283,18 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 .tab-pane { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; gap: 10px; }
 #project-tabs { align-self: flex-start; }
 #project-tabs button[aria-current="page"] { background: var(--accent); color: #fff; font-weight: 600; }
+/* Overview: counts, progress and four summary lists. */
+.stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stats > div { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.stats dt { color: var(--muted); font-size: 12px; }
+.stats dd { margin: 0; font-size: 24px; font-weight: 600; }
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.progress label { font-size: 12px; font-weight: 600; }
+.progress progress { flex: 1 1 160px; max-width: 360px; accent-color: var(--accent); }
+.overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.overview-grid section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.overview-grid li { padding: 0; border: 0; }
+.overview-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Home: a tile per project, then the tasks due soon. */
 #home { display: flex; flex-direction: column; gap: 12px; }
 #home h2 { font-size: 24px; }
