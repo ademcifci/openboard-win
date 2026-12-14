@@ -12,7 +12,7 @@ its local store. Projects can be selected and tasks viewed by list or lane with 
 supports title, notes, lane, priority, type, due date, module and labels. In notes, Enter continues Markdown lists,
 checklists and quotes (an empty item ends the list). The details panel renders notes as GitHub-flavoured Markdown
 (micromark; raw HTML is shown as text). Checklist boxes can be ticked; images show their alt text and only http(s)
-links are clickable, as on the desktop. Tasks can be filtered by type, priority, label and module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
+links are clickable, as on the desktop. Tasks can be filtered by type, priority and label (several at once: any of the ticked values) and by module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
 and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,

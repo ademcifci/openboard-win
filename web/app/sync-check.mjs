@@ -168,20 +168,28 @@ try {
   await b.getByRole("button", { name: "Save task" }).click();
   const filteredCard = b.locator("#board").getByRole("button", { name: /Edited in browser two/ });
   await filteredCard.waitFor();
-  await b.getByLabel("Filter by type").selectOption("bug");
-  await b.getByLabel("Filter by priority").selectOption("low");
+  // Opens the filter menu (a disclosure) if needed and returns one of its check boxes.
+  const filterBox = async (menu, name) => {
+    const details = b.locator("details.filter-menu").filter({ has: b.locator("summary", { hasText: new RegExp(`^${menu}`) }) });
+    if (!(await details.evaluate((element) => element.open))) await details.locator("summary").click();
+    return b.getByRole("group", { name: `Filter by ${menu.toLowerCase()}` }).getByLabel(name, { exact: true });
+  };
+  await (await filterBox("Type", "Bug")).check();
+  await (await filterBox("Priority", "Low")).check();
   await filteredCard.waitFor({ state: "hidden" });
-  await b.getByLabel("Filter by priority").selectOption("high");
+  await (await filterBox("Priority", "High")).check(); // Low or High: the high-priority bug shows again
   await filteredCard.waitFor();
+  await b.locator("details.filter-menu summary", { hasText: "Priority (2)" }).waitFor();
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor();
-  await b.getByLabel("Filter by type").selectOption("feature");
+  await (await filterBox("Type", "Bug")).uncheck();
+  await (await filterBox("Type", "Feature")).check();
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor({ state: "hidden" });
   const listed = b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ });
   await b.getByRole("button", { name: "Clear filters" }).click();
   await listed.waitFor();
-  if (await b.getByLabel("Filter by type").inputValue() !== "") throw new Error("Clear filters left the type filter set");
-  await b.getByLabel("Filter by label").selectOption({ label: "Label renamed" });
+  if (await (await filterBox("Type", "Feature")).isChecked()) throw new Error("Clear filters left the type filter set");
+  await (await filterBox("Labels", "Label renamed")).check();
   await b.getByLabel("Filter by module").selectOption({ label: "Module renamed" });
   await listed.waitFor();
   await b.getByLabel("Hide done").check(); // its lane counts as done
@@ -192,7 +200,7 @@ try {
   if (!(await b.getByRole("status").filter({ hasText: /^Showing \d+ of \d+ tasks\.$/ }).count())) throw new Error("Filtered count is not announced");
   await b.getByRole("button", { name: "Clear filters" }).click();
   await listed.waitFor();
-  if (await b.getByLabel("Filter by label").inputValue() !== "") throw new Error("Clear filters left the label filter set");
+  if (await (await filterBox("Labels", "Label renamed")).isChecked()) throw new Error("Clear filters left the label filter set");
   await b.getByRole("button", { name: "Board", exact: true }).click();
   await b.locator('#task-detail select').first().selectOption({ label: "Cycle renamed" });
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });

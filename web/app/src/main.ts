@@ -43,7 +43,10 @@ let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
 let cycleError = "";
-let labelFilter = "";
+// As on the desktop (BoardFilters): any value within a category, every active category.
+const kindFilter = new Set<string>();
+const priorityFilter = new Set<string>();
+const labelFilter = new Set<string>();
 let moduleFilter = "";
 type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
@@ -309,22 +312,25 @@ async function refresh() {
     ? await Promise.all([call("tasks", args), call("lanes", args), call("labels", args), call("modules", args), call("cycles", args), call("pins", args), call("archived_tasks", args)])
     : [[], [], [], [], [], [], []];
   if (version !== refreshVersion) return;
-  const typeFilter = $<HTMLSelectElement>("filter-type").value;
-  const priorityFilter = $<HTMLSelectElement>("filter-priority").value;
   // A label or module deleted here or elsewhere drops out of the filter (desktop BoardFilters.Prune).
-  if (!labels.some((label) => label.id === labelFilter)) labelFilter = "";
+  for (const id of labelFilter) if (!labels.some((label) => label.id === id)) labelFilter.delete(id);
   if (!modules.some((module) => module.id === moduleFilter)) moduleFilter = "";
   const hideDone = $<HTMLInputElement>("filter-hide-done").checked;
   const dueSoon = $<HTMLInputElement>("filter-due-soon").checked;
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
   const [today, weekOut] = [day(0), day(7)];
   const doneLanes = new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id));
-  const visibleTasks = tasks.filter((task) => (!typeFilter || task.kind === typeFilter) && (!priorityFilter || task.priority === priorityFilter)
-    && (!labelFilter || task.label_ids.includes(labelFilter)) && (!moduleFilter || task.module_id === moduleFilter)
+  const visibleTasks = tasks.filter((task) => (!kindFilter.size || kindFilter.has(task.kind)) && (!priorityFilter.size || priorityFilter.has(task.priority))
+    && (!labelFilter.size || task.label_ids.some((id) => labelFilter.has(id))) && (!moduleFilter || task.module_id === moduleFilter)
     && !(hideDone && doneLanes.has(task.lane_id)) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
-  const filtered = !!(typeFilter || priorityFilter || labelFilter || moduleFilter || hideDone || dueSoon);
-  render(html`<label>Filter by label <select .value=${labelFilter} @change=${(event: Event) => { labelFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
-      <option value="" ?selected=${!labelFilter}>All labels</option>${labels.map((label) => html`<option value=${label.id} ?selected=${label.id === labelFilter}>${label.name}</option>`)}</select></label>
+  const filtered = !!(kindFilter.size || priorityFilter.size || labelFilter.size || moduleFilter || hideDone || dueSoon);
+  const choices = (name: string, set: Set<string>, options: [string, string][]) => html`<details class="filter-menu">
+    <summary>${name}${set.size ? ` (${set.size})` : ""}</summary>
+    <fieldset><legend>Filter by ${name.toLowerCase()}</legend>${options.length ? options.map(([value, text]) => html`<label><input type="checkbox" .checked=${set.has(value)}
+      @change=${(event: Event) => { if ((event.target as HTMLInputElement).checked) set.add(value); else set.delete(value); void refresh(); }}> ${text}</label>`) : html`<p>None in this project.</p>`}</fieldset></details>`;
+  render(html`${choices("Type", kindFilter, [["task", "Task"], ["bug", "Bug"], ["feature", "Feature"], ["improvement", "Improvement"]])}
+    ${choices("Priority", priorityFilter, [["none", "None"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["urgent", "Urgent"]])}
+    ${choices("Labels", labelFilter, labels.map((label) => [label.id, label.name]))}
     <label>Filter by module <select .value=${moduleFilter} @change=${(event: Event) => { moduleFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
       <option value="" ?selected=${!moduleFilter}>All modules</option>${modules.map((module) => html`<option value=${module.id} ?selected=${module.id === moduleFilter}>${module.name}</option>`)}</select></label>`, $("filter-scope"));
   $("filter-clear").hidden = !filtered;
@@ -760,12 +766,11 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
-for (const id of ["filter-type", "filter-priority", "filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
+for (const id of ["filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
 $("filter-clear").onclick = () => {
-  $<HTMLSelectElement>("filter-type").value = ""; $<HTMLSelectElement>("filter-priority").value = "";
   $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
-  labelFilter = ""; moduleFilter = "";
-  $("filter-type").focus(); // the button hides itself; keep keyboard focus in the filters
+  kindFilter.clear(); priorityFilter.clear(); labelFilter.clear(); moduleFilter = "";
+  $("filter-scope").querySelector("summary")?.focus(); // the button hides itself; keep keyboard focus in the filters
   void refresh();
 };
 
