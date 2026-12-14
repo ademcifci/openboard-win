@@ -587,6 +587,20 @@ try {
   await fmenu.getByRole("menuitem", { name: "Mark done", exact: true }).click();
   await f.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]") && document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 }).catch(async () => { throw new Error(`Mark done in the List should keep focus on the row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
 
+  // Move to lane from the card menu: Keep in the List, Leave in Kanban.
+  const moveVia = async (scope, lane) => {
+    await scope.locator("xpath=..").getByRole("button", { name: /^Task actions for/ }).click();
+    await fmenu.getByRole("group", { name: "Lane" }).getByRole("menuitemradio", { name: lane, exact: true }).click();
+  };
+  await moveVia(f.locator("#tasks button[data-task-id]").filter({ hasText: "Item 3" }), "Backlog");
+  await f.waitForFunction(() => (row => row?.textContent.includes("Item 3") && row.querySelector(".lane-name").textContent === "Backlog")(document.activeElement?.closest("#tasks li")), null, { timeout: 5000 })
+    .catch(async () => { throw new Error(`Lane move in the List should keep focus in the moved row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
+  await f.getByRole("button", { name: "Kanban", exact: true }).click();
+  await moveVia(fcard("Item 3"), "In Progress");
+  await f.locator("#board section", { has: f.getByRole("heading", { name: /^In Progress/ }) }).locator("button[data-task-id]", { hasText: "Item 3" }).waitFor({ timeout: 5000 });
+  await f.waitForFunction(() => document.activeElement !== document.body && !document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 })
+    .catch(async () => { throw new Error(`Lane move in Kanban should leave focus on a neighbour: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
+
   // Windows High Contrast (Chromium only): focus, the current card and label dots stay visible in the system palette.
   if (target !== "firefox") {
     const shots = process.env.OPENBOARD_HC_SHOTS;

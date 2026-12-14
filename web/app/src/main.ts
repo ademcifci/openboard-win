@@ -452,10 +452,11 @@ async function refresh() {
     try { await call("move_pin", { project_id: current.id, id: pin.id, index: pins.indexOf(before), expected: pins.map((item) => item.id) }); $("pins-status").textContent = "Pin moved."; await refresh(); void syncNow(); }
     catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
   };
-  const moveTask = async (task: Task, lane: Lane) => {
+  const moveTask = async (task: Task, lane: Lane, arm?: () => void) => {
     if (!current || editing || task.lane_id === lane.id) return;
     $("board-status").textContent = "";
     try {
+      arm?.();
       await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task,
         changes: { id: `${current.key}-${task.number}`, status: lane.name } });
       $("board-status").textContent = `${task.title} moved to ${lane.name}.`;
@@ -557,6 +558,7 @@ async function refresh() {
       ${item("Copy ID", () => copyId(task))}
       ${item("Add link…", () => addLinkTo(task.id))}
       ${group("Priority", ["none", "low", "medium", "high", "urgent"].map((value) => item(capital(value), () => change({ priority: value }, `priority ${value}`), task.priority === value)))}
+      ${group("Lane", lanes.map((lane) => item(lane.name, () => moveTask(task, lane, expectFocus(view === "board" ? "leave" : "keep", task.id)), task.lane_id === lane.id)))}
       ${group("Type", ["task", "bug", "feature", "improvement"].map((value) => item(capital(value), () => change({ type: value }, `type ${value}`), task.kind === value)))}
       ${labels.length ? group("Labels", labels.map((label) => {
         const on = task.label_ids.includes(label.id);
