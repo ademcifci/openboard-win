@@ -37,7 +37,7 @@ public sealed class StoreLinksTests
 
             var refused = Assert.Throws<InvalidOperationException>(
                 () => StoreClient.AddLink(store, project.Id, second.Id, LinkKind.Blocks, first.Id));
-            Assert.Contains("loop", refused.Message);
+            Assert.Contains("cycle", refused.Message);
             Assert.Throws<InvalidOperationException>(
                 () => StoreClient.AddLink(store, project.Id, first.Id, LinkKind.Relates, first.Id));
 

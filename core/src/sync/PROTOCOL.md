@@ -1,6 +1,6 @@
 # OpenBoard sync protocol
 
-Protocol 3 runs over iroh and the HTTP binding. All participating devices and servers must use the same protocol.
+Protocol 4 runs over iroh and the HTTP binding. All participating devices and servers must use the same protocol.
 
 The code: change capture and merge are in `apply.rs`, `changes.rs` and `mod.rs`; the conversation (what each side
 says and checks) is in `exchange.rs`; the iroh transport, pairing and unpair are in `net.rs` (feature `sync-net`).
@@ -65,7 +65,7 @@ Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenB
 a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol
 number: a test (`synced_schema_is_pinned_to_the_protocol`) fails when they change, as a reminder to bump `PROTOCOL`.
 
-## 2. Protocol 3 over iroh
+## 2. Protocol 4 over iroh
 
 One iroh endpoint per store, keyed by a secret key kept in the OS credential store. Two ALPNs:
 
@@ -91,7 +91,7 @@ exceed `MAX_MESSAGE` cannot sync (a known shortcut; see the paging question in p
 One bidirectional stream. The dialing side opens it; both sides then behave the same, so each can send before the
 other has finished reading.
 
-1. Each side sends `{"protocol": 3, "vector": {...}}` (Hello) with its vector.
+1. Each side sends `{"protocol": 4, "vector": {...}}` (Hello) with its vector.
 2. Each side reads the other's first frame and checks it (below). On failure the session ends with an error.
 3. Each side sends the change set for the other's vector, and reads the other's change set, at the same time
    (otherwise two large sets could fill each other's stream windows and both wait).
@@ -104,7 +104,7 @@ The first frame is checked in this order, with these user-facing texts:
 | Check | Text |
 | --- | --- |
 | `{"unpair": true}` | `The other device has unpaired this one.` |
-| `protocol` missing or not 3 | `The other device speaks sync protocol {theirs}, this one speaks 3. Update OpenBoard on both PCs.` |
+| `protocol` missing or not 4 | `The other device speaks sync protocol {theirs}, this one speaks 4. Update OpenBoard on both PCs.` |
 | not JSON of the expected shape | `The other device sent something this version does not understand: {reason}` |
 
 Timeouts: 20 s to connect, 30 minutes for a whole session (a vanished peer ends sooner by the connection's idle
@@ -147,7 +147,7 @@ Names from a peer are stripped of control characters and cut to 64 characters; a
 
 ### Version policy today
 
-`PROTOCOL` is 3 (which adds the agent claim fields). A different number is refused by both sides with the update message above. The wire format has no
+`PROTOCOL` is 4 (3 added the agent claim fields; 4 renames `item_link.source_id` to `source_item` and adds `task.commit_id`, `task.commit_date` and `task_change.actor`, `old_raw`, `new_raw`. History's `device`, `clock`, `origin`, `outcome` and `reason` stay on each device). A different number is refused by both sides with the update message above. The wire format has no
 other negotiation.
 
 ### Rust version
@@ -161,6 +161,10 @@ workspace's.
 Pairing proves a code, not an identity beyond the key it creates: whoever holds a paired key may read and write the
 whole store. There is no per-board access and no revocation other than unpair. Change sets travel under QUIC's TLS and are
 not encrypted by OpenBoard beyond that.
+
+Not synced, on purpose: a project's repository path (`project_repository`), the change feed, connector links and state
+(`change_feed`, `field_clock`, `device`, `entity_change`, `outside_link`, `connector_state`). They belong to one PC. Rows that
+sync writes bypass the change feed, so a connector on this PC does not see an edit that arrived by sync.
 
 ## 4. An HTTP binding (server and client logic built in W2a; the WebSocket and the network parts proposed)
 
@@ -239,13 +243,13 @@ server on the same schedule as iroh peers (after a local change, every 60 s, bac
 `POST /v1/sync`
 
 ```json
-{ "protocol": 3, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
+{ "protocol": 4, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
 ```
 
 reply:
 
 ```json
-{ "protocol": 3, "vector": {"<device>": 15}, "changes": { ...change set... } }
+{ "protocol": 4, "vector": {"<device>": 15}, "changes": { ...change set... } }
 ```
 
 The server (1) checks `protocol` and that `device` is the token's device, (2) computes

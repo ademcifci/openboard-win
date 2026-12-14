@@ -708,11 +708,12 @@ async function refresh() {
   const [links, history]: [Link[], TaskChange[]] = task && !editing
     ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id })]) : [[], []];
   if (version !== refreshVersion) return;
-  const changeLink = async (operation: "link_tasks" | "unlink_tasks", kind: string, target: string, reverse = false) => {
+  // Adding takes the target's display id; removing takes the link's own id (it may point either way).
+  const changeLink = async (args: { kind: string; target: string } | { link_id: string }) => {
     if (!task || !current) return;
     try {
       const id = `${current.key}-${task.number}`;
-      await call(operation, { id: reverse ? target : id, kind, target: reverse ? id : target });
+      await call("link_id" in args ? "unlink_task" : "link_task", { id, ...args });
       linkTarget = ""; linkError = "";
       await refresh(); void syncNow();
     } catch (error) { linkError = (error as Error).message; await refresh(); }
@@ -759,9 +760,9 @@ async function refresh() {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
         const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : capital(link.kind);
         return html`<li><span class="row-name"><span class="muted small">${relation}</span> ${target} ${link.title}</span>
-          <button type="button" class="small" aria-label=${`Remove link to ${target}`} @click=${() => changeLink("unlink_tasks", link.kind, target, link.kind === "blocks" && link.direction === "in")}>Remove</button></li>`;
+          <button type="button" class="small" aria-label=${`Remove link to ${target}`} @click=${() => changeLink({ link_id: link.id })}>Remove</button></li>`;
       })}</ul>` : html`<p class="muted small">No links.</p>`}
-      <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink("link_tasks", linkKind, linkTarget); }}>
+      <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink({ kind: linkKind, target: linkTarget }); }}>
         <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
           <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
         <label>Link target <input .value=${live(linkTarget)} placeholder=${linkKind === "evidence" ? "URL or path" : `${current?.key}-1`} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
