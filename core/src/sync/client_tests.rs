@@ -49,6 +49,11 @@ impl Drop for Listener {
 }
 
 pub(super) fn serve_on(store: Arc<ProjectStore>, addr: &str) -> Listener {
+    serve_under(store, addr, "")
+}
+
+/// Like `serve_on`, for a server hosted in a subfolder: only paths under `prefix` are answered (404 otherwise).
+fn serve_under(store: Arc<ProjectStore>, addr: &str, prefix: &'static str) -> Listener {
     let listener = TcpListener::bind(addr).unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -59,7 +64,7 @@ pub(super) fn serve_on(store: Arc<ProjectStore>, addr: &str) -> Listener {
                 return;
             }
             if let Ok(stream) = stream {
-                answer(stream, &store);
+                answer(stream, &store, prefix);
             }
         }
     });
@@ -70,7 +75,7 @@ pub(super) fn serve(store: Arc<ProjectStore>) -> Listener {
     serve_on(store, "127.0.0.1:0")
 }
 
-fn answer(stream: TcpStream, store: &ProjectStore) {
+fn answer(stream: TcpStream, store: &ProjectStore, prefix: &str) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -94,7 +99,10 @@ fn answer(stream: TcpStream, store: &ProjectStore) {
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    let reply = handle(store, unix(), &Request { method, path, bearer, body: String::from_utf8(body).unwrap() });
+    let reply = match path.strip_prefix(prefix) {
+        Some(path) => handle(store, unix(), &Request { method, path: path.into(), bearer, body: String::from_utf8(body).unwrap() }),
+        None => super::http::Response { status: 404, body: "{}".into() },
+    };
     let mut stream = stream;
     let _ = write!(
         stream,
@@ -123,6 +131,18 @@ fn client_store(id: &str) -> (Arc<ProjectStore>, Cleanup, Credentials) {
     let (s, files) = peer(id);
     let credentials = Credentials(s.path().to_string());
     (s, files, credentials)
+}
+
+#[test]
+fn a_server_address_with_a_path_reaches_that_folder() {
+    let (s, _fs) = peer("s");
+    set_setup_secret(&s, SECRET).unwrap();
+    let l = serve_under(s, "127.0.0.1:0", "/openboard");
+    let (a, _fa, _ca) = client_store("a");
+    assert!(client::claim(&a, SERVICE, &l.url(), SECRET).is_err(), "the site root has no server");
+    client::claim(&a, SERVICE, &format!("{}/openboard/", l.url()), SECRET).unwrap();
+    assert_eq!(server_url(&a.connection()).unwrap(), format!("{}/openboard", l.url()));
+    assert!(devices(&a, SERVICE).is_ok(), "later calls keep the folder");
 }
 
 #[test]

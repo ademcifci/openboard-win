@@ -15,12 +15,13 @@ const ready = init().then(async () => {
 let syncing: Promise<void> | undefined;
 let erasing = false;
 
-async function syncOnce(token: string): Promise<void> {
-  call("sync_begin", JSON.stringify({ server: self.location.origin, token }));
+// `base` is the app's folder URL, given by the page (the worker itself lives under assets/).
+async function syncOnce(token: string, base: string): Promise<void> {
+  call("sync_begin", JSON.stringify({ server: base.replace(/\/$/, ""), token }));
   try {
     for (;;) {
       const request = JSON.parse(call("sync_request", "{}"));
-      const response = await fetch(request.path, {
+      const response = await fetch(new URL(request.path.replace(/^\//, ""), base), {
         method: request.method,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: request.body,
@@ -49,7 +50,9 @@ self.onmessage = async (e: MessageEvent<{ id: number; op: string; args: unknown 
     if (op === "sync_once") {
       const token = (args as { token?: unknown })?.token;
       if (typeof token !== "string" || !token) throw new Error("Sign in before syncing.");
-      syncing ??= syncOnce(token).finally(() => { syncing = undefined; });
+      const base = (args as { base?: unknown })?.base;
+      if (typeof base !== "string") throw new Error("Missing the app's address.");
+      syncing ??= syncOnce(token, base).finally(() => { syncing = undefined; });
       await syncing;
       self.postMessage({ id, result: "{}" });
       return;

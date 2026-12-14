@@ -33,7 +33,9 @@ function totp(base32, offsetSteps = 0) {
   return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
 }
 try {
+  const prefix = (process.env.OPENBOARD_TEST_PREFIX ?? "").replace(/\/$/, ""); // a subfolder, with the PHP host: /openboard
   const origin = `http://127.0.0.1:${port}`;
+  const appUrl = `${origin}${prefix}/`;
   for (let i = 0; i < 100; i++) {
     try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
@@ -50,7 +52,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   a = await (await browser.newContext()).newPage();
   b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
-  await a.goto(origin);
+  await a.goto(appUrl);
   await a.getByLabel("Setup secret or sign-in code").fill(secret);
   await a.getByRole("button", { name: "Set up server" }).click();
   await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
@@ -58,14 +60,14 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.getByLabel("Project name").fill("Synced project");
   await a.getByRole("button", { name: "Create project" }).click();
   await a.getByRole("button", { name: "Synced project", exact: true }).waitFor();
-  await b.goto(origin);
+  await b.goto(appUrl);
   await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
   await b.getByRole("button", { name: "Sign in", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Synced project", exact: true }).click(); // a browser with nothing remembered starts on Home
   const temporaryContext = await browser.newContext();
   const temporaryDevice = await temporaryContext.newPage();
-  await temporaryDevice.goto(origin);
+  await temporaryDevice.goto(appUrl);
   await temporaryDevice.getByLabel("Device name").fill("Temporary test device");
   await temporaryDevice.getByLabel("Setup secret or sign-in code").fill(totp(setup, 1));
   await temporaryDevice.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -85,7 +87,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   if (!rotatedSetup || rotatedSetup === setup) throw new Error("Rotation did not provide a new setup key");
   const rotatedContext = await browser.newContext();
   const rotatedDevice = await rotatedContext.newPage();
-  await rotatedDevice.goto(origin);
+  await rotatedDevice.goto(appUrl);
   await rotatedDevice.getByLabel("Setup secret or sign-in code").fill(totp(rotatedSetup));
   await rotatedDevice.getByRole("button", { name: "Sign in", exact: true }).click();
   await rotatedDevice.getByRole("button", { name: "Sync now" }).waitFor();
@@ -510,9 +512,9 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
   await b.evaluate(() => navigator.serviceWorker.ready);
   await b.waitForFunction(() => !!navigator.serviceWorker.controller);
-  if (await b.evaluate(async () => !!(await caches.match("/v1/devices")))) throw new Error("The offline cache must not contain API responses");
+  if (await b.evaluate(async () => !!(await caches.match(new URL("v1/devices", document.baseURI))))) throw new Error("The offline cache must not contain API responses");
   const secondTab = await b.context().newPage();
-  await secondTab.goto(origin);
+  await secondTab.goto(appUrl);
   await secondTab.locator("#status").getByText("The local store is in use", { exact: false }).waitFor({ timeout: 20000 });
   await secondTab.close();
   await b.context().setOffline(true);

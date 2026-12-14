@@ -19,6 +19,9 @@ const call = (op: string, args: object = {}) =>
     worker.postMessage({ id, op, args });
   });
 
+// Everything the app asks of the server is relative to its own folder, so it also works in a subfolder (https://host/openboard/).
+const appBase = new URL(".", document.baseURI).href;
+const api = (path: string) => new URL(path, appBase);
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 async function whileSubmitting(form: HTMLFormElement, work: () => Promise<void>) {
   if (form.dataset.busy) return;
@@ -169,7 +172,7 @@ if (signoutStage === "erase" || signoutStage === "manual") {
 async function syncNow() {
   if (!syncToken || signoutStage || !window.isSecureContext) return;
   if (syncing) { syncAgain = true; await syncing; return; }
-  syncing ??= call("sync_once", { token: syncToken }).then(async () => {
+  syncing ??= call("sync_once", { token: syncToken, base: appBase }).then(async () => {
     $("sync-status").textContent = "Synced";
     await refresh();
   }).catch((error) => {
@@ -185,12 +188,12 @@ async function connectNotices() {
   if (!syncToken || !window.isSecureContext) return;
   const token = syncToken;
   try {
-    const response = await fetch("/v1/ticket", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    const response = await fetch(api("v1/ticket"), { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
     if (response.status === 404 || response.status === 405) return; // Hosts without WebSockets use the regular poll.
     if (!response.ok) throw new Error("Could not open change notifications.");
     const { ticket } = await response.json();
     if (syncToken !== token) return;
-    const url = new URL("/v1/changed", location.href);
+    const url = api("v1/changed");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     socket = new WebSocket(url);
@@ -217,7 +220,7 @@ async function refreshDevices() {
   if (!token || signoutStage) return;
   try {
     const [response, me] = await Promise.all([
-      fetch("/v1/devices", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
+      fetch(api("v1/devices"), { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
     ]);
     if (!response.ok) throw new Error("Could not load signed-in devices.");
     const result: { devices: { device: string; name: string }[] } = await response.json();
@@ -228,7 +231,7 @@ async function refreshDevices() {
         const button = event.currentTarget as HTMLButtonElement;
         button.disabled = true;
         try {
-          const revoked = await fetch(`/v1/devices/${encodeURIComponent(device.device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+          const revoked = await fetch(api(`v1/devices/${encodeURIComponent(device.device)}`), { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
           if (!revoked.ok) throw new Error("Could not sign out the device.");
           $("devices-status").textContent = `${device.name} signed out.`;
           await refreshDevices();
@@ -247,7 +250,7 @@ $("sync-rotate").onclick = async () => {
   button.disabled = true;
   signoutButton.disabled = true;
   try {
-    const response = await fetch("/v1/totp/rotate", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    const response = await fetch(api("v1/totp/rotate"), { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
     if (!response.ok) throw new Error("The server did not confirm the new key.");
     const result: { totp: string } = await response.json();
     const secret = new URL(result.totp).searchParams.get("secret");
@@ -267,7 +270,7 @@ $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
   const code = $<HTMLInputElement>("sync-code");
   try {
     const device = await call("sync_identity");
-    const response = await fetch(`/v1/${mode}`, {
+    const response = await fetch(api(`v1/${mode}`), {
       method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
       body: JSON.stringify({ device, name: $<HTMLInputElement>("sync-name").value, [mode === "claim" ? "secret" : "code"]: code.value }),
     });
@@ -296,7 +299,7 @@ $("sync-signout").onclick = async () => {
     if (!signoutStage) {
       if (syncing) await syncing;
       // Do not discard a browser's unsent work when the server is unavailable.
-      await call("sync_once", { token: syncToken });
+      await call("sync_once", { token: syncToken, base: appBase });
       localStorage.setItem("openboard.sync.signout", "revoke");
       signoutStage = "revoke";
       main.dataset.signout = "";
@@ -305,7 +308,7 @@ $("sync-signout").onclick = async () => {
     }
     if (signoutStage === "revoke") {
       const device = await call("sync_identity");
-      const response = await fetch(`/v1/devices/${encodeURIComponent(device)}`, { method: "DELETE", headers: { Authorization: `Bearer ${syncToken}` }, cache: "no-store" });
+      const response = await fetch(api(`v1/devices/${encodeURIComponent(device)}`), { method: "DELETE", headers: { Authorization: `Bearer ${syncToken}` }, cache: "no-store" });
       if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error("The server could not sign out this device.");
       localStorage.setItem("openboard.sync.signout", "erase");
       signoutStage = "erase";
@@ -1280,6 +1283,6 @@ $<HTMLInputElement>("import-file").onchange = async (event) => {
 };
 
 navigator.storage?.persist?.();
-if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
+if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
 window.addEventListener("online", () => { void syncNow(); });
 if (!signoutStage) refresh().catch((e) => ($("status").textContent = `Error: ${e.message}`));
