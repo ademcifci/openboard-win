@@ -57,7 +57,8 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     <button id="settings" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+,">Settings</button>
     <details class="side-details"><summary>Export</summary>
       <button id="export" type="button">Export JSON</button>
-      <button id="import" type="button">Import JSON…</button>
+      <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
+      <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <p id="transfer-status" role="status" class="small"></p>
       <p id="transfer-error" role="alert"></p>
