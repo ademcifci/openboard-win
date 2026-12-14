@@ -62,3 +62,20 @@ For the slower 5,000-task local test, build the normal debug server and `cargo b
 --example php_scale_check` in `core/`, then run `npm run php-scale-check`. A Windows local run completed in 183
 requests, sending 331.4 MB and receiving 71.1 MB over 168 seconds. That high first-sync traffic is a known limitation;
 it does not establish that a provider's process, time, bandwidth or storage limits will allow the same workload.
+
+## Local deploy (Windows)
+
+```powershell
+web\shared-hosting\deploy-local.ps1 -PublicDir D:\xampp\htdocs\openboard -PrivateDir D:\openboard-private
+```
+
+This builds the wasm, the app and the release `openboard.exe` (add `-SkipBuild` to reuse existing builds), then mirrors
+`web/app/dist` into `-PublicDir` (stale files there are removed), adds `sync.php` and `apache.htaccess.example` as
+`.htaccess`, and copies `openboard.exe` into `-PrivateDir`. It only ever copies one file into `-PrivateDir`: `data\`
+and the setup secret are never touched or deleted. It refuses identical or nested folders and a drive root as
+`-PublicDir`. Keep `-PrivateDir` outside the web root and set the `OPENBOARD_*` variables as described above.
+
+Subfolder hosting: the app uses relative URLs and `sync.php` strips its own folder from the request path, so the same
+files work at a site root or in a folder such as `/openboard/`. The `.htaccess` needs no change: its rules are
+per-directory, so `^v1` matches relative to the folder and `sync.php` resolves there. Add `RewriteBase /openboard/`
+only if the host maps the directory to its URL oddly (for example behind an `Alias`).
