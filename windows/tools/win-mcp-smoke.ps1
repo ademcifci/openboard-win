@@ -23,8 +23,8 @@ $lines = @(
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}'
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_task","arguments":{"project":"ST","title":"Blocker"}}}'
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_task","arguments":{"project":"ST","title":"Blocked"}}}'
-    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"link_tasks","arguments":{"id":"ST-1","kind":"blocks","target":"ST-2"}}}'
-    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"link_tasks","arguments":{"id":"ST-2","kind":"blocks","target":"ST-1"}}}'
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"link_task","arguments":{"id":"ST-1","kind":"blocks","target":"ST-2"}}}'
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"link_task","arguments":{"id":"ST-2","kind":"blocks","target":"ST-1"}}}'
 )
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -79,14 +79,14 @@ try {
         throw "list_projects did not mention the seeded project. text: $text"
     }
 
-    # link_tasks: the first call links, the reverse is a loop and must be refused as a tool error.
+    # link_task: the first call links, the reverse is a loop and must be refused as a tool error.
     $linked = $responses[4] | ConvertFrom-Json
     if ($linked.error -or $linked.result.isError -or $linked.result.content[0].text -notmatch "ST-2") {
-        throw "link_tasks did not link ST-1 to ST-2: $($responses[4])"
+        throw "link_task did not link ST-1 to ST-2: $($responses[4])"
     }
     $loop = $responses[5] | ConvertFrom-Json
     if (-not ($loop.error -or $loop.result.isError)) {
-        throw "link_tasks accepted a blocks loop: $($responses[5])"
+        throw "link_task accepted a blocks loop: $($responses[5])"
     }
 
     Write-Host "MCP smoke passed ($($responses.Count) responses)."
