@@ -45,6 +45,10 @@ Home (the sidebar item above the projects, and the start page until a project ha
 its open and done counts, and the open tasks due within a week across projects. Each project has Tasks, Modules and Labels
 tabs under its title (remembered per project); modules and labels are managed on their own tabs, while lanes, cycles and the
 project's fields stay in Manage project.
+A formatting toolbar above the notes field (in the editor and the New task dialog: Bold, Italic, Heading, Quote, Checklist,
+Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in the field) wraps the selection or prefixes its
+lines. Fenced code blocks in notes show their language, a Copy button and the desktop's syntax colours (keywords, strings,
+comments, numbers) for light and dark; the code is shown as text, never as markup.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
 Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.

@@ -239,6 +239,17 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #task-detail .notes { overflow-wrap: anywhere; line-height: 1.5; }
 #task-detail .notes :is(p, ul, ol, pre, blockquote, table) { margin: 0 0 8px; }
 #task-detail .notes li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.2em; }
+/* Notes toolbar and code blocks. Code colours are the desktop's; each is at least 4.5:1 on its background in both themes. */
+.notes-field { display: flex; flex-direction: column; gap: 4px; }
+.notes-field [role="toolbar"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.notes-field [role="toolbar"] button { min-width: 32px; font-weight: 600; }
+:root { --code-bg: #f1f0f4; --tok-comment: #416E3C; --tok-string: #8D3C20; --tok-number: #7240A2; --tok-keyword: #005A9E; }
+:root[data-theme="dark"] { --code-bg: #1d1c22; --tok-comment: #A3B6A0; --tok-string: #E6BA8D; --tok-number: #C4A8ED; --tok-keyword: #92C6F2; }
+.code-block { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 0 10px; }
+.code-lang { font: 11px "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+#task-detail .notes .code-block pre { margin: 0; background: none; font: 12px/1.45 "Cascadia Mono", Consolas, monospace; }
+.tok-comment { color: var(--tok-comment); } .tok-string { color: var(--tok-string); } .tok-number { color: var(--tok-number); } .tok-keyword { color: var(--tok-keyword); }
 #task-detail .notes pre { padding: 8px; border-radius: 6px; background: var(--lane); overflow-x: auto; }
 #task-history li { white-space: pre-wrap; overflow-wrap: anywhere; }
 

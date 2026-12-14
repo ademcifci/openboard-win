@@ -258,6 +258,50 @@ try {
     assert(await h.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `The page scrolls sideways at ${width}px`);
   }
 
+  // Item 6: notes toolbar and code blocks (h is on the 800x600 window by now, with the Tasks tab remembered as Labels).
+  await h.addInitScript(() => { window.__copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copied = text; } }, configurable: true }); });
+  await h.reload();
+  await tabs.getByRole("button", { name: "Tasks", exact: true }).click();
+  const detail = h.getByRole("complementary", { name: "Task details" });
+  await h.locator("#tasks").getByRole("button", { name: /No date/ }).click();
+  await detail.getByRole("button", { name: "Edit task" }).click();
+  const notes = detail.getByLabel("Notes", { exact: true });
+  const bar = detail.getByRole("toolbar", { name: "Format notes" });
+  await notes.fill("say hello now");
+  await notes.evaluate((area) => area.setSelectionRange(4, 9));
+  await bar.getByRole("button", { name: "Bold" }).click();
+  assert(await notes.inputValue() === "say **hello** now", `Bold: ${await notes.inputValue()}`);
+  await notes.press("Control+i");
+  assert(await notes.inputValue() === "say ***hello*** now", `Ctrl+I: ${await notes.inputValue()}`);
+  await notes.fill("one\ntwo");
+  await notes.evaluate((area) => area.setSelectionRange(0, 7));
+  await bar.getByRole("button", { name: "Checklist" }).click();
+  assert(await notes.inputValue() === "- [ ] one\n- [ ] two", `Checklist: ${await notes.inputValue()}`);
+  assert(await bar.getByRole("button").evaluateAll((buttons) => buttons.filter((button) => button.tabIndex === 0).length) === 1, "The toolbar should be one tab stop");
+  await bar.getByRole("button").first().focus();
+  await h.keyboard.press("ArrowRight");
+  assert(await h.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "Italic", "ArrowRight did not move along the toolbar");
+  await h.keyboard.press("End");
+  assert(await h.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "Inline code", "End did not reach the last button");
+  await notes.fill('```js\nif (ok) { return "<b>x</b>"; } // done\n```\n\n```\nlet plain = 1\n```');
+  await detail.getByRole("button", { name: "Save task" }).click();
+  const block = detail.locator(".code-block").first();
+  await block.waitFor();
+  assert(await block.locator(".code-lang").textContent() === "js", "The code block lost its language label");
+  assert(await detail.locator(".notes b").count() === 0, "Raw HTML in a code block was rendered");
+  assert(await block.locator(".tok-keyword").first().textContent() === "if" && await block.locator(".tok-string").count() === 1 && await block.locator(".tok-comment").count() === 1, "Code was not coloured");
+  assert(await detail.locator(".code-block").nth(1).locator("[class^=tok-]").count() === 0, "A block with no language should stay plain");
+  await block.getByRole("button", { name: "Copy", exact: true }).click();
+  await block.getByRole("button", { name: "Copied" }).waitFor();
+  assert(await h.evaluate(() => window.__copied) === 'if (ok) { return "<b>x</b>"; } // done', "Copy did not copy the code");
+  const colour = (selector) => block.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
+  for (const scheme of ["light", "dark"]) {
+    await h.emulateMedia({ colorScheme: scheme });
+    await h.waitForFunction((expected) => document.documentElement.dataset.theme === expected, scheme);
+    const [keyword, comment, base] = [await colour(".tok-keyword"), await colour(".tok-comment"), await block.locator("pre").evaluate((pre) => getComputedStyle(pre).color)];
+    assert(keyword !== base && comment !== base && keyword !== comment, `Code colours are not distinct in ${scheme}`);
+  }
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);

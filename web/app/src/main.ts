@@ -2,7 +2,7 @@ import { html, render } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
 import { live } from "lit-html/directives/live.js";
 import { ifDefined } from "lit-html/directives/if-defined.js";
-import { checklistLineIndexes, continueList, notesHtml, toggleChecklist } from "./notes";
+import { checklistLineIndexes, continueList, notesHtml, prefixLines, toggleChecklist, tokenizeCode, wrapSelection, type NotesEdit } from "./notes";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let next = 0;
@@ -597,7 +597,7 @@ async function refresh() {
     render(html`<form class="edit-form" @submit=${submit}>
       <h2 id="new-task-heading">New task in ${project.name}</h2>
       <label>Title <input name="title" required></label>
-      <label>Notes <textarea name="notes"></textarea></label>
+      ${notesField("notes-new", "")}
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value}>${capital(value)}</option>`)}</select></label>
       <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value}>${capital(value)}</option>`)}</select></label>
@@ -891,6 +891,32 @@ function notesView(task: Task, project: Project) {
     if (!/^https?:/i.test(link.getAttribute("href") ?? "")) link.replaceWith(...link.childNodes);
     else { link.target = "_blank"; link.rel = "noopener noreferrer"; }
   });
+  // Fenced code: a language label, a Copy button and colours. The pieces are text nodes, so the code can never become markup.
+  node.querySelectorAll("pre > code").forEach((code) => {
+    const pre = code.parentElement!;
+    const language = /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] ?? "";
+    const text = (code.textContent ?? "").replace(/\n$/, "");
+    const copy = document.createElement("button");
+    copy.type = "button"; copy.className = "small"; copy.textContent = "Copy"; copy.title = `Copy ${language || "code"} to the clipboard`; copy.setAttribute("aria-live", "polite");
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(text); copy.textContent = "Copied"; } catch { copy.textContent = "Copy failed"; }
+      setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+    };
+    const label = document.createElement("span");
+    label.className = "code-lang"; label.textContent = language || "code";
+    const head = document.createElement("div");
+    head.className = "code-head"; head.append(label, copy);
+    const body = document.createElement("code");
+    for (const token of tokenizeCode(text, language)) {
+      if (!token.kind) { body.append(token.text); continue; }
+      const span = document.createElement("span");
+      span.className = `tok-${token.kind}`; span.textContent = token.text; body.append(span);
+    }
+    const block = document.createElement("div");
+    block.className = "code-block";
+    pre.replaceChildren(body);
+    pre.replaceWith(block); block.append(head, pre);
+  });
   const boxes = Array.from(node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
   const lines = checklistLineIndexes(task.notes);
   // shortcut: boxes map to checklist lines by order; when the counts differ (an item inside a code block, say) they stay read-only. Use the parser's positions if that bites.
@@ -911,6 +937,50 @@ function notesView(task: Task, project: Project) {
   if (focused >= 0) queueMicrotask(() => boxes[focused]?.focus());
   renderedNotes = { key, id: task.id, node };
   return node;
+}
+
+// The notes field with its formatting toolbar (desktop LiveMarkdownNotesControl): wrap the selection or prefix its lines.
+function applyNotesEdit(area: HTMLTextAreaElement, edit: NotesEdit) {
+  area.focus();
+  area.setSelectionRange(edit.start, edit.end);
+  // insertText keeps the browser's undo history; setRangeText is the fallback.
+  if (!document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert)) area.setRangeText(edit.insert, edit.start, edit.end, "end");
+  area.setSelectionRange(edit.selectStart, edit.selectEnd);
+}
+const noteTools: [string, string, string, (text: string, start: number, end: number) => NotesEdit][] = [
+  ["Bold", "B", "Control+B", (t, s, e) => wrapSelection(t, s, e, "**", "**")],
+  ["Italic", "I", "Control+I", (t, s, e) => wrapSelection(t, s, e, "*", "*")],
+  ["Heading", "H", "", (t, s, e) => prefixLines(t, s, e, "## ")],
+  ["Quote", ">", "", (t, s, e) => prefixLines(t, s, e, "> ")],
+  ["Checklist", "[ ]", "", (t, s, e) => prefixLines(t, s, e, "- [ ] ")],
+  ["Inline code", "</>", "", (t, s, e) => wrapSelection(t, s, e, "`", "`")],
+];
+function notesField(id: string, value: string) {
+  const area = (from: Element) => from.closest(".notes-field")!.querySelector<HTMLTextAreaElement>("textarea")!;
+  return html`<div class="notes-field"><label for=${id}>Notes</label>
+    <div role="toolbar" aria-label="Format notes" aria-controls=${id}
+      @focusin=${(event: FocusEvent) => event.currentTarget instanceof HTMLElement && event.currentTarget.querySelectorAll("button").forEach((button) => { button.tabIndex = button === event.target ? 0 : -1; })}
+      @keydown=${(event: KeyboardEvent) => {
+        const buttons = Array.from((event.currentTarget as HTMLElement).querySelectorAll("button"));
+        const at = buttons.indexOf(event.target as HTMLButtonElement);
+        const go = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : -2;
+        if (go === -2) return;
+        event.preventDefault(); buttons[(go + buttons.length) % buttons.length].focus();
+      }}>${noteTools.map(([name, text, keys, edit], index) => html`<button type="button" class="small" tabindex=${index === 0 ? 0 : -1} aria-label=${name} title=${keys ? `${name} (${keys.replace("Control", "Ctrl")})` : name}
+        aria-keyshortcuts=${ifDefined(keys || undefined)} @click=${(event: Event) => { const field = area(event.currentTarget as Element); applyNotesEdit(field, edit(field.value, field.selectionStart, field.selectionEnd)); }}><span aria-hidden="true">${text}</span></button>`)}</div>
+    <textarea id=${id} name="notes" .value=${value} @keydown=${(event: KeyboardEvent) => {
+      const field = event.target as HTMLTextAreaElement;
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && (event.key.toLowerCase() === "b" || event.key.toLowerCase() === "i")) {
+        event.preventDefault();
+        applyNotesEdit(field, noteTools[event.key.toLowerCase() === "b" ? 0 : 1][3](field.value, field.selectionStart, field.selectionEnd));
+        return;
+      }
+      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || field.selectionStart !== field.selectionEnd) return;
+      const edit = continueList(field.value, field.selectionStart);
+      if (!edit) return;
+      event.preventDefault();
+      applyNotesEdit(field, { ...edit, selectStart: edit.start + edit.insert.length, selectEnd: edit.start + edit.insert.length });
+    }}></textarea></div>`;
 }
 
 function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], modules: Named[]) {
@@ -945,16 +1015,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
   render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2>${task.title}</h2>
     <form class="edit-form" @submit=${save}>
       <label>Title <input name="title" .value=${task.title} required></label>
-      <label>Notes <textarea name="notes" .value=${task.notes} @keydown=${(event: KeyboardEvent) => {
-        const notes = event.target as HTMLTextAreaElement;
-        if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || notes.selectionStart !== notes.selectionEnd) return;
-        const edit = continueList(notes.value, notes.selectionStart);
-        if (!edit) return;
-        event.preventDefault();
-        notes.setSelectionRange(edit.start, edit.end);
-        // insertText keeps the browser's undo history; setRangeText is the fallback.
-        if (!document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert)) notes.setRangeText(edit.insert, edit.start, edit.end, "end");
-      }}></textarea></label>
+      ${notesField("notes-edit", task.notes)}
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
       <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${capital(value)}</option>`)}</select></label>
