@@ -1,5 +1,6 @@
 import { html, render } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
+import { live } from "lit-html/directives/live.js";
 import { checklistLineIndexes, continueList, notesHtml, toggleChecklist } from "./notes";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -466,7 +467,7 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
-  render(allProjects.filter((project) => project.archived).map((project) => html`<li>${project.name}
+  render(allProjects.filter((project) => project.archived).map((project) => html`<li><span class="row-name">${project.name}</span>
     <button type="button" @click=${() => setProjectArchived(project, false)} aria-label=${`Restore project ${project.name}`}>Restore</button></li>`), $("archived-projects"));
   $("project-setup").hidden = !current;
   $("pins-section").hidden = !current;
@@ -563,27 +564,27 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("project-setup-status").textContent = (error as Error).message; }
   };
-  render(lanes.map((lane) => html`<li>${lane.name} ${manageButtons("lane", lane, lane.status !== "backlog")}
-    ${lane.status === "backlog" ? null : html`<button type="button" aria-label=${`Move lane ${lane.name} left`} ?disabled=${boardLanes.indexOf(lane) === 0} @click=${() => moveLane(lane, boardLanes.indexOf(lane) - 1)}>Left</button>
-      <button type="button" aria-label=${`Move lane ${lane.name} right`} ?disabled=${boardLanes.indexOf(lane) === boardLanes.length - 1} @click=${() => moveLane(lane, boardLanes.indexOf(lane) + 1)}>Right</button>`}
+  render(lanes.map((lane) => html`<li><span class="row-name">${lane.name}</span> ${manageButtons("lane", lane, lane.status !== "backlog")}
+    ${lane.status === "backlog" ? null : html`<button type="button" aria-label=${`Move lane ${lane.name} left`} ?disabled=${boardLanes.indexOf(lane) === 0} @click=${() => moveLane(lane, boardLanes.indexOf(lane) - 1)}><span aria-hidden="true">←</span></button>
+      <button type="button" aria-label=${`Move lane ${lane.name} right`} ?disabled=${boardLanes.indexOf(lane) === boardLanes.length - 1} @click=${() => moveLane(lane, boardLanes.indexOf(lane) + 1)}><span aria-hidden="true">→</span></button>`}
     ${lane.status === "backlog" ? null : html`<form @submit=${(event: SubmitEvent) => saveProperty(event, "set_lane_status", "status", lane, lane.status)}>
       <label>Status for ${lane.name} <select .value=${propertyDrafts.get(lane.id) ?? lane.status} @change=${(event: Event) => changed(lane.id, lane.status, event)}>
         <option value="todo" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "todo"}>To do</option>
         <option value="doing" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "doing"}>In progress</option>
         <option value="done" ?selected=${(propertyDrafts.get(lane.id) ?? lane.status) === "done"}>Done</option></select></label><button>Save status</button></form>`}</li>`), $("lane-list"));
-  render(labels.map((label) => html`<li>${label.name} ${manageButtons("label", label)}
+  render(labels.map((label) => html`<li><span class="row-name"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span> ${manageButtons("label", label)}
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_label_color", "color", label, label.color)}>
       <label>Color for ${label.name} <select .value=${propertyDrafts.get(label.id) ?? label.color} @change=${(event: Event) => changed(label.id, label.color, event)}>
         ${colors.includes(label.color) ? null : html`<option value=${label.color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === label.color}>${label.color}</option>`}
-        ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${color}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
-  render(modules.map((module) => html`<li data-item-id=${module.id}>${module.name} ${manageButtons("module", module)}
+        ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${capital(color)}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
+  render(modules.map((module) => html`<li data-item-id=${module.id}><span class="row-name">${module.name}</span> ${manageButtons("module", module)}
     <button type="button" aria-label=${`${pinned("module", module.id) ? "Unpin" : "Pin"} ${module.name}`} @click=${() => togglePin("module", module.id)}>${pinned("module", module.id) ? "Unpin" : "Pin"}</button>
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
       <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
   render(cycles.map((cycle) => {
     const draft = cycleEdits.get(cycle.id);
     const expected = (base: Cycle) => ({ expected_name: base.name, expected_start_date: base.start_date, expected_end_date: base.end_date });
-    return html`<li data-item-id=${cycle.id}>${cycle.name} (${cycle.start_date} – ${cycle.end_date})
+    return html`<li data-item-id=${cycle.id}><span class="row-name">${cycle.name} <span class="muted small">${cycle.start_date} – ${cycle.end_date}</span></span>
       <button type="button" aria-label=${`${pinned("cycle", cycle.id) ? "Unpin" : "Pin"} ${cycle.name}`} @click=${() => togglePin("cycle", cycle.id)}>${pinned("cycle", cycle.id) ? "Unpin" : "Pin"}</button>
       ${draft ? html`<form @submit=${async (event: SubmitEvent) => {
         event.preventDefault();
@@ -617,7 +618,7 @@ async function refresh() {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
   }
-  render(archived.map((task) => html`<li>${current?.key}-${task.number} ${task.title}
+  render(archived.map((task) => html`<li><span class="row-name">${current?.key}-${task.number} ${task.title}</span>
     <button type="button" @click=${() => setArchive(task, true)} aria-label=${`Restore ${task.title}`}>Restore</button></li>`), $("archived-tasks"));
   $("tasks").hidden = view !== "list";
   $("board").hidden = view !== "board";
@@ -646,46 +647,59 @@ async function refresh() {
     } catch (error) { $("board-status").textContent = `Could not reorder task: ${(error as Error).message}`; }
   };
   if (!editing) $("task-detail").hidden = !task;
-  if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
+  if (!editing) render(task ? html`<div class="detail-head">
+      <p class="muted small">${current?.key}-${task.number} · ${capital(task.kind)}</p>
+      <button type="button" class="icon" aria-label="Close details" @click=${() => { selectedTask = ""; void refresh(); }}><span aria-hidden="true">✕</span></button>
+    </div>
+    <h2>${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
-    <dt>Priority</dt><dd>${capital(task.priority)}</dd><dt>Type</dt><dd>${capital(task.kind)}</dd>
+    <dt>Priority</dt><dd>${task.priority === "none" ? "None" : html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>`}</dd>
+    <dt>Type</dt><dd>${capital(task.kind)}</dd>
     <dt>Due</dt><dd>${task.due_date ? dueText(task.due_date) : "None"}</dd>
-    <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
-    <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
-    <label>Cycle <select .value=${task.cycle_id ?? ""} @change=${async (event: Event) => {
+    <dt>Labels</dt><dd>${labels.some((label) => task.label_ids.includes(label.id)) ? html`<span class="chips">${labels.filter((label) => task.label_ids.includes(label.id)).map((label) =>
+      html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}</span>` : "None"}</dd>
+    <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd>
+    <dt><label for="task-cycle">Cycle</label></dt><dd><select id="task-cycle" .value=${task.cycle_id ?? ""} @change=${async (event: Event) => {
       const select = event.target as HTMLSelectElement;
       const cycleId = select.value; select.disabled = true;
       try { await call("set_task_cycle", { project_id: current!.id, id: task.id, expected: task.cycle_id ?? null, cycle_id: cycleId }); if (selectedTask === task.id) cycleError = ""; await refresh(); void syncNow(); }
       catch (error) { if (selectedTask === task.id) cycleError = (error as Error).message; await refresh(); }
-    }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></label><p role="alert">${cycleError}</p>
-    <h3>Notes</h3>${notesView(task, current!)}
-    <details id="task-history"><summary>History</summary>
-      ${history.length ? html`<ol>${history.map((change) => {
-        const when = new Date(change.at);
-        return html`<li>${Number.isFinite(when.getTime()) ? html`<time datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : "Unknown date"}
-          <strong>${change.field}</strong> ${change.old_value ? html`${change.old_value} → ` : null}${change.new_value}</li>`;
-      })}</ol>` : html`<p>No history yet.</p>`}
-    </details>
-    <h3>Links</h3><ul>${links.map((link) => {
-      const target = link.kind === "evidence" ? link.target_ref : link.display_id;
-      const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : link.kind;
-      return html`<li>${relation}: ${target} ${link.title}
-        <button type="button" aria-label=${`Remove link to ${target}`} @click=${() => changeLink("unlink_tasks", link.kind, target, link.kind === "blocks" && link.direction === "in")}>Remove</button></li>`;
-    })}</ul>
-    <form @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink("link_tasks", linkKind, linkTarget); }}>
-      <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
-        <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
-      <label>Link target <input .value=${linkTarget} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
-      <button type="submit">Add link</button><span role="alert">${linkError}</span>
-    </form>
+    }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></dd></dl>
+    <p role="alert">${cycleError}</p>
     <div class="detail-actions">
-    <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
-    <button type="button" @click=${() => togglePin("task", task.id)}>${pinned("task", task.id) ? "Unpin task" : "Pin task"}</button>
-    <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
-    <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
-    <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
-    <button type="button" @click=${() => deleteTask(task)}>Delete task</button>
-    <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button></div>` : null, $("task-detail"));
+      <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+      <button type="button" @click=${() => togglePin("task", task.id)}>${pinned("task", task.id) ? "Unpin task" : "Pin task"}</button>
+      <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
+    </div>
+    <section class="detail-section" aria-labelledby="notes-heading"><h3 id="notes-heading">Notes</h3>${notesView(task, current!)}</section>
+    <section class="detail-section" aria-labelledby="links-heading"><h3 id="links-heading">Links</h3>
+      ${links.length ? html`<ul class="plain rows">${links.map((link) => {
+        const target = link.kind === "evidence" ? link.target_ref : link.display_id;
+        const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : capital(link.kind);
+        return html`<li><span class="row-name"><span class="muted small">${relation}</span> ${target} ${link.title}</span>
+          <button type="button" class="small" aria-label=${`Remove link to ${target}`} @click=${() => changeLink("unlink_tasks", link.kind, target, link.kind === "blocks" && link.direction === "in")}>Remove</button></li>`;
+      })}</ul>` : html`<p class="muted small">No links.</p>`}
+      <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink("link_tasks", linkKind, linkTarget); }}>
+        <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
+          <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
+        <label>Link target <input .value=${live(linkTarget)} placeholder=${linkKind === "evidence" ? "URL or path" : `${current?.key}-1`} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
+        <button type="submit">Add link</button><span role="alert">${linkError}</span>
+      </form>
+    </section>
+    <details id="task-history" class="detail-section"><summary>History</summary>
+      ${history.length ? html`<ol class="history">${history.map((change) => {
+        const when = new Date(change.at);
+        return html`<li>${Number.isFinite(when.getTime()) ? html`<time class="muted small" datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : html`<span class="muted small">Unknown date</span>`}
+          <span><strong>${change.field}</strong> ${change.old_value ? html`${change.old_value} → ` : null}${change.new_value}</span></li>`;
+      })}</ol>` : html`<p class="muted small">No history yet.</p>`}
+    </details>
+    <section class="detail-section" aria-labelledby="more-heading"><h3 id="more-heading">Order and delete</h3>
+      <div class="detail-actions">
+        <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
+        <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
+        <button type="button" class="danger" @click=${() => deleteTask(task)}>Delete task</button>
+      </div>
+    </section>` : null, $("task-detail"));
   $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
   if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
@@ -732,7 +746,7 @@ function notesView(task: Task, project: Project) {
   return node;
 }
 
-function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], modules: Named[]) {
+function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], modules: Named[]) {
   editing = true;
   const cancel = () => { editing = false; void refresh(); };
   const save = async (event: SubmitEvent) => {
@@ -761,8 +775,8 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
       if (status) status.textContent = (error as Error).message;
     }
   };
-  render(html`<h2>Edit ${project.key}-${task.number}</h2>
-    <form @submit=${save}>
+  render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2>${task.title}</h2>
+    <form class="edit-form" @submit=${save}>
       <label>Title <input name="title" .value=${task.title} required></label>
       <label>Notes <textarea name="notes" .value=${task.notes} @keydown=${(event: KeyboardEvent) => {
         const notes = event.target as HTMLTextAreaElement;
@@ -774,13 +788,13 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
         // insertText keeps the browser's undo history; setRangeText is the fallback.
         if (!document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert)) notes.setRangeText(edit.insert, edit.start, edit.end, "end");
       }}></textarea></label>
-      <label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
-      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${value}</option>`)}</select></label>
-      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${value}</option>`)}</select></label>
+      <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
+      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
+      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${capital(value)}</option>`)}</select></label>
       <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>
-      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label>
-      <label>Labels <select name="labels" multiple>${labels.map((label) => html`<option value=${label.name} ?selected=${task.label_ids.includes(label.id)}>${label.name}</option>`)}</select></label>
-      <p role="alert"></p><button type="submit" class="primary">Save task</button><button type="button" @click=${cancel}>Cancel edit</button>
+      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label></div>
+      <fieldset class="label-picks"><legend>Labels</legend>${labels.length ? labels.map((label) => html`<label><input type="checkbox" name="labels" value=${label.name} ?checked=${task.label_ids.includes(label.id)}><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</label>`) : html`<p class="muted small">No labels in this project.</p>`}</fieldset>
+      <p role="alert"></p><div class="detail-actions"><button type="submit" class="primary">Save task</button><button type="button" @click=${cancel}>Cancel edit</button></div>
     </form>`, $("task-detail"));
 }
 

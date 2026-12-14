@@ -1,16 +1,21 @@
 // Serves dist with `vite preview`, then per browser: create project + 2 tasks, reload, expect them listed, export JSON.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chromium, firefox } from "playwright";
 
-const server = spawn("npx", ["vite", "preview", "--port", "4173", "--strictPort"], { shell: true, stdio: "ignore" });
-await new Promise((r) => setTimeout(r, 4000));
+const server = spawn("npx", ["vite", "preview", "--host", "127.0.0.1", "--port", "4173", "--strictPort"], { shell: true, stdio: "ignore" });
+// Wait until the preview server answers (npx can take several seconds to start on Windows).
+for (let tries = 0; ; tries++) {
+  try { if ((await fetch("http://127.0.0.1:4173/")).ok) break; } catch {}
+  if (tries === 60) throw new Error("vite preview did not start");
+  await new Promise((r) => setTimeout(r, 500));
+}
 const targets = [["chrome", chromium, { channel: "chrome" }], ["msedge", chromium, { channel: "msedge" }], ["firefox", firefox, {}]];
 let failed = false;
 for (const [name, type, opts] of targets) {
   try {
     const browser = await type.launch(opts);
     const page = await (await browser.newContext()).newPage();
-    await page.goto("http://localhost:4173/");
+    await page.goto("http://127.0.0.1:4173/");
     const pn = "Spike " + Date.now();
     await page.getByLabel("Project name").fill(pn);
     await page.getByRole("button", { name: "Create project" }).click();
@@ -26,7 +31,7 @@ for (const [name, type, opts] of targets) {
     const reloadMs = Date.now() - t0;
     const first = await page.locator("#status").getAttribute("data-first-list");
     await page.locator("summary", { hasText: "Export" }).click();
-  await page.getByRole("button", { name: "Export JSON" }).click();
+    await page.getByRole("button", { name: "Export JSON" }).click();
     await page.waitForFunction(() => document.getElementById("export-out").value);
     const json = await page.getByLabel("Export", { exact: true }).inputValue();
     const titles = (JSON.parse(json).tasks ?? []).map((t) => t.title);
@@ -38,6 +43,7 @@ for (const [name, type, opts] of targets) {
     console.log(`FAIL ${name}: ${String(e).split("\n").slice(0,6).join(" | ")}`);
   }
 }
-server.kill();
-if (process.platform === "win32") spawn("taskkill", ["/F", "/T", "/PID", String(server.pid)]);
+// The server runs under a shell: end the whole tree, and wait for it, before exiting.
+if (process.platform === "win32") spawnSync("taskkill", ["/F", "/T", "/PID", String(server.pid)]);
+else server.kill();
 process.exit(failed ? 1 : 0);

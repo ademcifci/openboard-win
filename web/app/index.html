@@ -27,7 +27,7 @@
         <button aria-label="Create project">Create</button>
         <p id="project-create-error" role="alert"></p>
       </form>
-      <details class="side-details"><summary>Archived projects</summary><ul id="archived-projects" class="plain"></ul></details>
+      <details class="side-details"><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
     </section>
     <section id="pins-section" class="side-group" aria-labelledby="pins-heading"><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul><p id="pins-status" role="status" class="small"></p></section>
     <section id="sync-section" class="side-group" aria-labelledby="sync-heading">
@@ -87,10 +87,10 @@
     <ul id="tasks" class="plain"></ul>
     <div id="board" hidden></div>
     <p class="muted small">Use arrow keys to move between tasks, F2 to edit, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
-    <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain"></ul></details>
+    <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
-      <button id="project-archive" type="button">Archive project</button>
-      <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
+      <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
+      <div id="project-editor"></div></div><p id="project-edit-error" role="alert"></p>
       <h3>Lanes</h3><ul id="lane-list" class="plain rows"></ul>
       <form id="lane-form"><label>Lane name <input name="name" required></label>
         <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
