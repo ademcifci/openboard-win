@@ -315,6 +315,23 @@ try {
     const one = titles.findIndex((text) => text.includes("Order one")), two = titles.findIndex((text) => text.includes("Order two"));
     return one >= 0 && two >= 0 && (one < two ? "one first" : "two first") === expected;
   }, after, { timeout: 30000 });
+  await b.locator("#board").getByRole("button", { name: /Order one/ }).click();
+  await b.getByRole("button", { name: "Edit task" }).click();
+  const notesBox = b.getByLabel("Notes", { exact: true });
+  await notesBox.fill("- [ ] Check me");
+  await notesBox.press("End");
+  await notesBox.press("Enter");
+  await notesBox.pressSequentially("Second");
+  await notesBox.press("Enter");
+  await notesBox.press("Enter"); // an empty item ends the list
+  if (await notesBox.inputValue() !== "- [ ] Check me\n- [ ] Second\n") throw new Error(`Enter did not continue the checklist: ${JSON.stringify(await notesBox.inputValue())}`);
+  await b.getByRole("button", { name: "Save task" }).click();
+  await b.locator("#task-detail").getByRole("checkbox", { name: "Check me" }).check();
+  await b.locator("#task-detail").getByRole("checkbox", { name: "Check me", checked: true }).waitFor();
+  await a.locator("#tasks").getByRole("button", { name: /Order one/ }).click();
+  await a.locator("#task-detail").getByRole("checkbox", { name: "Check me", checked: true }).waitFor({ timeout: 30000 });
+  if (await a.locator("#task-detail").getByRole("checkbox", { name: "Second" }).isChecked()) throw new Error("The wrong checklist item was ticked");
+  await a.getByRole("button", { name: "Close details" }).click();
   await b.getByLabel("Task title").fill("Linked item");
   await b.getByRole("button", { name: "Add task" }).click();
   const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });

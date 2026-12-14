@@ -1,5 +1,6 @@
 import { html, render } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
+import { checklistLines, continueList, toggleChecklist } from "./notes";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let next = 0;
@@ -632,7 +633,17 @@ async function refresh() {
       try { await call("set_task_cycle", { project_id: current!.id, id: task.id, expected: task.cycle_id ?? null, cycle_id: cycleId }); if (selectedTask === task.id) cycleError = ""; await refresh(); void syncNow(); }
       catch (error) { if (selectedTask === task.id) cycleError = (error as Error).message; await refresh(); }
     }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></label><p role="alert">${cycleError}</p>
-    <h3>Notes</h3><pre>${task.notes || "No notes"}</pre>
+    <h3>Notes</h3><div class="notes">${task.notes ? checklistLines(task.notes).map((line, index) => line.checked === null
+      ? html`<div>${line.text || " "}</div>`
+      : html`<div><label><input type="checkbox" .checked=${line.checked} @change=${async (event: Event) => {
+          const box = event.target as HTMLInputElement;
+          const notes = toggleChecklist(task.notes, index);
+          if (!current || editing || notes === null) return;
+          box.disabled = true;
+          try { await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task, changes: { id: `${current.key}-${task.number}`, notes } }); void syncNow(); }
+          catch (error) { $("board-status").textContent = `Could not update the checklist: ${(error as Error).message}`; }
+          await refresh();
+        }}> ${line.text}</label></div>`) : "No notes"}</div>
     <details id="task-history"><summary>History</summary>
       ${history.length ? html`<ol>${history.map((change) => {
         const when = new Date(change.at);
@@ -699,7 +710,16 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
   render(html`<h2>Edit ${project.key}-${task.number}</h2>
     <form @submit=${save}>
       <label>Title <input name="title" .value=${task.title} required></label>
-      <label>Notes <textarea name="notes" .value=${task.notes}></textarea></label>
+      <label>Notes <textarea name="notes" .value=${task.notes} @keydown=${(event: KeyboardEvent) => {
+        const notes = event.target as HTMLTextAreaElement;
+        if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || notes.selectionStart !== notes.selectionEnd) return;
+        const edit = continueList(notes.value, notes.selectionStart);
+        if (!edit) return;
+        event.preventDefault();
+        notes.setSelectionRange(edit.start, edit.end);
+        // insertText keeps the browser's undo history; setRangeText is the fallback.
+        if (!document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert)) notes.setRangeText(edit.insert, edit.start, edit.end, "end");
+      }}></textarea></label>
       <label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${value}</option>`)}</select></label>
       <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${value}</option>`)}</select></label>
