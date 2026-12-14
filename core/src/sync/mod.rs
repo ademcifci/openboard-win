@@ -43,6 +43,8 @@ pub(crate) use changes::{changes_since, vector};
 const TABLES: [&str; 10] =
     ["project", "lane", "label", "module", "cycle", "task", "task_label", "item_link", "pin", "task_change"];
 const ORDERS: [&str; 2] = ["lane_tasks", "project_lanes"];
+/// History columns that stay on each device: how, and from where, upstream's sync and connectors saw an edit.
+const LOCAL_HISTORY: [&str; 5] = ["device", "clock", "origin", "outcome", "reason"];
 const HLC: &str = "max(hlc + 1, CAST(unixepoch('subsec') * 1000 AS INTEGER) * 65536)";
 type Stamp = (i64, String);
 
@@ -111,8 +113,11 @@ fn cell_cols(conn: &Connection, t: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({t})"))?;
     for name in statement.query_map([], |row| row.get::<_, String>(1))? {
         let name = name?;
-        let skipped =
-            keys(t).contains(&name.as_str()) || name == "seq" || (name == "sort_order" && (t == "task" || t == "lane"));
+        let local = t == "task_change" && LOCAL_HISTORY.contains(&name.as_str());
+        let skipped = keys(t).contains(&name.as_str())
+            || name == "seq"
+            || local
+            || (name == "sort_order" && (t == "task" || t == "lane"));
         if !skipped {
             cols.push(name);
         }

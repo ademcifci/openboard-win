@@ -86,15 +86,19 @@ fn rename_item_link_source(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "ALTER TABLE item_link RENAME COLUMN source_id TO source_item; DROP INDEX IF EXISTS item_link_unique;",
     )?;
-    let cells: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'obsync_cell')",
-        [],
-        |row| row.get(0),
-    )?;
-    if cells {
-        conn.execute_batch(
-            "UPDATE obsync_cell SET col = 'source_item' WHERE tbl = 'item_link' AND col = 'source_id';",
+    // Every sync table that names a column by cell.
+    for table in ["obsync_cell", "obsync_relay_cell", "obsync_causal"] {
+        let there: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [table],
+            |row| row.get(0),
         )?;
+        if there {
+            conn.execute(
+                &format!("UPDATE {table} SET col = 'source_item' WHERE tbl = 'item_link' AND col = 'source_id'"),
+                [],
+            )?;
+        }
     }
     Ok(())
 }
