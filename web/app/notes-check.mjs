@@ -1,6 +1,14 @@
 // Unit checks for src/notes.ts (Node 23.6+ runs TypeScript directly): node notes-check.mjs
 import assert from "node:assert/strict";
-import { checklistLines, continueList, toggleChecklist } from "./src/notes.ts";
+import { checklistLineIndexes, checklistLines, continueList, notesHtml, toggleChecklist } from "./src/notes.ts";
+
+const rendered = notesHtml("# Plan\n\n- [ ] a\n- [x] b\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1)) **bold**");
+assert.match(rendered, /<h1>Plan<\/h1>/);
+assert.equal(rendered.match(/type="checkbox"/g).length, 2);
+assert.match(rendered, /&lt;img src=x onerror=alert\(1\)&gt;/);
+assert.doesNotMatch(rendered, /<img|javascript:/);
+assert.match(rendered, /<strong>bold<\/strong>/);
+assert.deepEqual(checklistLineIndexes("intro\n- [ ] a\ntext\n  1. [x] b"), [1, 3]);
 
 assert.equal(toggleChecklist("a\r\n- [ ] one\r\n- [x] two", 1), "a\r\n- [x] one\r\n- [x] two");
 assert.equal(toggleChecklist("1. [X] done", 0), "1. [ ] done");

@@ -1,6 +1,6 @@
 import { html, render } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
-import { checklistLines, continueList, toggleChecklist } from "./notes";
+import { checklistLineIndexes, continueList, notesHtml, toggleChecklist } from "./notes";
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let next = 0;
@@ -633,17 +633,7 @@ async function refresh() {
       try { await call("set_task_cycle", { project_id: current!.id, id: task.id, expected: task.cycle_id ?? null, cycle_id: cycleId }); if (selectedTask === task.id) cycleError = ""; await refresh(); void syncNow(); }
       catch (error) { if (selectedTask === task.id) cycleError = (error as Error).message; await refresh(); }
     }}><option value="">None</option>${cycles.map((cycle) => html`<option value=${cycle.id} ?selected=${cycle.id === task.cycle_id}>${cycle.name}</option>`)}</select></label><p role="alert">${cycleError}</p>
-    <h3>Notes</h3><div class="notes">${task.notes ? checklistLines(task.notes).map((line, index) => line.checked === null
-      ? html`<div>${line.text || " "}</div>`
-      : html`<div><label><input type="checkbox" .checked=${line.checked} @change=${async (event: Event) => {
-          const box = event.target as HTMLInputElement;
-          const notes = toggleChecklist(task.notes, index);
-          if (!current || editing || notes === null) return;
-          box.disabled = true;
-          try { await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task, changes: { id: `${current.key}-${task.number}`, notes } }); void syncNow(); }
-          catch (error) { $("board-status").textContent = `Could not update the checklist: ${(error as Error).message}`; }
-          await refresh();
-        }}> ${line.text}</label></div>`) : "No notes"}</div>
+    <h3>Notes</h3>${notesView(task, current!)}
     <details id="task-history"><summary>History</summary>
       ${history.length ? html`<ol>${history.map((change) => {
         const when = new Date(change.at);
@@ -676,6 +666,44 @@ async function refresh() {
     first = false;
     $("status").dataset.firstList = String(Math.round(performance.now()));
   }
+}
+
+// Kept while the task is unchanged, so background refreshes do not replace the DOM under the keyboard focus.
+let renderedNotes: { key: string; id: string; node: HTMLElement } | undefined;
+function notesView(task: Task, project: Project) {
+  const key = JSON.stringify(task);
+  if (renderedNotes?.key === key) return renderedNotes.node;
+  const old = renderedNotes?.id === task.id ? Array.from(renderedNotes.node.querySelectorAll("input")) : [];
+  const focused = old.indexOf(document.activeElement as HTMLInputElement);
+  const node = document.createElement("div");
+  node.className = "notes";
+  if (task.notes) node.innerHTML = notesHtml(task.notes); else node.textContent = "No notes";
+  // As on the desktop: no remote images (show the alt text), and only http(s) links, opened in a new tab.
+  node.querySelectorAll("img").forEach((image) => image.replaceWith(image.alt));
+  node.querySelectorAll("a").forEach((link) => {
+    if (!/^https?:/i.test(link.getAttribute("href") ?? "")) link.replaceWith(...link.childNodes);
+    else { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+  });
+  const boxes = Array.from(node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+  const lines = checklistLineIndexes(task.notes);
+  // shortcut: boxes map to checklist lines by order; when the counts differ (an item inside a code block, say) they stay read-only. Use the parser's positions if that bites.
+  boxes.forEach((box, n) => {
+    box.setAttribute("aria-label", (box.nextSibling?.textContent ?? "").trim() || "Checklist item");
+    if (boxes.length !== lines.length) return;
+    box.disabled = false;
+    box.onchange = async () => {
+      const notes = toggleChecklist(task.notes, lines[n]);
+      // A busy flag, not disabled: disabling the focused box would throw keyboard focus to the page.
+      if (editing || notes === null || node.dataset.busy) { box.checked = !box.checked; return; }
+      node.dataset.busy = "true";
+      try { await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes: { id: `${project.key}-${task.number}`, notes } }); void syncNow(); }
+      catch (error) { $("board-status").textContent = `Could not update the checklist: ${(error as Error).message}`; }
+      await refresh();
+    };
+  });
+  if (focused >= 0) queueMicrotask(() => boxes[focused]?.focus());
+  renderedNotes = { key, id: task.id, node };
+  return node;
 }
 
 function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], modules: Named[]) {

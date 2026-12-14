@@ -1,4 +1,13 @@
 // Task notes helpers, ported from the desktop's ChecklistText and ListContinuation.
+import { micromark } from "micromark";
+import { gfm, gfmHtml } from "micromark-extension-gfm";
+
+/** Notes as HTML. micromark escapes raw HTML and drops unsafe link protocols, so peer-synced text stays inert. */
+export const notesHtml = (notes: string) => micromark(notes, { extensions: [gfm()], htmlExtensions: [gfmHtml()] });
+
+/** Line index of each checklist item, in order (matches the preview's check boxes when the counts agree). */
+export const checklistLineIndexes = (notes: string) =>
+  checklistLines(notes).flatMap((line, index) => (line.checked === null ? [] : [index]));
 
 const box = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\].*)$/;
 

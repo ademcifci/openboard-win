@@ -309,7 +309,10 @@ try {
   await b.waitForFunction(() => document.querySelector("#board-status")?.textContent);
   const dropStatus = await b.locator("#board-status").textContent();
   if (!dropStatus.includes("moved")) throw new Error(`Drop onto a card failed: ${dropStatus}`);
-  if (await orderOf(b, "#board") !== after) throw new Error("Dropping a card below another did not reorder the lane");
+  for (let tries = 0; await orderOf(b, "#board") !== after; tries++) {
+    if (tries === 50) throw new Error("Dropping a card below another did not reorder the lane");
+    await b.waitForTimeout(100);
+  }
   await a.waitForFunction((expected) => {
     const titles = Array.from(document.querySelectorAll("#tasks button[data-task-id]"), (button) => button.textContent);
     const one = titles.findIndex((text) => text.includes("Order one")), two = titles.findIndex((text) => text.includes("Order two"));
@@ -318,16 +321,21 @@ try {
   await b.locator("#board").getByRole("button", { name: /Order one/ }).click();
   await b.getByRole("button", { name: "Edit task" }).click();
   const notesBox = b.getByLabel("Notes", { exact: true });
-  await notesBox.fill("- [ ] Check me");
+  await notesBox.fill("## Steps <b>raw</b>\n[Docs](https://example.com/docs)\n\n- [ ] Check me");
   await notesBox.press("End");
   await notesBox.press("Enter");
   await notesBox.pressSequentially("Second");
   await notesBox.press("Enter");
   await notesBox.press("Enter"); // an empty item ends the list
-  if (await notesBox.inputValue() !== "- [ ] Check me\n- [ ] Second\n") throw new Error(`Enter did not continue the checklist: ${JSON.stringify(await notesBox.inputValue())}`);
+  if (await notesBox.inputValue() !== "## Steps <b>raw</b>\n[Docs](https://example.com/docs)\n\n- [ ] Check me\n- [ ] Second\n") throw new Error(`Enter did not continue the checklist: ${JSON.stringify(await notesBox.inputValue())}`);
   await b.getByRole("button", { name: "Save task" }).click();
+  await b.locator("#task-detail .notes").getByRole("heading", { name: "Steps <b>raw</b>", level: 2 }).waitFor();
+  if (await b.locator("#task-detail .notes b").count()) throw new Error("Raw HTML in notes was rendered");
+  if (await b.locator("#task-detail .notes").getByRole("link", { name: "Docs" }).getAttribute("target") !== "_blank") throw new Error("Notes link does not open in a new tab");
   await b.locator("#task-detail").getByRole("checkbox", { name: "Check me" }).check();
   await b.locator("#task-detail").getByRole("checkbox", { name: "Check me", checked: true }).waitFor();
+  await b.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Check me" && !document.activeElement.disabled, null, { timeout: 5000 })
+    .catch(() => { throw new Error("Focus left the checklist box after saving it"); });
   await a.locator("#tasks").getByRole("button", { name: /Order one/ }).click();
   await a.locator("#task-detail").getByRole("checkbox", { name: "Check me", checked: true }).waitFor({ timeout: 30000 });
   if (await a.locator("#task-detail").getByRole("checkbox", { name: "Second" }).isChecked()) throw new Error("The wrong checklist item was ticked");

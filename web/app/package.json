@@ -13,7 +13,9 @@
     "php-scale-check": "node php-scale-check.mjs"
   },
   "dependencies": {
-    "lit-html": "^3.3.3"
+    "lit-html": "^3.3.3",
+    "micromark": "^4.0.3",
+    "micromark-extension-gfm": "^3.0.0"
   },
   "devDependencies": {
     "playwright": "^1.66.0",
