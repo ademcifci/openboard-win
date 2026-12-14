@@ -177,8 +177,22 @@ try {
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor();
   await b.getByLabel("Filter by type").selectOption("feature");
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor({ state: "hidden" });
-  await b.getByLabel("Filter by type").selectOption("");
-  await b.getByLabel("Filter by priority").selectOption("");
+  const listed = b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ });
+  await b.getByRole("button", { name: "Clear filters" }).click();
+  await listed.waitFor();
+  if (await b.getByLabel("Filter by type").inputValue() !== "") throw new Error("Clear filters left the type filter set");
+  await b.getByLabel("Filter by label").selectOption({ label: "Label renamed" });
+  await b.getByLabel("Filter by module").selectOption({ label: "Module renamed" });
+  await listed.waitFor();
+  await b.getByLabel("Hide done").check(); // its lane counts as done
+  await listed.waitFor({ state: "hidden" });
+  await b.getByLabel("Hide done").uncheck();
+  await b.getByLabel("Due within a week").check(); // it has no due date
+  await listed.waitFor({ state: "hidden" });
+  if (!(await b.getByRole("status").filter({ hasText: /^Showing \d+ of \d+ tasks\.$/ }).count())) throw new Error("Filtered count is not announced");
+  await b.getByRole("button", { name: "Clear filters" }).click();
+  await listed.waitFor();
+  if (await b.getByLabel("Filter by label").inputValue() !== "") throw new Error("Clear filters left the label filter set");
   await b.getByRole("button", { name: "Board", exact: true }).click();
   await b.locator('#task-detail select').first().selectOption({ label: "Cycle renamed" });
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });

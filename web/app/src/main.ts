@@ -42,6 +42,8 @@ let linkTarget = "";
 let linkKind = "blocks";
 let linkError = "";
 let cycleError = "";
+let labelFilter = "";
+let moduleFilter = "";
 type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
@@ -308,7 +310,24 @@ async function refresh() {
   if (version !== refreshVersion) return;
   const typeFilter = $<HTMLSelectElement>("filter-type").value;
   const priorityFilter = $<HTMLSelectElement>("filter-priority").value;
-  const visibleTasks = tasks.filter((task) => (!typeFilter || task.kind === typeFilter) && (!priorityFilter || task.priority === priorityFilter));
+  // A label or module deleted here or elsewhere drops out of the filter (desktop BoardFilters.Prune).
+  if (!labels.some((label) => label.id === labelFilter)) labelFilter = "";
+  if (!modules.some((module) => module.id === moduleFilter)) moduleFilter = "";
+  const hideDone = $<HTMLInputElement>("filter-hide-done").checked;
+  const dueSoon = $<HTMLInputElement>("filter-due-soon").checked;
+  const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
+  const [today, weekOut] = [day(0), day(7)];
+  const doneLanes = new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id));
+  const visibleTasks = tasks.filter((task) => (!typeFilter || task.kind === typeFilter) && (!priorityFilter || task.priority === priorityFilter)
+    && (!labelFilter || task.label_ids.includes(labelFilter)) && (!moduleFilter || task.module_id === moduleFilter)
+    && !(hideDone && doneLanes.has(task.lane_id)) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
+  const filtered = !!(typeFilter || priorityFilter || labelFilter || moduleFilter || hideDone || dueSoon);
+  render(html`<label>Filter by label <select .value=${labelFilter} @change=${(event: Event) => { labelFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
+      <option value="" ?selected=${!labelFilter}>All labels</option>${labels.map((label) => html`<option value=${label.id} ?selected=${label.id === labelFilter}>${label.name}</option>`)}</select></label>
+    <label>Filter by module <select .value=${moduleFilter} @change=${(event: Event) => { moduleFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
+      <option value="" ?selected=${!moduleFilter}>All modules</option>${modules.map((module) => html`<option value=${module.id} ?selected=${module.id === moduleFilter}>${module.name}</option>`)}</select></label>`, $("filter-scope"));
+  $("filter-clear").hidden = !filtered;
+  $("filter-status").textContent = filtered ? `Showing ${visibleTasks.length} of ${tasks.length} tasks.` : "";
   const setArchive = async (task: Task, restore: boolean) => {
     if (editing) return;
     try {
@@ -676,7 +695,14 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
-for (const id of ["filter-type", "filter-priority"]) $(id).onchange = () => { void refresh(); };
+for (const id of ["filter-type", "filter-priority", "filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
+$("filter-clear").onclick = () => {
+  $<HTMLSelectElement>("filter-type").value = ""; $<HTMLSelectElement>("filter-priority").value = "";
+  $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
+  labelFilter = ""; moduleFilter = "";
+  $("filter-type").focus(); // the button hides itself; keep keyboard focus in the filters
+  void refresh();
+};
 
 for (const [formId, operation] of [["lane-form", "create_lane"], ["label-form", "create_label"], ["module-form", "create_module"], ["cycle-form", "create_cycle"]] as const) {
   $<HTMLFormElement>(formId).onsubmit = async (event) => {

@@ -88,8 +88,13 @@
   <div role="group" aria-label="Filter tasks">
     <label>Filter by type <select id="filter-type"><option value="">All types</option><option value="task">Task</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="improvement">Improvement</option></select></label>
     <label>Filter by priority <select id="filter-priority"><option value="">All priorities</option><option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+    <span id="filter-scope"></span>
+    <label><input type="checkbox" id="filter-hide-done"> Hide done</label>
+    <label><input type="checkbox" id="filter-due-soon"> Due within a week</label>
+    <button type="button" id="filter-clear" hidden>Clear filters</button>
   </div>
-  <p>Use arrow keys to move between tasks, F2 to edit, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
+  <p id="filter-status" role="status"></p>
+  <p>Use arrow keys to move between tasks, F2 to edit, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes.</p>
   <p id="board-status" role="status"></p>
   <div role="group" aria-label="Task view">
     <button id="list-view" type="button" aria-pressed="true">List</button>
