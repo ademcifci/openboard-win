@@ -37,7 +37,12 @@ try {
   for (let i = 0; i < 100; i++) {
     try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
-  const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
+  // Export sits in a collapsed sidebar section.
+const exportJson = async (page) => {
+  if (!(await page.getByRole("button", { name: "Export JSON" }).isVisible())) await page.locator("summary", { hasText: "Export" }).click();
+  await page.getByRole("button", { name: "Export JSON" }).click();
+};
+const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
     : await chromium.launch({ channel: target, headless: true });
@@ -100,7 +105,7 @@ try {
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
   await b.locator("#label-list").getByText("Web label").waitFor();
-  await b.getByRole("button", { name: "Export JSON" }).click();
+  await exportJson(b);
   await b.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
   const exported = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
   if (exported.labels.find((label) => label.name === "Web label")?.color !== "indigo") throw new Error("Label color is not a desktop-compatible token");
@@ -245,7 +250,7 @@ try {
   let projectSynced = false;
   for (let attempt = 0; attempt < 30 && !projectSynced; attempt++) {
     await b.getByRole("button", { name: "Sync now" }).click();
-    await b.getByRole("button", { name: "Export JSON" }).click();
+    await exportJson(b);
     const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
     projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes");
     if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -259,7 +264,7 @@ try {
   let changedProjectSynced = false;
   for (let attempt = 0; attempt < 30 && !changedProjectSynced; attempt++) {
     await b.getByRole("button", { name: "Sync now" }).click();
-    await b.getByRole("button", { name: "Export JSON" }).click();
+    await exportJson(b);
     const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
     changedProjectSynced = snapshot.projects.some((project) => project.notes === "Project changed elsewhere");
     if (!changedProjectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));

@@ -48,7 +48,17 @@ const kindFilter = new Set<string>();
 const priorityFilter = new Set<string>();
 const labelFilter = new Set<string>();
 let moduleFilter = "";
-type Project = { id: string; name: string; key: string; notes: string; archived: boolean };
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string };
+// The desktop's colour tokens (ProjectTheme.TokenColors); unknown tokens fall back to indigo, as there.
+const tokens: Record<string, string> = { indigo: "#6366f1", blue: "#3b82f6", teal: "#14b8a6", green: "#22c55e", yellow: "#eab308",
+  orange: "#f97316", red: "#ef4444", pink: "#ec4899", purple: "#a855f7", gray: "#6b7280" };
+const tokenColor = (token?: string) => tokens[token?.toLowerCase() ?? ""] ?? tokens.indigo;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+// "2026-12-16" as a local date ("16 Dec"); new Date("2026-12-16") is UTC and can show the day before.
+const dueText = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return Number.isFinite(d) ? new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : date;
+};
 const projectEdits = new Map<string, { name: string; key: string; notes: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
 type Task = { id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; cycle_id?: string | null };
@@ -331,7 +341,7 @@ async function refresh() {
   render(html`${choices("Type", kindFilter, [["task", "Task"], ["bug", "Bug"], ["feature", "Feature"], ["improvement", "Improvement"]])}
     ${choices("Priority", priorityFilter, [["none", "None"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["urgent", "Urgent"]])}
     ${choices("Labels", labelFilter, labels.map((label) => [label.id, label.name]))}
-    <label>Filter by module <select .value=${moduleFilter} @change=${(event: Event) => { moduleFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
+    <label><span class="sr-only">Filter by module</span><select .value=${moduleFilter} @change=${(event: Event) => { moduleFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
       <option value="" ?selected=${!moduleFilter}>All modules</option>${modules.map((module) => html`<option value=${module.id} ?selected=${module.id === moduleFilter}>${module.name}</option>`)}</select></label>`, $("filter-scope"));
   $("filter-clear").hidden = !filtered;
   $("filter-status").textContent = filtered ? `Showing ${visibleTasks.length} of ${tasks.length} tasks.` : "";
@@ -422,12 +432,19 @@ async function refresh() {
     event.preventDefault();
     await moveTask(task, next);
   };
+  // Priority, type (when not a plain task), labels and due date, like the desktop card.
+  const cardMeta = (task: Task) => {
+    return html`<span class="card-meta">${task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${
+      labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}${
+      task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
+  };
   const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+[ Control+]"
     @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
     @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
     @drop=${(event: DragEvent) => { if (view === "board") void dropOnTask(event, task); }}
-    @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)}>${current?.key}-${task.number} ${task.title}</button>`;
+    @keydown=${(event: KeyboardEvent) => { void taskKey(event, task); }} @click=${() => openTask(task)} aria-current=${task.id === selectedTask ? "true" : "false"}
+    ><span class="card-key">${current?.key}-${task.number}</span> <span class="card-title">${task.title}</span>${cardMeta(task)}</button>`;
   const moveProject = async (project: Project, index: number) => {
     try {
       await call("move_project", { id: project.id, index, expected: projects.map((item) => item.id) });
@@ -436,9 +453,11 @@ async function refresh() {
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
   render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${p.name}</button>
-    <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>Up</button>
-    <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>Down</button></li>`), $("projects"));
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}><span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>${p.name}</button>
+    <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>↑</button>
+    <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>↓</button></li>`), $("projects"));
+  document.querySelector("main")!.style.setProperty("--project", tokenColor(current?.color));
+  $("project-title").textContent = current?.name ?? "No project";
   const setProjectArchived = async (project: Project, archived: boolean) => {
     if (archived && (editing || projectEdits.has(project.id))) { $("project-archive-status").textContent = "Finish or cancel your edits first."; return; }
     try {
@@ -589,10 +608,10 @@ async function refresh() {
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
-  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)} — ${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</li>`) : [], $("tasks"));
+  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
   render(view === "board" ? repeat(lanes, (lane) => lane.id, (lane) => html`<section aria-label=${lane.name}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name}</h3><ul>
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3>${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
     ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
@@ -629,8 +648,8 @@ async function refresh() {
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<h2>${current?.key}-${task.number} ${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
-    <dt>Priority</dt><dd>${task.priority}</dd><dt>Type</dt><dd>${task.kind}</dd>
-    <dt>Due</dt><dd>${task.due_date ?? "None"}</dd>
+    <dt>Priority</dt><dd>${capital(task.priority)}</dd><dt>Type</dt><dd>${capital(task.kind)}</dd>
+    <dt>Due</dt><dd>${task.due_date ? dueText(task.due_date) : "None"}</dd>
     <dt>Labels</dt><dd>${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).join(", ") || "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd></dl>
     <label>Cycle <select .value=${task.cycle_id ?? ""} @change=${async (event: Event) => {
@@ -659,14 +678,15 @@ async function refresh() {
       <label>Link target <input .value=${linkTarget} @input=${(event: Event) => { linkTarget = (event.target as HTMLInputElement).value; }} required></label>
       <button type="submit">Add link</button><span role="alert">${linkError}</span>
     </form>
-    <button type="button" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+    <div class="detail-actions">
+    <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
     <button type="button" @click=${() => togglePin("task", task.id)}>${pinned("task", task.id) ? "Unpin task" : "Pin task"}</button>
     <button type="button" @click=${() => moveTaskEdge("top")}>Move to top of lane</button>
     <button type="button" @click=${() => moveTaskEdge("bottom")}>Move to bottom of lane</button>
     <button type="button" @click=${() => setArchive(task, false)}>Archive task</button>
     <button type="button" @click=${() => deleteTask(task)}>Delete task</button>
-    <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button>` : null, $("task-detail"));
-  $("status").textContent = `${projects.length} projects, ${tasks.length} tasks`;
+    <button type="button" @click=${() => { selectedTask = ""; void refresh(); }}>Close details</button></div>` : null, $("task-detail"));
+  $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
   if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
     first = false;
@@ -760,13 +780,22 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Named[], 
       <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>
       <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label>
       <label>Labels <select name="labels" multiple>${labels.map((label) => html`<option value=${label.name} ?selected=${task.label_ids.includes(label.id)}>${label.name}</option>`)}</select></label>
-      <p role="alert"></p><button type="submit">Save task</button><button type="button" @click=${cancel}>Cancel edit</button>
+      <p role="alert"></p><button type="submit" class="primary">Save task</button><button type="button" @click=${cancel}>Cancel edit</button>
     </form>`, $("task-detail"));
 }
 
 $("list-view").onclick = () => { view = "list"; void refresh(); };
 $("board-view").onclick = () => { view = "board"; void refresh(); };
 for (const id of ["filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
+// Filter menus float over the board: close them like menus, on a click elsewhere or Escape.
+document.addEventListener("click", (event) => {
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]")) if (!menu.contains(event.target as Node)) menu.open = false;
+});
+$("filter-scope").addEventListener("keydown", (event) => {
+  const menu = (event.target as HTMLElement).closest<HTMLDetailsElement>("details.filter-menu");
+  if (event.key !== "Escape" || !menu?.open) return;
+  menu.open = false; menu.querySelector("summary")?.focus(); event.stopPropagation();
+});
 $("filter-clear").onclick = () => {
   $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
   kindFilter.clear(); priorityFilter.clear(); labelFilter.clear(); moduleFilter = "";

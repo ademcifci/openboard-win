@@ -25,7 +25,8 @@ for (const [name, type, opts] of targets) {
     await page.getByRole("listitem").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
     const reloadMs = Date.now() - t0;
     const first = await page.locator("#status").getAttribute("data-first-list");
-    await page.getByRole("button", { name: "Export JSON" }).click();
+    await page.locator("summary", { hasText: "Export" }).click();
+  await page.getByRole("button", { name: "Export JSON" }).click();
     await page.waitForFunction(() => document.getElementById("export-out").value);
     const json = await page.getByLabel("Export", { exact: true }).inputValue();
     const titles = (JSON.parse(json).tasks ?? []).map((t) => t.title);

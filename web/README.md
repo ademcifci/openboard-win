@@ -18,6 +18,9 @@ can be archived and restored, tasks can be deleted (details button or `Delete` o
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Cycles can be created,
 edited, deleted and assigned to tasks. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
 Tasks, modules and cycles can be pinned and reordered in the project's pinned list.
+The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
+tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
+the right. It follows the system's light or dark theme; on phones the panes stack with the board after the project list.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.

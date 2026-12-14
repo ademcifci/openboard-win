@@ -1,0 +1,190 @@
+/* The Windows app's look (windows/OpenBoard.Win/Design: ObTheme, BoardMetrics, ProjectTheme). */
+:root {
+  --project: #6366f1; /* set from the project's colour token */
+  --shell: #f6f5fa;
+  --text: #1d1d1f;
+  --muted: #5f5f6b;
+  --sidebar-text: #2a2340;
+  --tint: color-mix(in srgb, var(--project) 14%, var(--shell));
+  --surface: #ffffff;
+  --lane: rgba(60, 50, 90, 0.07);
+  --line: #dcdae6;
+  --card-line: rgba(17, 22, 51, 0.09);
+  --field: #ffffff;
+  --field-line: #c9c6da;
+  --hover: rgba(255, 255, 255, 0.6);
+  --accent: color-mix(in srgb, var(--project) 55%, #000); /* white text passes 4.5:1 on every token */
+  --accent-text: color-mix(in srgb, var(--project) 55%, #000);
+  --chip: #f0eff5;
+  --chip-text: #3f3d4a;
+  --error: #aa2319;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shell: #242329;
+    --text: #f2f2f7;
+    --muted: #b0afba;
+    --sidebar-text: #f1eefb;
+    --tint: color-mix(in srgb, var(--project) 16%, var(--shell));
+    --surface: #2c2b32;
+    --lane: rgba(255, 255, 255, 0.055);
+    --line: rgba(255, 255, 255, 0.14);
+    --card-line: rgba(255, 255, 255, 0.11);
+    --field: #1d1c22;
+    --field-line: rgba(255, 255, 255, 0.22);
+    --hover: rgba(255, 255, 255, 0.08);
+    --accent-text: color-mix(in srgb, var(--project) 55%, #fff);
+    --chip: rgba(255, 255, 255, 0.09);
+    --chip-text: #e4e3ec;
+    --error: #ffb4ab;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--shell); color: var(--text);
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+h1, h2, h3 { margin: 0; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--accent-text); }
+.small { font-size: 12px; }
+.muted { color: var(--muted); }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+[role="alert"]:not(:empty) { color: var(--error); font-size: 13px; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  min-height: 32px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface);
+}
+button:hover { background: color-mix(in srgb, var(--surface) 88%, var(--text)); }
+button:disabled { cursor: default; opacity: 0.55; }
+button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+button.primary:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
+input:not([type="checkbox"]), select, textarea {
+  min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--field-line); background: var(--field);
+}
+textarea { min-height: 96px; width: 100%; resize: vertical; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; }
+form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+form.stack { flex-direction: column; align-items: stretch; gap: 6px; }
+form.inline-add { flex-wrap: nowrap; gap: 6px; }
+form.inline-add input { flex: 1; min-width: 0; }
+form.inline-add [role="alert"]:empty { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Three panes, as on the desktop: tinted sidebar, content, task details. */
+main { display: flex; flex-wrap: wrap; align-items: stretch; min-height: 100vh; }
+main[data-signout] .content, main[data-signout] #task-detail, main[data-signout] .sidebar > :not(#sync-section, .brand) { display: none !important; }
+
+.sidebar {
+  flex: 1 1 240px; max-width: 280px; padding: 16px 12px; background: var(--tint); color: var(--sidebar-text);
+  display: flex; flex-direction: column; gap: 20px;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; font-size: 15px; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.side-group { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
+.side-group > h2, .side-group > label { font-size: 12px; font-weight: 600; padding: 0 4px; }
+.sidebar ul.plain { display: flex; flex-direction: column; gap: 2px; }
+.sidebar li { display: flex; align-items: center; gap: 2px; }
+.sidebar li > button:first-child { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; min-height: 36px; overflow-wrap: anywhere; }
+.sidebar li > button:first-child:hover { background: var(--hover); }
+.sidebar li > button[aria-current="true"] { background: var(--hover); font-weight: 600; }
+.sidebar li > button:not(:first-child) { min-height: 28px; padding: 0 6px; font-size: 12px; border-color: transparent; background: transparent; }
+.sidebar li > button:not(:first-child):hover { background: var(--hover); }
+.project-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.side-details summary { font-size: 12px; padding: 0 4px; }
+.side-details[open] { display: flex; flex-direction: column; gap: 6px; }
+
+.content { flex: 999 1 560px; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+.content-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.content-header h2 { font-size: 24px; margin-top: 2px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+
+/* Filter menus: a disclosure whose check boxes float under the button. */
+.filter-menu { position: relative; }
+.filter-menu summary { list-style: none; font-weight: 400; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
+.filter-menu summary::-webkit-details-marker { display: none; }
+.filter-menu summary::after { content: "▾"; margin-left: 6px; font-size: 11px; }
+.filter-menu:has(input:checked) summary { border-color: color-mix(in srgb, var(--project) 50%, var(--line)); background: color-mix(in srgb, var(--project) 12%, var(--surface)); font-weight: 600; }
+.filter-menu fieldset {
+  position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 180px; margin: 0; padding: 8px;
+  display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); box-shadow: 0 8px 24px rgba(20, 16, 40, 0.16);
+}
+.filter-menu legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.filter-menu fieldset label { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 4px; }
+.filter-menu fieldset label:hover { background: var(--lane); }
+.toolbar > label:not(.toggle) { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Board: 12 px between 272 px lanes, 12 px lane and 8 px card corners. */
+#board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
+#board section { flex: 0 0 272px; background: var(--lane); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+#board h3 { font-size: 13px; padding: 4px 6px; display: flex; justify-content: space-between; }
+#board ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-height: 44px; }
+button[data-task-id] {
+  display: block; width: 100%; height: auto; padding: 10px 12px; text-align: left;
+  border-radius: 8px; border: 1px solid var(--card-line); background: var(--surface);
+}
+button[data-task-id]:hover { background: var(--surface); border-color: color-mix(in srgb, var(--project) 45%, var(--card-line)); }
+button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text); padding: 9px 11px; box-shadow: 0 2px 6px rgba(40, 30, 80, 0.12); }
+.card-key { font-size: 12px; color: var(--muted); }
+.card-title { display: block; margin: 2px 0 0; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; }
+.card-meta:empty { display: none; }
+.chip { padding: 1px 8px; border-radius: 4px; background: var(--chip); color: var(--chip-text); }
+.chip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.prio-urgent { background: #fde2e1; color: #9b1c1c; font-weight: 600; }
+.prio-high { background: #feebd6; color: #8a3b08; font-weight: 600; }
+.prio-medium { background: #e8eefc; color: #1e3a8a; }
+.prio-low { background: #eef0f3; color: #374151; }
+.due { color: var(--muted); padding: 1px 0; }
+
+/* List: one row per task, lane on the right. */
+#tasks { display: flex; flex-direction: column; gap: 6px; max-width: 960px; }
+#tasks li { display: flex; align-items: center; gap: 12px; }
+#tasks li > button { flex: 1; }
+.lane-name { color: var(--muted); font-size: 12px; min-width: 96px; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px; }
+.panel[open] { padding-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.panel h3 { font-size: 14px; margin-top: 6px; }
+ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+
+/* Task details: 330 px panel on the right, as on the desktop. */
+#task-detail {
+  flex: 1 1 330px; max-width: 400px; padding: 20px; background: var(--surface); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere;
+}
+#task-detail h2 { font-size: 20px; line-height: 1.3; }
+#task-detail h3 { font-size: 14px; margin-top: 4px; }
+#task-detail dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; row-gap: 6px; font-size: 13px; }
+#task-detail dt { color: var(--muted); }
+#task-detail dd { margin: 0; }
+#task-detail form { align-items: flex-start; }
+#task-detail form label { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 13px; }
+#task-detail .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#task-detail .notes { overflow-wrap: anywhere; line-height: 1.5; }
+#task-detail .notes :is(p, ul, ol, pre, blockquote, table) { margin: 0 0 8px; }
+#task-detail .notes li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.2em; }
+#task-detail .notes pre { padding: 8px; border-radius: 6px; background: var(--lane); overflow-x: auto; }
+#task-history li { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Narrow windows: panes stack, the sidebar spans the width. */
+/* Phones: the sidebar's sections join one column; search and projects stay on top, the rest follows the board. */
+@media (max-width: 720px) {
+  .sidebar { display: contents; }
+  .sidebar > * { flex: 1 1 100%; order: 0; margin: 0; padding: 12px 16px 0; background: var(--tint); color: var(--sidebar-text); }
+  .sidebar > :is(#pins-section, #sync-section, details) { order: 3; background: none; color: inherit; padding-bottom: 12px; }
+  .content { order: 1; padding: 16px; }
+  #task-detail { order: 2; max-width: none; border-left: 0; border-top: 1px solid var(--line); }
+}
