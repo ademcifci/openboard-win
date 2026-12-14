@@ -49,6 +49,7 @@ try {
   await b.goto(origin);
   await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
   await b.getByRole("button", { name: "Sign in", exact: true }).click();
+  await b.getByRole("button", { name: "Transfer project", exact: true }).click(); // nothing remembered: it starts on Home
   await b.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ timeout: 30000 });
 
   // Both exports download a file with the planned name.

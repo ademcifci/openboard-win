@@ -42,6 +42,7 @@ const exportJson = async (page) => {
   if (!(await page.getByRole("button", { name: "Export JSON" }).isVisible())) await page.locator("summary", { hasText: "Export" }).click();
   await page.getByRole("button", { name: "Export JSON" }).click();
 };
+const tab = (page, name) => page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name, exact: true }).click();
 const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
@@ -61,6 +62,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
   await b.getByRole("button", { name: "Sign in", exact: true }).click();
   await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: "Synced project", exact: true }).click(); // a browser with nothing remembered starts on Home
   const temporaryContext = await browser.newContext();
   const temporaryDevice = await temporaryContext.newPage();
   await temporaryDevice.goto(origin);
@@ -102,6 +104,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
       return button && [...button.closest("ul").children].indexOf(button.closest("li")) < previous;
     }, before);
   }
+  await tab(b, "Labels");
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
   await b.locator("#label-list").getByText("Web label", { exact: true }).waitFor();
@@ -109,9 +112,11 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
   const exported = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
   if (exported.labels.find((label) => label.name === "Web label")?.color !== "indigo") throw new Error("Label color is not a desktop-compatible token");
+  await tab(b, "Modules");
   await b.getByLabel("Module name").fill("Web module");
   await b.getByRole("button", { name: "Add module" }).click();
   await b.locator("#module-list").getByText("Web module", { exact: true }).waitFor();
+  await tab(b, "Tasks");
   await b.getByLabel("Cycle name", { exact: true }).fill("Web cycle");
   await b.locator('#cycle-form input[name="start_date"]').fill("2026-12-01");
   await b.locator('#cycle-form input[name="end_date"]').fill("2026-11-30");
@@ -124,21 +129,27 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByLabel("Name for Web cycle").fill("Cycle renamed");
   await b.getByRole("button", { name: "Save cycle" }).click();
   await b.getByRole("button", { name: "Edit cycle Cycle renamed" }).waitFor();
-  for (const [oldName, newName] of [["Review web", "Review renamed"], ["Web label", "Label renamed"], ["Web module", "Module renamed"]]) {
+  for (const [oldName, newName, where] of [["Review web", "Review renamed", "Tasks"], ["Web label", "Label renamed", "Labels"], ["Web module", "Module renamed", "Modules"]]) {
+    await tab(b, where);
     b.once("dialog", (dialog) => dialog.accept(newName));
     await b.getByRole("button", { name: `Rename ${oldName}` }).click();
     await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
   }
+  await tab(b, "Tasks");
   const laneRow = b.locator("#lane-list li").filter({ hasText: "Review renamed" });
   await laneRow.getByLabel("Status for Review renamed").selectOption("done");
   await laneRow.getByRole("button", { name: "Save status" }).click();
+  await tab(b, "Labels");
   const labelRow = b.locator("#label-list li").filter({ hasText: "Label renamed" });
   await labelRow.getByLabel("Color for Label renamed").selectOption("green");
   await labelRow.getByRole("button", { name: "Save color" }).click();
+  await tab(b, "Modules");
   const moduleRow = b.locator("#module-list li").filter({ hasText: "Module renamed" });
   await moduleRow.getByLabel("Description for Module renamed").fill("Module details");
   await moduleRow.getByRole("button", { name: "Save description" }).click();
+  await tab(b, "Tasks");
   await b.locator("#cycle-list").getByRole("button", { name: "Pin Cycle renamed" }).click();
+  await tab(b, "Modules");
   await b.locator("#module-list").getByRole("button", { name: "Pin Module renamed" }).click();
   await b.locator("#pins").getByRole("button", { name: "Move Module renamed pin up" }).click();
   await b.waitForFunction(() => document.querySelector('#pins li:first-child button')?.textContent === 'Module renamed');
@@ -455,6 +466,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.getByRole("complementary", { name: "Task details" }).getByRole("button", { name: `Remove link to ${linkedId}` }).waitFor({ state: "detached", timeout: 30000 });
   await b.getByRole("button", { name: "Close details" }).click();
   for (const name of ["Label renamed", "Module renamed"]) {
+    await tab(b, name === "Label renamed" ? "Labels" : "Modules");
     b.once("dialog", (dialog) => dialog.accept());
     await b.getByRole("button", { name: `Delete ${name}` }).click();
     await b.getByRole("button", { name: `Delete ${name}` }).waitFor({ state: "detached" });
@@ -463,6 +475,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     if (dialog.type() === "prompt") await dialog.accept("Backlog");
     else { await dialog.accept(); b.off("dialog", laneDialog); }
   };
+  await tab(b, "Tasks");
   b.on("dialog", laneDialog);
   await b.getByRole("button", { name: "Delete Review renamed" }).click();
   await b.getByRole("button", { name: "Delete Review renamed" }).waitFor({ state: "detached" });

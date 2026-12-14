@@ -124,11 +124,12 @@ try {
   await m.getByLabel("Project name").fill("Menu");
   await m.getByRole("button", { name: "Create project" }).click();
   await m.getByRole("button", { name: "Menu", exact: true }).waitFor();
-  await m.locator("summary", { hasText: "Manage Menu" }).click();
+  const sections = m.getByRole("navigation", { name: "Project sections" });
+  await sections.getByRole("button", { name: "Labels", exact: true }).click();
   await m.getByLabel("Label name").fill("Urgent bits");
   await m.getByRole("button", { name: "Add label" }).click();
   await m.locator("#label-list").getByText("Urgent bits", { exact: true }).waitFor();
-  await m.locator("summary", { hasText: "Manage Menu" }).click();
+  await sections.getByRole("button", { name: "Tasks", exact: true }).click();
   for (const title of ["Alpha", "Beta", "Gamma"]) {
     await m.getByLabel("Task title").fill(title);
     await m.getByRole("button", { name: "Add task" }).click();
@@ -197,6 +198,65 @@ try {
   await card("Alpha").focus();
   await m.keyboard.press("Control+Shift+L");
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Ctrl+Shift+L did not focus the link target"); });
+
+  // Item 5: Home, project tabs, at the smallest window and on a phone, in a fresh store.
+  const h = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
+  h.on("pageerror", (e) => { throw e; });
+  await h.goto(origin);
+  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByText("No projects yet", { exact: false }).waitFor();
+  for (const name of ["P1", "P2"]) {
+    await h.getByLabel("Project name").fill(name);
+    await h.getByRole("button", { name: "Create project" }).click();
+    await h.getByRole("heading", { name, level: 2 }).waitFor();
+  }
+  await h.getByRole("button", { name: "P1", exact: true }).click();
+  await h.getByRole("heading", { name: "P1", level: 2 }).waitFor();
+  await h.getByRole("button", { name: "New task…" }).click();
+  const due = h.getByRole("dialog", { name: /New task in/ });
+  await due.getByLabel("Title", { exact: true }).fill("Due tomorrow");
+  await due.getByRole("button", { name: "Tomorrow" }).click();
+  await due.getByRole("button", { name: "Create task" }).click();
+  await h.locator("#tasks").getByRole("button", { name: /Due tomorrow/ }).waitFor();
+  await h.getByLabel("Task title").fill("No date");
+  await h.getByRole("button", { name: "Add task" }).click();
+  await h.locator("#tasks").getByRole("button", { name: /No date/ }).waitFor();
+  await h.getByRole("button", { name: "Home", exact: true }).click();
+  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByRole("button", { name: /^P1\s*2 open, 0 done$/ }).waitFor();
+  await h.getByRole("button", { name: /^P2\s*0 open, 0 done$/ }).waitFor();
+  assert(await h.locator("#home-due li").count() === 1, "Due soon should list only the task due tomorrow");
+  await h.reload();
+  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByRole("button", { name: /Due tomorrow/ }).click();
+  await h.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "Due tomorrow" }).waitFor();
+  const tabs = h.getByRole("navigation", { name: "Project sections" });
+  const currentTab = async () => (await tabs.locator('[aria-current="page"]').allTextContents()).join();
+  assert(await currentTab() === "Tasks", "The Tasks tab should be current by default");
+  await tabs.getByRole("button", { name: "Modules", exact: true }).click();
+  await h.getByLabel("Module name").fill("Search");
+  await h.getByRole("button", { name: "Add module" }).click();
+  await h.locator("#module-list").getByText("Search", { exact: true }).waitFor();
+  assert(await currentTab() === "Modules" && await h.locator("#tab-tasks").isHidden(), "Modules tab did not show");
+  await h.reload();
+  await h.locator("#module-list").getByText("Search", { exact: true }).waitFor({ state: "visible" });
+  assert(await currentTab() === "Modules", "Reload did not keep the project's tab");
+  await h.getByRole("button", { name: "P2", exact: true }).click();
+  await h.getByRole("heading", { name: "P2", level: 2 }).waitFor();
+  assert(await currentTab() === "Tasks", "Another project should start on its own tab");
+  await h.getByRole("button", { name: "P1", exact: true }).click();
+  await h.getByRole("heading", { name: "P1", level: 2 }).waitFor();
+  assert(await currentTab() === "Modules", "Switching back lost the project's tab");
+  for (const [width, height] of [[800, 600], [390, 844]]) {
+    await h.setViewportSize({ width, height });
+    await tabs.getByRole("button", { name: "Labels", exact: true }).click();
+    await h.getByLabel("Label name").waitFor();
+    for (const button of await tabs.getByRole("button").all()) {
+      const box = await button.boundingBox();
+      assert(box && box.x >= 0 && box.x + box.width <= width, `A tab is outside the ${width}px window`);
+    }
+    assert(await h.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `The page scrolls sideways at ${width}px`);
+  }
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {

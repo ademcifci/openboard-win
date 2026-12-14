@@ -22,6 +22,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <ul id="search-results" class="plain" aria-label="Search results"></ul>
     </div>
     <section class="side-group" aria-labelledby="projects-heading">
+      <ul id="home-nav" class="plain"><li><button id="home-button" type="button">Home</button></li></ul>
       <h2 id="projects-heading">Projects</h2>
       <ul id="projects" class="plain"></ul>
       <p id="project-archive-status" role="status" class="small"></p>
@@ -68,13 +69,25 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
   </nav>
 
   <div class="content">
-    <header class="content-header">
-      <div>
-        <button id="sidebar-toggle" type="button" class="small" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\">Hide sidebar</button>
-        <p id="status" role="status" class="muted small">Loading...</p>
-        <h2 id="project-title">Tasks</h2>
-      </div>
-      <div class="toolbar">
+    <div class="content-top">
+      <button id="sidebar-toggle" type="button" class="small" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\">Hide sidebar</button>
+      <p id="status" role="status" class="muted small">Loading...</p>
+    </div>
+    <section id="home" aria-labelledby="home-heading" hidden>
+      <h2 id="home-heading">Home</h2>
+      <p id="home-empty" class="muted" hidden>No projects yet. Create one in the sidebar.</p>
+      <ul id="home-tiles" class="plain tiles" aria-label="Projects"></ul>
+      <section aria-labelledby="due-heading" class="due-soon"><h3 id="due-heading">Due soon</h3>
+        <ul id="home-due" class="plain rows"></ul><p id="home-due-empty" class="muted small">Nothing is due in the next week.</p></section>
+    </section>
+    <div id="project-view">
+      <header class="content-header"><h2 id="project-title">Tasks</h2></header>
+      <nav id="project-tabs" class="segmented" aria-label="Project sections">
+        <button type="button" data-tab="tasks">Tasks</button><button type="button" data-tab="modules">Modules</button><button type="button" data-tab="labels">Labels</button>
+      </nav>
+      <p id="project-setup-status" role="status" class="small"></p>
+      <div id="tab-tasks" class="tab">
+        <div class="toolbar">
         <div role="group" aria-label="Filter tasks" class="toolbar">
           <span id="filter-scope" class="toolbar"></span>
           <label class="toggle"><input type="checkbox" id="filter-hide-done"> Hide done</label>
@@ -85,8 +98,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
           <button id="list-view" type="button" aria-pressed="true">List</button>
           <button id="board-view" type="button" aria-pressed="false">Board</button>
         </div>
-      </div>
-    </header>
+        </div>
     <p id="filter-status" role="status" class="muted small"></p>
     <form id="task-form">
       <label for="task-title">Task title</label>
@@ -95,13 +107,10 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <button type="button" id="new-task" aria-haspopup="dialog" aria-keyshortcuts="Alt+N">New task…</button>
       <p id="task-create-error" role="alert"></p>
     </form>
-    <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
-    <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
     <div id="board" hidden></div>
     <p class="muted small">Use arrow keys to move between tasks, F2 to edit, Ctrl+Enter to mark done, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes. Alt+N adds a task and Ctrl+Shift+L adds a link to the focused or open task.</p>
-    <div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>
     <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
       <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
@@ -111,22 +120,30 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <form id="lane-form"><label>Lane name <input name="name" required></label>
         <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
         <button>Add lane</button></form>
-      <h3>Labels</h3><ul id="label-list" class="plain rows"></ul>
-      <form id="label-form"><label>Label name <input name="name" required></label>
-        <label>Label color <select name="color"><option value="indigo">Indigo</option><option value="gray">Gray</option><option value="pink">Pink</option><option value="blue">Blue</option><option value="green">Green</option><option value="orange">Orange</option><option value="red">Red</option></select></label><button>Add label</button></form>
-      <h3>Modules</h3><ul id="module-list" class="plain rows"></ul>
-      <form id="module-form"><label>Module name <input name="name" required></label>
-        <label>Module description <input name="description"></label><button>Add module</button></form>
       <h3>Cycles</h3><ul id="cycle-list" class="plain rows"></ul>
       <form id="cycle-form"><label>Cycle name <input name="name" required></label>
         <label>Start date <input name="start_date" type="date" required></label>
         <label>End date <input name="end_date" type="date" required></label><button>Add cycle</button></form>
-      <p id="project-setup-status" role="status" class="small"></p>
     </details>
+      </div>
+      <section id="tab-modules" class="tab tab-pane" aria-label="Modules" hidden>
+      <h3>Modules</h3><ul id="module-list" class="plain rows"></ul>
+      <form id="module-form"><label>Module name <input name="name" required></label>
+        <label>Module description <input name="description"></label><button>Add module</button></form>
+      </section>
+      <section id="tab-labels" class="tab tab-pane" aria-label="Labels" hidden>
+      <h3>Labels</h3><ul id="label-list" class="plain rows"></ul>
+      <form id="label-form"><label>Label name <input name="name" required></label>
+        <label>Label color <select name="color"><option value="indigo">Indigo</option><option value="gray">Gray</option><option value="pink">Pink</option><option value="blue">Blue</option><option value="green">Green</option><option value="orange">Orange</option><option value="red">Red</option></select></label><button>Add label</button></form>
+      </section>
+    </div>
   </div>
 
   <aside id="task-detail" aria-label="Task details" hidden></aside>
 </main>
+<dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
+<dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
+<div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

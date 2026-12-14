@@ -53,7 +53,13 @@ applyTheme();
 let layouts: Record<string, string> = {};
 try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : settings.layout;
+let tabs: Record<string, string> = {};
+try { tabs = JSON.parse(ui("tabs") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+const tabFor = (id: string): "tasks" | "modules" | "labels" => tabs[id] === "modules" || tabs[id] === "labels" ? tabs[id] as "modules" | "labels" : "tasks";
+let tab: "tasks" | "modules" | "labels" = "tasks";
 let projectId = ui("project") ?? "";
+// Home is the start page until a project has been opened, and stays chosen once picked.
+let home = ui("home") === "1" || !ui("project");
 let viewProject: string | undefined;
 let first = true;
 let view: "list" | "board" = "list";
@@ -122,7 +128,7 @@ async function search() {
     if (version !== searchVersion) return;
     const open = (project: string, task = "") => {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
-      projectSelectionVersion++; projectId = project; selectedTask = task;
+      projectSelectionVersion++; projectId = project; selectedTask = task; setHome(false);
       $("task-detail").hidden = true;
       $("project-setup").hidden = true;
       $<HTMLInputElement>("search").value = "";
@@ -353,7 +359,8 @@ async function refresh() {
   if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
   if (projectId) setUi("project", projectId);
-  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); }
+  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); tab = tabFor(projectId); applyTab(); }
+  applyHome();
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
   const [tasks, lanes, labels, modules, cycles, pins, archived, blocked]: [Task[], Lane[], Label[], Module[], Cycle[], Pin[], Task[], Record<string, number>] = projectId
@@ -415,7 +422,7 @@ async function refresh() {
     try { await navigator.clipboard.writeText(id); $("board-status").textContent = `Copied ${id}.`; }
     catch { $("board-status").textContent = `Could not copy. The task ID is ${id}.`; }
   };
-  const openTask = (task: Task) => { if (!editing) { selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { setHome(false); selectedTask = task.id; linkTarget = ""; linkError = ""; cycleError = ""; $("task-detail").hidden = true; void refresh(); } };
   const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
   const togglePin = async (kind: Pin["kind"], id: string) => {
     if (!current) return;
@@ -555,8 +562,8 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("project-archive-status").textContent = (error as Error).message; }
   };
-  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId ? "true" : "false"}
-    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${projectIcon(p.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(p.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>`}${p.name}</button>
+  render(repeat(projects, (project) => project.id, (p, index) => html`<li><button type="button" aria-current=${p.id === projectId && !home ? "true" : "false"}
+    @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; setHome(false); $("task-detail").hidden = true; $("project-setup").hidden = true; void refresh(); } }}>${projectIcon(p.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(p.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>`}${p.name}</button>
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>↑</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>↓</button></li>`), $("projects"));
   document.querySelector("main")!.style.setProperty("--project", tokenColor(current?.color));
@@ -622,7 +629,7 @@ async function refresh() {
       if (!item) return;
       if (pin.kind === "task") openTask(item as Task);
       else {
-        $<HTMLDetailsElement>("project-setup").open = true;
+        if (pin.kind === "cycle") { setTab("tasks"); $<HTMLDetailsElement>("project-setup").open = true; } else setTab("modules");
         $(pin.kind === "cycle" ? "cycle-list" : "module-list")
           .querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(pin.item_id)}"] button`)?.focus();
       }
@@ -859,6 +866,7 @@ async function refresh() {
         <button type="button" class="danger" @click=${() => deleteTask(task)}>Delete task</button>
       </div>
     </section>` : null, $("task-detail"));
+  if (home || !current) await renderHome(projects, version);
   $("status").textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
   if ($<HTMLInputElement>("search").value.trim()) void search();
   if (first) {
@@ -993,6 +1001,52 @@ document.addEventListener("keydown", (event) => {
     void addLinkTo((document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask);
   }
 });
+// Home and the project tabs.
+function applyHome() {
+  const showing = home || !projectId;
+  $("home").hidden = !showing; $("project-view").hidden = showing;
+  $("home-button").setAttribute("aria-current", String(showing));
+}
+function setHome(value: boolean) {
+  home = value; setUi("home", value ? "1" : "0");
+  if (value) { selectedTask = ""; $("task-detail").hidden = true; }
+  applyHome();
+}
+function applyTab() {
+  for (const name of ["tasks", "modules", "labels"]) $(`tab-${name}`).hidden = name !== tab;
+  document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => {
+    if (button.dataset.tab === tab) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+  });
+}
+function setTab(name: typeof tab) {
+  tab = name; applyTab();
+  if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
+}
+document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => { button.onclick = () => setTab(button.dataset.tab as typeof tab); });
+$("home-button").onclick = () => { if (!editing) { projectSelectionVersion++; setHome(true); void refresh(); } };
+// A tile per project (open and done counts) and the open tasks due within a week, across projects.
+async function renderHome(projects: Project[], version: number) {
+  const lists = await Promise.all(projects.map(async (project) => {
+    const [tasks, lanes]: [Task[], Lane[]] = await Promise.all([call("tasks", { project_id: project.id }), call("lanes", { project_id: project.id })]);
+    return { project, tasks, done: new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id)) };
+  }));
+  if (version !== refreshVersion) return;
+  const open = (id: string, task = "") => { if (editing) return; projectSelectionVersion++; projectId = id; selectedTask = task; setHome(false); void refresh(); };
+  const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
+  const [today, weekOut] = [day(0), day(7)];
+  render(lists.map(({ project, tasks, done }) => {
+    const finished = tasks.filter((task) => done.has(task.lane_id)).length;
+    return html`<li><button type="button" @click=${() => open(project.id)}>
+      <span class="tile-name">${projectIcon(project.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(project.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(project.color)}`}></span>`}${project.name}</span>
+      <span class="muted small">${tasks.length - finished} open, ${finished} done</span></button></li>`;
+  }), $("home-tiles"));
+  const due = lists.flatMap(({ project, tasks, done }) => tasks.filter((task) => !done.has(task.lane_id) && task.due_date && task.due_date >= today && task.due_date <= weekOut).map((task) => ({ project, task })))
+    .sort((a, b) => a.task.due_date!.localeCompare(b.task.due_date!));
+  render(due.map(({ project, task }) => html`<li><button type="button" class="due-row" @click=${() => open(project.id, task.id)}><span class="card-key">${project.key}-${task.number}</span> ${task.title}</button>
+    <span class="muted small">${project.name} · Due ${dueText(task.due_date!)}</span></li>`), $("home-due"));
+  $("home-due-empty").hidden = due.length > 0;
+  $("home-empty").hidden = projects.length > 0;
+}
 const setView = (next: "list" | "board") => {
   view = next;
   if (projectId) { layouts[projectId] = next; setUi("layouts", JSON.stringify(layouts)); }
@@ -1015,6 +1069,7 @@ const toggleSidebar = () => {
 };
 $("sidebar-toggle").onclick = toggleSidebar;
 applySidebar(ui("sidebar") === "hidden");
+applyHome(); applyTab();
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "\\") { event.preventDefault(); toggleSidebar(); }
 });
@@ -1062,7 +1117,7 @@ $("project-form").onsubmit = async (e) => {
   await whileSubmitting(form, async () => {
     try {
       const created = await call("create_project", { name: value });
-      if (selection === projectSelectionVersion && !editing) { projectId = created.id; $("task-detail").hidden = true; $("project-setup").hidden = true; }
+      if (selection === projectSelectionVersion && !editing) { projectId = created.id; setHome(false); $("task-detail").hidden = true; $("project-setup").hidden = true; }
       name.value = "";
       await refresh(); void syncNow();
     } catch (error) { $("project-create-error").textContent = `Could not create project: ${(error as Error).message}`; }

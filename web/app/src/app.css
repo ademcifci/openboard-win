@@ -188,9 +188,9 @@ ul.rows form { flex-wrap: wrap; gap: 6px; }
 ul.rows form label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 ul.rows input:not([type="checkbox"]), ul.rows select { min-height: 28px; padding: 2px 8px; }
 ul.rows > li:last-child { border-bottom: 0; }
-.panel > form, #project-editor form { align-items: flex-end; }
-.panel > form label, #project-editor form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
-.panel > form label :is(input, select, textarea), #project-editor form label :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
+.panel > form, .tab-pane > form, #project-editor form { align-items: flex-end; }
+:is(.panel, .tab-pane) > form label, #project-editor form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
+:is(.panel, .tab-pane) > form label :is(input, select, textarea), #project-editor form label :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
 #project-editor form { flex-direction: column; align-items: stretch; max-width: 520px; }
 .manage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
 #project-editor:has(form) { flex-basis: 100%; order: -1; }
@@ -266,4 +266,17 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #new-task-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
 #new-task-dialog h2 { font-size: 18px; }
 #new-task-dialog form { display: flex; }
-#sidebar-toggle { margin-bottom: 6px; }
+.content-top { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+#project-view { display: flex; flex-direction: column; gap: 12px; }
+.tab { display: flex; flex-direction: column; gap: 12px; }
+.tab-pane { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; gap: 10px; }
+#project-tabs { align-self: flex-start; }
+#project-tabs button[aria-current="page"] { background: var(--accent); color: #fff; font-weight: 600; }
+/* Home: a tile per project, then the tasks due soon. */
+#home { display: flex; flex-direction: column; gap: 12px; }
+#home h2 { font-size: 24px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.tiles button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: auto; padding: 14px; text-align: left; border-radius: 8px; border: 1px solid var(--card-line); }
+.tile-name { font-weight: 600; }
+.due-row { flex: 1 1 240px; text-align: left; border: 0; background: transparent; }
+.due-soon { display: flex; flex-direction: column; gap: 6px; }
