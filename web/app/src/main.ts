@@ -789,28 +789,26 @@ async function refresh() {
   const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
     const note = $(kind === "lane" ? "lane-status" : "project-setup-status");
     const args: Record<string, string> = { project_id: projectId, id: item.id, expected_name: item.name };
-    if (remove) {
-      if (kind === "lane") {
-        const alternatives = lanes.filter((lane) => lane.id !== item.id);
-        const choice = window.prompt(`Move tasks to which lane? ${alternatives.map((lane) => lane.name).join(", ")}`);
-        if (choice === null) return;
-        const matches = alternatives.filter((lane) => lane.name === choice.trim());
-        if (matches.length !== 1) { note.textContent = "Choose one existing lane by its exact name."; return; }
-        args.move_to = matches[0].id;
-      }
-      const consequence = kind === "lane" ? "Tasks will move to the selected lane." : `It will be removed from tasks.`;
-      if (!window.confirm(`Delete ${kind} “${item.name}”? ${consequence}`)) return;
-    } else {
-      const name = window.prompt(`Rename ${kind}`, item.name);
-      if (name === null || name === item.name) return;
-      args.name = name;
+    const done = async (text: string) => { note.textContent = text; await refresh(); void syncNow(); };
+    if (!remove) {
+      ask({ heading: `Rename ${kind}`, label: `${capital(kind)} name`, submit: "Rename", value: item.name, run: async (name) => {
+        if (name !== item.name) { await call(`rename_${kind}`, { ...args, name }); await done("Renamed."); }
+      } });
+      return;
     }
+    if (kind === "lane") {
+      const alternatives = lanes.filter((lane) => lane.id !== item.id);
+      if (!alternatives.length) { note.textContent = "There is no other lane to move the tasks to."; return; }
+      ask({ heading: `Delete lane “${item.name}”`, label: "Move its tasks to", submit: "Delete lane", options: alternatives.map((lane): [string, string] => [lane.id, lane.name]),
+        fallback: () => $("lane-list").querySelector("button") ?? $("lane-form").querySelector("input"),
+        run: async (moveTo) => { await call("delete_lane", { ...args, move_to: moveTo }); propertyDrafts.delete(item.id); propertyBaselines.delete(item.id); await done("Deleted."); } });
+      return;
+    }
+    if (!window.confirm(`Delete ${kind} “${item.name}”? It will be removed from tasks.`)) return;
     try {
-      await call(`${remove ? "delete" : "rename"}_${kind}`, args);
-      if (remove) { propertyDrafts.delete(item.id); propertyBaselines.delete(item.id); }
-      note.textContent = remove ? "Deleted." : "Renamed.";
-      await refresh(); void syncNow();
-      if (kind === "lane" && remove) focusIfLost(() => $("lane-list").querySelector("button") ?? $("lane-form").querySelector("input"));
+      await call(`delete_${kind}`, args);
+      propertyDrafts.delete(item.id); propertyBaselines.delete(item.id);
+      await done("Deleted.");
     } catch (error) { note.textContent = (error as Error).message; }
   };
   const laneStatusText: Record<string, string> = { todo: "To do", doing: "In progress", done: "Done", backlog: "Backlog" };
@@ -1547,6 +1545,34 @@ const openSheet = (id: string) => { if (document.querySelector("dialog[open]")) 
 document.querySelectorAll<HTMLButtonElement>("dialog [data-close]").forEach((button) => { button.onclick = () => button.closest("dialog")!.close(); });
 // New project asks for name, key, colour and icon up front; the key is suggested from the name until it is edited.
 const deleteDialog = $<HTMLDialogElement>("delete-project-dialog");
+// One small dialog for a name or a choice (Rename lane, label or module; which lane a deleted lane's tasks move to): the field has focus on open, Enter saves,
+// Escape cancels, an error stays inside the dialog, and focus goes back to the opener (or `fallback` when it is gone).
+const askDialog = $<HTMLDialogElement>("ask-dialog");
+function ask(options: { heading: string; label: string; submit: string; value?: string; options?: [string, string][]; fallback?: () => HTMLElement | null; run: (value: string) => Promise<void> }) {
+  if (askDialog.open) return;
+  const opener = document.activeElement as HTMLElement | null;
+  const field = () => askDialog.querySelector<HTMLInputElement | HTMLSelectElement>("#ask-field")!;
+  render(html`<form class="edit-form" novalidate @submit=${async (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement, value = field().value.trim();
+    let message = value ? "" : `Enter a ${options.label.toLowerCase()}.`;
+    if (!message) await whileSubmitting(form, async () => { try { await options.run(value); askDialog.close(); } catch (error) { message = (error as Error).message; } });
+    form.querySelector<HTMLElement>("[role=alert]")!.textContent = message;
+    if (message) field().setAttribute("aria-invalid", "true"); else field().removeAttribute("aria-invalid");
+    if (message) field().focus();
+  }}>
+    <h2 id="ask-heading" tabindex="-1">${options.heading}</h2>
+    <label for="ask-field">${options.label}${options.options
+      ? html` <select id="ask-field" aria-describedby="ask-error">${options.options.map(([value, text]) => html`<option value=${value}>${text}</option>`)}</select>`
+      : html` <input id="ask-field" aria-describedby="ask-error" autocomplete="off" .value=${options.value ?? ""}>`}</label>
+    <p id="ask-error" role="alert"></p>
+    <div class="detail-actions"><button type="submit" class="primary">${options.submit}</button><button type="button" @click=${() => askDialog.close()}>Cancel</button></div>
+  </form>`, askDialog);
+  askDialog.onclose = () => { render(null, askDialog); (opener?.isConnected ? opener : options.fallback?.())?.focus(); };
+  askDialog.showModal();
+  field().focus();
+  if (field() instanceof HTMLInputElement) (field() as HTMLInputElement).select();
+}
 // After a command removed the element that had focus, put it somewhere sensible instead of on the page.
 function focusIfLost(fallback: () => HTMLElement | null) {
   const now = document.activeElement;

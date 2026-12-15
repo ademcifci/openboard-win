@@ -822,6 +822,68 @@ try {
   await gl.locator("#tasks h2").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("A filter matching nothing should draw no lane headers"); });
   await gl.close();
 
+  // Rename dialog (lane, module, label) instead of window.prompt: field focused and selected, Enter saves, Escape cancels, focus returns to the opener.
+  const rn = await (await browser.newContext()).newPage();
+  rn.on("pageerror", (e) => { throw e; });
+  rn.on("dialog", (d) => { throw new Error(`A native ${d.type()} dialog opened: ${d.message()}`); });
+  await rn.goto(origin);
+  await rn.getByRole("button", { name: "New project…" }).click();
+  await rn.getByLabel("Project name").fill("Renames");
+  await rn.getByRole("button", { name: "Create project" }).click();
+  await rn.getByRole("heading", { name: "Renames", level: 1 }).waitFor();
+  await addTask(rn, "Rename me");
+  const rnTabs = rn.getByRole("navigation", { name: "Project sections" });
+  const askBox = rn.locator("#ask-dialog");
+  const inField = () => rn.evaluate(() => document.activeElement?.id === "ask-field" && document.activeElement.closest("dialog")?.id === "ask-dialog" && document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === document.activeElement.value.length);
+  const dialogGone = (why) => askBox.waitFor({ state: "hidden", timeout: 5000 }).catch(() => { throw new Error(why); });
+  const focusedLabel = (label) => rn.waitForFunction((l) => document.activeElement?.getAttribute("aria-label") === l, label, { timeout: 5000 }).catch(async () => { throw new Error(`Focus should return to ${label}: ${await rn.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`); });
+  const renameVia = async (heading, opener, value, fieldValue) => {
+    await opener();
+    await rn.getByRole("dialog", { name: heading }).waitFor();
+    assert(await inField() && await rn.locator("#ask-field").inputValue() === fieldValue, `${heading}: the name field should be focused, selected and prefilled: ${await rn.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`);
+    await rn.keyboard.press("Escape");
+    await dialogGone(`${heading}: Escape should close the dialog`);
+    await opener();
+    await rn.locator("#ask-field").fill(value);
+    await rn.keyboard.press("Enter");
+    await dialogGone(`${heading}: Enter should save and close`);
+  };
+  await rn.locator("#project-menu").click();
+  await rn.getByRole("menuitem", { name: "Lanes…" }).click();
+  const laneRename = async () => { await rn.getByRole("button", { name: "Lane actions for To Do" }).click(); await rn.getByRole("menuitem", { name: "Rename…", exact: true }).click(); };
+  await renameVia("Rename lane", laneRename, "Doing soon", "To Do");
+  await rn.locator("#lane-list").getByText("Doing soon", { exact: true }).waitFor();
+  await focusedLabel("Lane actions for Doing soon");
+  // The Escape pass above must have left the lane alone, and an empty name is refused inside the dialog.
+  await rn.getByRole("button", { name: "Lane actions for Doing soon" }).click(); await rn.getByRole("menuitem", { name: "Rename…", exact: true }).click();
+  await rn.locator("#ask-field").fill(""); await rn.keyboard.press("Enter");
+  assert(await askBox.isVisible() && (await askBox.getByRole("alert").textContent()).includes("Enter a lane name") && await rn.locator("#ask-field").getAttribute("aria-invalid") === "true" && await rn.evaluate(() => document.activeElement?.id === "ask-field"), "An empty name should show an error in the dialog and keep focus on the field");
+  await askBox.getByRole("button", { name: "Cancel" }).click();
+  await dialogGone("Cancel should close the dialog");
+  await focusedLabel("Lane actions for Doing soon");
+  // Deleting a lane asks where its tasks go in the same kind of dialog.
+  await rn.getByRole("button", { name: "Lane actions for Doing soon" }).click(); await rn.getByRole("menuitem", { name: "Delete lane…", exact: true }).click();
+  await rn.getByRole("dialog", { name: /^Delete lane/ }).waitFor();
+  assert(await rn.evaluate(() => document.activeElement?.matches("select#ask-field")), "Delete lane should focus the lane choice");
+  await rn.locator("#ask-field").selectOption({ label: "In Progress" });
+  await rn.getByRole("button", { name: "Delete lane", exact: true }).click();
+  await dialogGone("Delete lane should close the dialog");
+  await rn.locator("#lane-list").getByText("Doing soon", { exact: true }).waitFor({ state: "detached" });
+  await rn.keyboard.press("Escape");
+  await rnTabs.getByRole("button", { name: "Modules" }).click();
+  await rn.getByLabel("Module name").fill("Mod one");
+  await rn.getByRole("button", { name: "Add module" }).click();
+  await rn.getByRole("button", { name: "Rename Mod one" }).waitFor();
+  await renameVia("Rename module", () => rn.getByRole("button", { name: "Rename Mod one" }).click(), "Mod two", "Mod one");
+  await focusedLabel("Rename Mod two");
+  await rnTabs.getByRole("button", { name: "Labels" }).click();
+  await rn.getByLabel("Label name").fill("Lab one");
+  await rn.getByRole("button", { name: "Add label" }).click();
+  await rn.getByRole("button", { name: "Rename Lab one" }).waitFor();
+  await renameVia("Rename label", () => rn.getByRole("button", { name: "Rename Lab one" }).click(), "Lab two", "Lab one");
+  await focusedLabel("Rename Lab two");
+  await rn.close();
+
   // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.
   const sb = await (await browser.newContext({ viewport: { width: 800, height: 600 }, acceptDownloads: true })).newPage();
   sb.on("pageerror", (e) => { throw e; });

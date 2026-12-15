@@ -158,16 +158,16 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await tab(b, "Board");
   for (const [oldName, newName, where] of [["Review web", "Review renamed", "Board"], ["Web label", "Label renamed", "Labels"], ["Web module", "Module renamed", "Modules"]]) {
     await tab(b, where);
-    b.once("dialog", (dialog) => dialog.accept(newName));
     if (where === "Board") {
       await projectMenu(b, "Lanes…");
       await laneMenu(b, oldName, "Rename…");
+    } else await b.getByRole("button", { name: `Rename ${oldName}` }).click();
+    await b.locator("#ask-field").fill(newName);
+    await b.locator("#ask-field").press("Enter");
+    if (where === "Board") {
       await b.locator("#lane-list").getByText(newName, { exact: true }).waitFor();
       await closeSheet(b);
-    } else {
-      await b.getByRole("button", { name: `Rename ${oldName}` }).click();
-      await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
-    }
+    } else await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
   }
   await tab(b, "Board");
   await projectMenu(b, "Lanes…");
@@ -492,14 +492,11 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     await b.getByRole("button", { name: `Delete ${name}` }).click();
     await b.getByRole("button", { name: `Delete ${name}` }).waitFor({ state: "detached" });
   }
-  const laneDialog = async (dialog) => {
-    if (dialog.type() === "prompt") await dialog.accept("Backlog");
-    else { await dialog.accept(); b.off("dialog", laneDialog); }
-  };
   await tab(b, "Board");
-  b.on("dialog", laneDialog);
   await projectMenu(b, "Lanes…");
   await laneMenu(b, "Review renamed", "Delete lane…");
+  await b.locator("#ask-field").selectOption({ label: "Backlog" });
+  await b.getByRole("button", { name: "Delete lane", exact: true }).click();
   await b.getByRole("button", { name: "Lane actions for Review renamed" }).waitFor({ state: "detached" });
   await closeSheet(b);
   await b.getByRole("button", { name: "List", exact: true }).click();
