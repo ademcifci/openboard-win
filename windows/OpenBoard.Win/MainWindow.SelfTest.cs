@@ -460,7 +460,7 @@ public sealed partial class MainWindow
     {
         var path = global::System.IO.Path.Combine(global::System.IO.Path.GetTempPath(),
             "openboard-selftest-export-" + Guid.NewGuid().ToString("N") + ".json");
-        Environment.SetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH", path);
+        DataTransferHelper.SelfTestExportPath = path;
         try
         {
             await ExportAllDataAsync();
@@ -480,7 +480,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            Environment.SetEnvironmentVariable("OPENBOARD_SELFTEST_EXPORT_PATH", null);
+            DataTransferHelper.SelfTestExportPath = null;
             try { global::System.IO.File.Delete(path); } catch { }
         }
     }
