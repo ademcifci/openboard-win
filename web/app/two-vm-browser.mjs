@@ -13,6 +13,13 @@ const proxy = createServer((socket) => {
   socket.on("error", () => target.destroy()); target.on("error", () => socket.destroy());
   socket.pipe(target).pipe(socket);
 });
+const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
+  await p.getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = p.getByRole("dialog", { name: /New task in/ });
+  await dialog.getByLabel("Title", { exact: true }).fill(title);
+  await dialog.getByLabel("Title", { exact: true }).press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+};
 let browser;
 async function signal(name) { await writeFile(resolve(name), "ready"); }
 async function waitFor(name, timeout = 120000) {
@@ -38,8 +45,7 @@ try {
   await signal("browser-ready.txt");
   await page.getByRole("button", { name: /From desktop VM/ }).waitFor({ timeout: 120000 });
   await writeFile(resolve("browser-received.txt"), String(Date.now()));
-  await page.getByLabel("Task title").fill("From browser VM");
-  await page.getByRole("button", { name: "Add task" }).click();
+  await addTask(page, "From browser VM");
   await page.getByRole("button", { name: /From browser VM/ }).waitFor();
   await writeFile(resolve("browser-sent.txt"), String(Date.now()));
   await waitFor("desktop-checked.txt");

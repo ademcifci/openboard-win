@@ -19,6 +19,13 @@ const server = phpHost
   : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", webroot], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
+const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
+  await p.getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = p.getByRole("dialog", { name: /New task in/ });
+  await dialog.getByLabel("Title", { exact: true }).fill(title);
+  await dialog.getByLabel("Title", { exact: true }).press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+};
 let browser;
 let a, b;
 function totp(base32, offsetSteps = 0) {
@@ -145,12 +152,15 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.locator("#pins").getByRole("button", { name: "Unpin Module renamed" }).click();
   await a.waitForFunction(() => !document.querySelector('#pins')?.textContent.includes('Module renamed'), null, { timeout: 30000 });
   await tab(b, "Board");
-  await b.getByLabel("Task title").fill("   ");
-  await b.getByRole("button", { name: "Add task" }).click();
-  await b.getByText("Could not create task", { exact: false }).waitFor();
-  if ((await b.getByLabel("Task title").inputValue()) !== "   ") throw new Error("Invalid input was discarded");
-  await b.getByLabel("Task title").fill("Created in browser two");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await b.getByRole("button", { name: "New task", exact: true }).click();
+  const blank = b.getByRole("dialog", { name: /New task in/ });
+  await blank.getByLabel("Title", { exact: true }).fill("   ");
+  await blank.getByLabel("Title", { exact: true }).press("Enter");
+  await blank.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+  if ((await blank.getByLabel("Title", { exact: true }).inputValue()) !== "   ") throw new Error("Invalid input was discarded");
+  await blank.getByLabel("Title", { exact: true }).fill("Created in browser two");
+  await blank.getByLabel("Title", { exact: true }).press("Enter");
+  await blank.waitFor({ state: "hidden" });
   await a.getByText("Created in browser two", { exact: false }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Kanban", exact: true }).click();
   const card = b.locator("#board").getByRole("button", { name: /Created in browser two/ });
@@ -169,40 +179,45 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByRole("button", { name: "Save task" }).click();
   const filteredCard = b.locator("#board").getByRole("button", { name: /Edited in browser two/ });
   await filteredCard.waitFor();
-  // Opens the filter menu (a disclosure) if needed and returns one of its check boxes.
+  // Opens the toolbar menu if needed and returns one of its items; the menu stays open while items are toggled.
+  const toolbar = b.getByRole("group", { name: "Filter and view tasks" });
   const filterBox = async (menu, name) => {
-    const details = b.locator("details.filter-menu").filter({ has: b.locator("summary", { hasText: new RegExp(`^${menu}`) }) });
-    if (!(await details.evaluate((element) => element.open))) await details.locator("summary").click();
-    return b.getByRole("group", { name: `Filter by ${menu.toLowerCase()}` }).getByLabel(name, { exact: true });
+    const button = toolbar.getByRole("button", { name: new RegExp(`^${menu}`) });
+    if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+    return b.getByRole("menu").getByText(name, { exact: true });
   };
-  await (await filterBox("Type", "Bug")).check();
-  await (await filterBox("Priority", "Low")).check();
+  const isOn = async (item) => (await item.getAttribute("aria-checked")) === "true";
+  const toggleOn = async (menu, name, on) => { const item = await filterBox(menu, name); if ((await isOn(item)) !== on) await item.click(); };
+  await toggleOn("Type", "Bug", true);
+  await toggleOn("Priority", "Low", true);
   await filteredCard.waitFor({ state: "hidden" });
-  await (await filterBox("Priority", "High")).check(); // Low or High: the high-priority bug shows again
+  await toggleOn("Priority", "High", true); // Low or High: the high-priority bug shows again
   await filteredCard.waitFor();
-  await b.locator("details.filter-menu summary", { hasText: "Priority (2)" }).waitFor();
-  await b.keyboard.press("Escape"); // the open menu would sit over the view buttons now that the toolbar has a Display menu
+  await toolbar.getByRole("button", { name: /^Priority \(2\)/ }).waitFor();
+  await b.keyboard.press("Escape"); // an open menu would sit over the view buttons
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor();
-  await (await filterBox("Type", "Bug")).uncheck();
-  await (await filterBox("Type", "Feature")).check();
+  await toggleOn("Type", "Bug", false);
+  await toggleOn("Type", "Feature", true);
   await b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ }).waitFor({ state: "hidden" });
   const listed = b.locator("#tasks").getByRole("button", { name: /Edited in browser two/ });
+  await b.keyboard.press("Escape");
   await b.getByRole("button", { name: "Clear filters" }).click();
   await listed.waitFor();
-  if (await (await filterBox("Type", "Feature")).isChecked()) throw new Error("Clear filters left the type filter set");
-  await (await filterBox("Labels", "Label renamed")).check();
-  await b.getByLabel("Filter by module").selectOption({ label: "Module renamed" });
+  if (await isOn(await filterBox("Type", "Feature"))) throw new Error("Clear filters left the type filter set");
+  await toggleOn("Labels", "Label renamed", true);
+  await toggleOn("Module", "Module renamed", true);
   await listed.waitFor();
-  await b.getByLabel("Hide done").check(); // its lane counts as done
+  await toggleOn("Show", "Hide done", true); // its lane counts as done
   await listed.waitFor({ state: "hidden" });
-  await b.getByLabel("Hide done").uncheck();
-  await b.getByLabel("Due within a week").check(); // it has no due date
+  await toggleOn("Show", "Hide done", false);
+  await toggleOn("Show", "Due within a week", true); // it has no due date
   await listed.waitFor({ state: "hidden" });
-  if (!(await b.getByRole("status").filter({ hasText: /^Showing \d+ of \d+ tasks\.$/ }).count())) throw new Error("Filtered count is not announced");
+  if (!(await b.getByRole("status").filter({ hasText: /^Showing \d+ of \d+ tasks · .*Labels: Label renamed · Module: Module renamed · Due within a week$/ }).count())) throw new Error("Filtered count is not announced");
+  await b.keyboard.press("Escape");
   await b.getByRole("button", { name: "Clear filters" }).click();
   await listed.waitFor();
-  if (await (await filterBox("Labels", "Label renamed")).isChecked()) throw new Error("Clear filters left the label filter set");
+  if (await isOn(await filterBox("Labels", "Label renamed"))) throw new Error("Clear filters left the label filter set");
   await b.getByRole("button", { name: "Kanban", exact: true }).click();
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
@@ -283,15 +298,14 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByText("Archived tasks", { exact: true }).click();
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
-  await b.getByLabel("Task title").fill("Deleted in browser");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await addTask(b, "Deleted in browser");
   await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ timeout: 30000 });
   b.once("dialog", (dialog) => dialog.accept());
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).press("Delete");
   await b.locator("#board").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached" });
   await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ state: "detached", timeout: 30000 });
   // New task dialog with fields and a due preset, then Copy ID and Ctrl+Enter mark done.
-  await b.getByRole("button", { name: "New task…" }).click();
+  await b.getByRole("button", { name: "New task", exact: true }).click();
   const newTask = b.getByRole("dialog", { name: /New task in/ });
   await newTask.getByLabel("Title", { exact: true }).fill("Dialog task");
   await newTask.getByLabel("Priority").selectOption("high");
@@ -306,8 +320,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await dialogCard.getByText(/^Due /).waitFor();
   const boardCard = b.locator("#board").getByRole("button", { name: /Dialog task/ });
   const dialogId = (await boardCard.textContent()).trim().split(" ")[0];
-  await b.getByLabel("Task title").fill("Blocker task");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await addTask(b, "Blocker task");
   await b.locator("#board").getByRole("button", { name: /Blocker task/ }).click();
   await b.getByLabel("Link target").fill(dialogId);
   await b.getByRole("button", { name: "Add link" }).click();
@@ -325,8 +338,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     await a.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor({ state: "detached", timeout: 30000 });
   }
   for (const title of ["Order one", "Order two"]) {
-    await b.getByLabel("Task title").fill(title);
-    await b.getByRole("button", { name: "Add task" }).click();
+    await addTask(b, title);
     await b.locator("#board").getByRole("button", { name: new RegExp(title) }).waitFor();
   }
   const orderOf = (page, container) => page.locator(container).evaluate((root) => {
@@ -374,8 +386,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.locator("#task-detail").getByRole("checkbox", { name: "Check me", checked: true }).waitFor({ timeout: 30000 });
   if (await a.locator("#task-detail").getByRole("checkbox", { name: "Second" }).isChecked()) throw new Error("The wrong checklist item was ticked");
   await a.getByRole("button", { name: "Close details" }).click();
-  await b.getByLabel("Task title").fill("Linked item");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await addTask(b, "Linked item");
   const linked = b.locator("#board").getByRole("button", { name: /Linked item/ });
   const linkedId = (await linked.textContent()).trim().split(" ")[0];
   const focusedTask = a.locator("#tasks").getByRole("button", { name: /Linked item/ });
@@ -419,8 +430,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.getByRole("button", { name: "List", exact: true }).click();
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).click({ timeout: 30000 });
   await b.locator('#board section[aria-label="Review renamed"]').getByRole("button", { name: /Linked item/ }).waitFor({ timeout: 30000 });
-  await b.getByLabel("Task title").fill("Archived ordering fixture");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await addTask(b, "Archived ordering fixture");
   await b.locator("#board").getByRole("button", { name: /Archived ordering fixture/ }).click();
   await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Archived ordering fixture/ }).waitFor();
   await b.getByRole("button", { name: "Edit task" }).click();
@@ -503,8 +513,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.context().setOffline(true);
   await b.reload();
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
-  await b.getByLabel("Task title").fill("Created offline");
-  await b.getByRole("button", { name: "Add task" }).click();
+  await addTask(b, "Created offline");
   await b.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor();
   await b.context().setOffline(false);
   await b.getByRole("button", { name: "Sync now" }).click();

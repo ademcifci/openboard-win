@@ -24,6 +24,13 @@ function totp(base32) {
   const offset = hash[hash.length - 1] & 15;
   return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
 }
+const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
+  await p.getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = p.getByRole("dialog", { name: /New task in/ });
+  await dialog.getByLabel("Title", { exact: true }).fill(title);
+  await dialog.getByLabel("Title", { exact: true }).press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+};
 let browser;
 try {
   const origin = `http://127.0.0.1:${port}`;
@@ -43,8 +50,7 @@ try {
   await a.getByRole("button", { name: "Create project" }).click();
   await a.getByRole("button", { name: "Transfer project", exact: true }).waitFor();
   for (const title of ["Keep me", "Delete me"]) {
-    await a.getByLabel("Task title").fill(title);
-    await a.getByRole("button", { name: "Add task" }).click();
+    await addTask(a, title);
     await a.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
   }
   await b.goto(origin);

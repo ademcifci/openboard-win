@@ -11,6 +11,13 @@ const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../core/
 const server = spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: "a sufficiently long setup secret" }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
+const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
+  await p.getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = p.getByRole("dialog", { name: /New task in/ });
+  await dialog.getByLabel("Title", { exact: true }).fill(title);
+  await dialog.getByLabel("Title", { exact: true }).press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+};
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 let browser;
 try {
@@ -62,7 +69,7 @@ try {
 
   const toggle = page.getByRole("button", { name: /^(Hide|Show) sidebar$/ });
   await toggle.click();
-  assert(await page.locator("#sidebar").isHidden() && await toggle.getAttribute("aria-expanded") === "false" && await toggle.textContent() === "Show sidebar", "Toggle did not hide the sidebar");
+  assert(await page.locator("#sidebar").isHidden() && await toggle.getAttribute("aria-expanded") === "false" && await toggle.getAttribute("aria-label") === "Show sidebar", "Toggle did not hide the sidebar");
   assert(await toggle.evaluate((button) => document.activeElement === button), "Focus left the toggle");
   await reload();
   assert(await page.locator("#sidebar").isHidden(), "Reload did not keep the sidebar hidden");
@@ -89,8 +96,7 @@ try {
   await page.keyboard.press("Escape");
   const titles = () => page.locator("#tasks button[data-task-id] .card-title").allTextContents();
   const add = async (title) => {
-    await page.getByLabel("Task title").fill(title);
-    await page.getByRole("button", { name: "Add task" }).click();
+    await addTask(page, title);
     await page.locator("#tasks").getByRole("button", { name: title }).waitFor();
   };
   await add("A first");
@@ -122,11 +128,10 @@ try {
   await dialog.getByLabel("List").check();
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.locator("#tasks:not([hidden])").waitFor({ state: "attached" }); // no remembered layout here, so the default applies at once
-  await page.getByLabel("Task title").fill("C top");
-  await page.getByRole("button", { name: "Add task" }).click();
+  await addTask(page, "C top");
   await page.locator("#tasks").getByRole("button", { name: "C top" }).waitFor();
   assert((await titles())[0] === "C top", `Quick add should go to the top: ${await titles()}`);
-  await page.getByRole("button", { name: "New task…" }).click();
+  await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.getByRole("dialog", { name: /New task in/ }).getByLabel("Title", { exact: true }).fill("D dialog");
   await page.getByRole("button", { name: "Create task" }).click();
   await page.locator("#tasks").getByRole("button", { name: "D dialog" }).waitFor();
@@ -165,8 +170,7 @@ try {
   await m.locator("#label-list").getByText("Urgent bits", { exact: true }).waitFor();
   await sections.getByRole("button", { name: "Board", exact: true }).click();
   for (const title of ["Alpha", "Beta", "Gamma"]) {
-    await m.getByLabel("Task title").fill(title);
-    await m.getByRole("button", { name: "Add task" }).click();
+    await addTask(m, title);
     await m.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
   }
   await m.getByRole("button", { name: "Kanban", exact: true }).click();
@@ -226,7 +230,7 @@ try {
   await m.keyboard.press("Alt+n"); // a dialog is open: ignored
   await m.keyboard.press("Escape");
   await m.getByRole("dialog", { name: /New task in/ }).waitFor({ state: "hidden" });
-  await m.getByLabel("Task title").focus();
+  await m.getByLabel("Search projects and tasks").focus();
   await m.keyboard.press("Alt+n"); // typing in a field: ignored
   assert(await m.getByRole("dialog", { name: /New task in/ }).count() === 0 || !(await m.getByRole("dialog", { name: /New task in/ }).isVisible()), "Alt+N fired while typing");
   await card("Alpha").focus();
@@ -234,10 +238,11 @@ try {
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Ctrl+Shift+L did not focus the link target"); });
 
   // Display menu: chips and the backlog lane can be hidden, and the choice survives a reload.
-  const display = m.locator("#display-scope");
-  const displayBox = (name) => display.getByRole("checkbox", { name });
+  const displayButton = m.getByRole("button", { name: /^Display/ });
+  const displayBox = (name) => m.getByRole("menu").getByRole("menuitemcheckbox", { name });
+  const openDisplay = async () => { if (await displayButton.getAttribute("aria-expanded") !== "true") await displayButton.click(); };
   await card("Alpha").getByText("High", { exact: true }).waitFor();
-  await display.getByText("Display", { exact: true }).click();
+  await openDisplay();
   assert(await displayBox("Priority").isChecked() && !(await displayBox("Module").isChecked()) && await displayBox("Backlog column (Kanban)").isChecked(), "Display defaults should match the desktop");
   await displayBox("Priority").uncheck();
   await card("Alpha").getByText("High", { exact: true }).waitFor({ state: "detached" });
@@ -246,8 +251,8 @@ try {
   await displayBox("Backlog column (Kanban)").uncheck();
   await m.locator('#board section[aria-label="Backlog"]').waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("The backlog lane should be hidden in Kanban"); });
   await m.keyboard.press("Escape");
-  assert(await m.locator("#display-scope details").evaluate((d) => !d.open), "Esc did not close the Display menu");
-  await m.getByRole("button", { name: "New task…" }).click();
+  assert(await displayButton.getAttribute("aria-expanded") === "false" && await displayButton.evaluate((b) => document.activeElement === b), "Esc did not close the Display menu and return focus to its button");
+  await m.getByRole("button", { name: "New task", exact: true }).click();
   const stash = m.getByRole("dialog", { name: /New task in/ });
   await stash.getByLabel("Title", { exact: true }).fill("Stashed");
   await stash.getByLabel("Lane").selectOption({ label: "Backlog" });
@@ -265,32 +270,54 @@ try {
   await m.locator("#tasks").getByRole("button", { name: /Alpha/ }).waitFor();
   assert(await m.locator("#tasks").getByText("High", { exact: true }).count() === 0, "Hidden priority did not survive a reload");
   await m.getByRole("button", { name: "Kanban", exact: true }).click();
-  await display.getByText("Display", { exact: true }).click();
+  await openDisplay();
   await displayBox("Backlog column (Kanban)").check();
   await m.locator('#board section[aria-label="Backlog"]').waitFor();
+
+  // App shell header: breadcrumb, shortcuts dialog (button and F1), filter status line.
+  await m.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Projects", exact: true }).waitFor();
+  await m.getByRole("button", { name: "Keyboard shortcuts" }).click();
+  const help = m.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await help.waitFor();
+  await m.keyboard.press("Escape");
+  await help.waitFor({ state: "hidden" });
+  await m.keyboard.press("F1");
+  await help.waitFor();
+  await m.keyboard.press("Escape");
+  const filterBar = m.getByRole("group", { name: "Filter and view tasks" });
+  await filterBar.getByRole("button", { name: /^Priority/ }).click();
+  await m.getByRole("menu").getByRole("menuitemcheckbox", { name: "High" }).click();
+  assert(await m.getByRole("menu").getByRole("menuitemcheckbox", { name: "High" }).getAttribute("aria-checked") === "true" && await filterBar.getByRole("button", { name: /^Priority \(1\)/ }).getAttribute("aria-expanded") === "true", "A filter item should toggle and keep its menu open");
+  await m.keyboard.press("Escape");
+  await m.locator("#filter-status").getByText(/^Showing \d+ of \d+ tasks · Priority: High$/).waitFor();
+  await m.getByRole("button", { name: "Clear filters" }).click();
+  await m.getByRole("button", { name: "Clear filters" }).waitFor({ state: "hidden" });
+  await m.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Projects", exact: true }).click();
+  await m.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+  await m.getByRole("button", { name: "Menu", exact: true }).click();
+  await m.getByRole("heading", { name: "Menu", level: 1 }).waitFor();
 
   // Item 5: Home, project tabs, at the smallest window and on a phone, in a fresh store.
   const h = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   h.on("pageerror", (e) => { throw e; });
   await h.goto(origin);
-  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
   await h.getByText("No projects yet", { exact: false }).waitFor();
   for (const name of ["P1", "P2"]) {
     await h.getByRole("button", { name: "New project…" }).click();
     await h.getByLabel("Project name").fill(name);
     await h.getByRole("button", { name: "Create project" }).click();
-    await h.getByRole("heading", { name, level: 2 }).waitFor();
+    await h.getByRole("heading", { name, level: 1 }).waitFor();
   }
   await h.getByRole("button", { name: "P1", exact: true }).click();
-  await h.getByRole("heading", { name: "P1", level: 2 }).waitFor();
-  await h.getByRole("button", { name: "New task…" }).click();
+  await h.getByRole("heading", { name: "P1", level: 1 }).waitFor();
+  await h.getByRole("button", { name: "New task", exact: true }).click();
   const due = h.getByRole("dialog", { name: /New task in/ });
   await due.getByLabel("Title", { exact: true }).fill("Due tomorrow");
   await due.getByRole("button", { name: "Tomorrow" }).click();
   await due.getByRole("button", { name: "Create task" }).click();
   await h.locator("#tasks").getByRole("button", { name: /Due tomorrow/ }).waitFor();
-  await h.getByLabel("Task title").fill("No date");
-  await h.getByRole("button", { name: "Add task" }).click();
+  await addTask(h, "No date");
   await h.locator("#tasks").getByRole("button", { name: /No date/ }).waitFor();
   await h.getByRole("button", { name: /^New task/ }).click();
   const late = h.getByRole("dialog", { name: /New task in/ });
@@ -299,7 +326,7 @@ try {
   await late.getByRole("button", { name: "Create task" }).click();
   await h.locator("#tasks").getByRole("button", { name: /Long overdue/ }).waitFor();
   await h.getByRole("button", { name: "Home", exact: true }).click();
-  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
   await h.getByRole("button", { name: /^P1\s*3 open, 0 done$/ }).waitFor();
   await h.getByRole("button", { name: /^P2\s*0 open, 0 done$/ }).waitFor();
   const dueRows = await h.locator("#home-due li").allTextContents();
@@ -307,7 +334,7 @@ try {
   assert(await h.locator('#projects [aria-current]:not([aria-current="false"])').count() === 0 && await h.locator("#home-button").getAttribute("aria-current") === "true", "A project is marked current on Home");
   assert(await h.locator("#status").textContent() === "2 projects", `Home status should only count projects: ${await h.locator("#status").textContent()}`);
   await h.reload();
-  await h.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
   await h.getByRole("button", { name: /Due tomorrow/ }).click();
   await h.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "Due tomorrow" }).waitFor();
   const tabs = h.getByRole("navigation", { name: "Project sections" });
@@ -326,10 +353,10 @@ try {
   await h.locator("#module-list").getByText("Search", { exact: true }).waitFor({ state: "visible" });
   assert(await currentTab() === "Modules", "Reload did not keep the project's tab");
   await h.getByRole("button", { name: "P2", exact: true }).click();
-  await h.getByRole("heading", { name: "P2", level: 2 }).waitFor();
+  await h.getByRole("heading", { name: "P2", level: 1 }).waitFor();
   assert(await currentTab() === "Board", "Another project should start on its own tab");
   await h.getByRole("button", { name: "P1", exact: true }).click();
-  await h.getByRole("heading", { name: "P1", level: 2 }).waitFor();
+  await h.getByRole("heading", { name: "P1", level: 1 }).waitFor();
   assert(await currentTab() === "Modules", "Switching back lost the project's tab");
   for (const [width, height] of [[800, 600], [390, 844]]) {
     await h.setViewportSize({ width, height });
@@ -408,27 +435,26 @@ try {
     await a.getByRole("button", { name: "New project…" }).click();
     await a.getByLabel("Project name").fill(name);
     await a.getByRole("button", { name: "Create project" }).click();
-    await a.getByRole("heading", { name, level: 2 }).waitFor();
+    await a.getByRole("heading", { name, level: 1 }).waitFor();
   }
   const hash = () => a.evaluate(() => location.hash);
   const hashIs = (expected, why) => a.waitForFunction((h) => location.hash === h, expected, { timeout: 5000 }).catch(async () => { throw new Error(`${why}: ${await hash()}`); });
   await hashIs("#/p/TWO/list", "The address should name the open project and view");
   await a.getByRole("button", { name: "One", exact: true }).click();
-  await a.getByRole("heading", { name: "One", level: 2 }).waitFor();
-  await a.getByLabel("Task title").fill("First");
-  await a.getByRole("button", { name: "Add task" }).click();
+  await a.getByRole("heading", { name: "One", level: 1 }).waitFor();
+  await addTask(a, "First");
   await a.locator("#tasks").getByRole("button", { name: /First/ }).click();
   await hashIs("#/t/ONE-1", "Opening a task should put it in the address");
   await a.reload();
   await a.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "First" }).waitFor({ timeout: 20000 });
   await a.getByRole("button", { name: "Two", exact: true }).click();
-  await a.getByRole("heading", { name: "Two", level: 2 }).waitFor();
+  await a.getByRole("heading", { name: "Two", level: 1 }).waitFor();
   await hashIs("#/p/TWO/list", "Switching project should change the address");
   await a.goBack();
   await a.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: "First" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("Back did not return to the task"); });
   await a.evaluate(() => { location.hash = "#/p/NOPE"; });
   await a.locator("#status").getByText("No project NOPE").waitFor({ timeout: 5000 });
-  await a.getByRole("heading", { name: "Home", level: 2 }).waitFor();
+  await a.getByRole("heading", { name: "Home", level: 1 }).waitFor();
   await hashIs("#/", "An unknown project should show Home");
   await a.evaluate(() => { location.hash = "#/p/two/modules"; });
   await a.locator("#project-tabs").locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 });
@@ -444,7 +470,7 @@ try {
   await o.getByRole("button", { name: "New project…" }).click();
   await o.getByLabel("Project name").fill("Ov");
   await o.getByRole("button", { name: "Create project" }).click();
-  await o.getByRole("heading", { name: "Ov", level: 2 }).waitFor();
+  await o.getByRole("heading", { name: "Ov", level: 1 }).waitFor();
   const sectionTabs = o.getByRole("navigation", { name: "Project sections" });
   assert((await sectionTabs.getByRole("button").allTextContents()).join() === "Overview,Board,Modules,Labels", "The tabs should be Overview, Board, Modules, Labels");
   assert(await sectionTabs.locator('[aria-current="page"]').textContent() === "Board", "A new project should open on Board");
@@ -490,12 +516,12 @@ try {
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Overview" }).waitFor({ timeout: 10000 }).catch(() => { throw new Error("Reload did not keep the Overview tab"); });
   await overview.getByRole("button", { name: /^Bug fix/ }).click();
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Board" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A label row should open the Board"); });
-  await o.locator("details.filter-menu summary", { hasText: "Labels (1)" }).waitFor();
+  await o.getByRole("group", { name: "Filter and view tasks" }).getByRole("button", { name: /^Labels \(1\)/ }).waitFor();
   await o.locator("#tasks").getByRole("button", { name: /Moving one/ }).waitFor();
   assert(await o.locator("#tasks").getByRole("button", { name: /Late one/ }).count() === 0, "The label filter should hide the other tasks");
   await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
   await overview.getByRole("button", { name: /^Search/ }).click();
-  await o.waitForFunction(() => [...document.querySelectorAll("#filter-scope select")].some((select) => select.selectedOptions[0]?.textContent === "Search"), null, { timeout: 5000 })
+  await o.getByRole("group", { name: "Filter and view tasks" }).getByRole("button", { name: /^Module \(1\)/ }).waitFor({ timeout: 5000 })
     .catch(() => { throw new Error("A module row should set the module filter"); });
   // Search finds modules and opens them on the Modules tab.
   await o.getByLabel("Search projects and tasks").fill("Search");
@@ -520,7 +546,7 @@ try {
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A sidebar module should open the Modules tab"); });
   await o.waitForFunction(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search"), null, { timeout: 5000 });
   await parts.getByRole("button", { name: "Bug fix", exact: true }).click();
-  await o.locator("details.filter-menu summary", { hasText: "Labels (1)" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A sidebar label should filter the board by it"); });
+  await o.getByRole("group", { name: "Filter and view tasks" }).getByRole("button", { name: /^Labels \(1\)/ }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A sidebar label should filter the board by it"); });
   await o.reload();
   await parts.getByRole("button", { name: "Bug fix", exact: true }).waitFor({ timeout: 10000 }).catch(() => { throw new Error("The sidebar setting did not survive reload"); });
   await sectionTabs.getByRole("button", { name: "Overview", exact: true }).click();
@@ -573,9 +599,9 @@ try {
   await f.getByLabel("Project name").fill("Focus");
   await f.getByRole("button", { name: "Create project" }).click();
   await f.getByRole("button", { name: "Focus", exact: true }).waitFor();
-  const quick = async (title) => { await f.getByLabel("Task title").fill(title); await f.getByRole("button", { name: "Add task" }).click(); await f.locator("button[data-task-id]").filter({ hasText: title }).waitFor(); };
+  const quick = async (title) => { await addTask(f, title); await f.locator("button[data-task-id]").filter({ hasText: title }).waitFor(); };
   for (const title of ["Row A", "Row B", "Row C", "Row D"]) await quick(title);
-  assert(await f.evaluate(() => document.activeElement?.id === "task-title"), "Quick add should leave focus in its text box");
+  assert(await f.evaluate(() => document.activeElement?.matches("#tasks button[data-task-id]")), "Creating a task should focus its card");
   await f.getByRole("button", { name: "Kanban", exact: true }).click();
   const fcard = (title) => f.locator("#board button[data-task-id]").filter({ hasText: title });
   const fmenu = f.getByRole("menu");
@@ -595,7 +621,7 @@ try {
   await focusIs("Item 2", "Mark done from the menu should focus the next card");
   await fchoose("Item 2", "Archive");
   await focusIs("Item 3", "Archive from the menu should focus the next card");
-  await f.getByRole("button", { name: "New task…" }).click();
+  await f.getByRole("button", { name: "New task", exact: true }).click();
   await f.getByRole("dialog", { name: /New task in/ }).getByLabel("Title").fill("Added");
   await f.getByRole("button", { name: "Create task" }).click();
   await focusIs("Added", "New task should focus the new card");
@@ -604,12 +630,12 @@ try {
   await focusIs("Item 2", "Restore should focus the restored card");
   await fcard("Item 3").locator("xpath=..").getByRole("button", { name: /^Task actions for/ }).click();
   await fmenu.waitFor();
-  await f.evaluate(() => { document.querySelector("main").style.paddingBottom = "2000px"; }); // make the page scrollable at any height
-  await f.evaluate(() => scrollBy(0, 150));
+  await f.evaluate(() => { document.querySelector(".content").style.paddingBottom = "2000px"; }); // make the content scrollable at any height
+  await f.evaluate(() => document.querySelector(".content").scrollBy(0, 150));
   await fmenu.waitFor({ state: "hidden", timeout: 5000 }).catch(() => { throw new Error("Scrolling should close the card menu"); });
   // List: a row that stays in the list after Mark done keeps focus.
   await f.getByRole("button", { name: "List", exact: true }).click();
-  await f.evaluate(() => scrollTo(0, 0));
+  await f.evaluate(() => document.querySelector(".content").scrollTo(0, 0));
   const row = f.locator("#tasks li").filter({ hasText: "Item 3" });
   await row.getByRole("button", { name: /^Task actions for/ }).click();
   await fmenu.getByRole("menuitem", { name: "Mark done", exact: true }).click();
@@ -639,7 +665,7 @@ try {
     const lane = () => f.evaluate(() => document.activeElement?.closest("section")?.dataset.laneId);
     const inside = () => f.evaluate((h) => !!document.activeElement?.closest(h), host);
     await stops().first().waitFor({ timeout: 5000 });
-    await f.getByRole("button", { name: "New task…" }).focus();
+    await f.getByRole("button", { name: "New task", exact: true }).focus();
     await f.keyboard.press("Tab");
     assert(await inside() && await f.evaluate(() => document.activeElement.matches("button[data-task-id]")) && await stops().count() === 1, `${layout}: Tab from the control before should land on the one card stop: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))} stops ${await stops().count()}`);
     await f.keyboard.press("Tab");
@@ -677,7 +703,7 @@ try {
   await dw.getByRole("button", { name: "New project…" }).click();
   await dw.getByLabel("Project name").fill("Window");
   await dw.getByRole("button", { name: "Create project" }).click();
-  await dw.getByRole("heading", { name: "Window", level: 2 }).waitFor();
+  await dw.getByRole("heading", { name: "Window", level: 1 }).waitFor();
   await dw.getByRole("button", { name: /^New task/ }).click();
   const dwDialog = dw.getByRole("dialog", { name: /New task in/ });
   await dwDialog.getByLabel("Title", { exact: true }).fill("Old news");
@@ -685,7 +711,7 @@ try {
   await dwDialog.getByRole("button", { name: "Create task" }).click();
   const oldNews = dw.locator("#tasks").getByRole("button", { name: /Old news/ });
   await oldNews.waitFor();
-  const chooseWindow = async (name) => { await dw.locator("details.display summary").click(); await dw.getByRole("radio", { name }).check(); await dw.locator("details.display summary").click(); };
+  const chooseWindow = async (name) => { await dw.getByRole("button", { name: /^Display/ }).click(); await dw.getByRole("menuitemradio", { name }).click(); await dw.keyboard.press("Escape"); };
   await dw.clock.setFixedTime(Date.now() + 8 * 864e5);
   await chooseWindow("Last 30 days");
   assert(await oldNews.count() === 1, "A task done 8 days ago should show under Last 30 days");
@@ -709,7 +735,7 @@ try {
     await hc.getByRole("button", { name: "New project…" }).click();
     await hc.getByLabel("Project name").fill("Contrast");
     await hc.getByRole("button", { name: "Create project" }).click();
-    await hc.getByRole("heading", { name: "Contrast", level: 2 }).waitFor();
+    await hc.getByRole("heading", { name: "Contrast", level: 1 }).waitFor();
     await hc.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: "Labels", exact: true }).click();
     await hc.getByLabel("Label name").fill("Urgent fix");
     await hc.getByRole("button", { name: "Add label" }).click();

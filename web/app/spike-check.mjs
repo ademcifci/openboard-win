@@ -2,6 +2,14 @@
 import { spawn, spawnSync } from "node:child_process";
 import { chromium, firefox } from "playwright";
 
+// New task dialog; Enter in its title creates the task
+const addTask = async (p, title) => {
+  await p.getByRole("button", { name: "New task", exact: true }).click();
+  const field = p.getByRole("dialog", { name: /New task in/ }).getByLabel("Title", { exact: true });
+  await field.fill(title);
+  await field.press("Enter");
+  await p.getByRole("dialog").waitFor({ state: "hidden" });
+};
 const server = spawn("npx", ["vite", "preview", "--host", "127.0.0.1", "--port", "4173", "--strictPort"], { shell: true, stdio: "ignore" });
 // Wait until the preview server answers (npx can take several seconds to start on Windows).
 for (let tries = 0; ; tries++) {
@@ -20,15 +28,14 @@ for (const [name, type, opts] of targets) {
     await page.getByRole("button", { name: "New project…" }).click();
     await page.getByLabel("Project name").fill(pn);
     await page.getByRole("button", { name: "Create project" }).click();
-    await page.getByRole("listitem").filter({ hasText: pn }).waitFor();
+    await page.locator("#projects li").filter({ hasText: pn }).waitFor();
     for (const t of ["one", "two"]) {
-      await page.getByLabel("Task title").fill(t);
-      await page.getByRole("button", { name: "Add task" }).click();
-      await page.getByRole("listitem").filter({ hasText: t }).waitFor();
+      await addTask(page, t);
+      await page.locator("#tasks li").filter({ hasText: t }).waitFor();
     }
     const t0 = Date.now();
     await page.reload();
-    await page.getByRole("listitem").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
+    await page.locator("#tasks li").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
     const reloadMs = Date.now() - t0;
     const first = await page.locator("#status").getAttribute("data-first-list");
     await page.locator("summary", { hasText: "Export" }).click();
