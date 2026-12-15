@@ -281,9 +281,13 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 :is(#task-detail, #new-task-dialog, #new-project-dialog, #ask-dialog) .label-picks label { flex-direction: row; align-items: center; gap: 6px; width: auto; min-height: 28px; font-weight: 400; font-size: 14px; }
 :is(#task-detail, #new-task-dialog, #new-project-dialog, #ask-dialog) .edit-form [role="alert"]:empty { display: none; }
 #task-detail h3 { font-size: 14px; margin-top: 4px; }
-#task-detail dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; row-gap: 6px; font-size: 13px; }
+#task-detail dl { margin: 0; display: grid; grid-template-columns: 96px 1fr; align-items: center; row-gap: 8px; font-size: 13px; }
 #task-detail dt { color: var(--muted); }
-#task-detail dd { margin: 0; }
+#task-detail dt:has(+ dd #pick-due) { align-self: start; padding-top: 7px; } /* the label sits by the date field, not mid-way down its presets */
+#task-detail dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#task-detail dd .presets { gap: 4px; }
+#task-detail dd :is(select, input[type="date"]) { min-width: 0; width: 100%; max-width: 240px; }
+#task-detail .menu-button { max-width: 100%; height: auto; min-height: 28px; text-align: left; }
 :is(#task-detail, #new-task-dialog, #new-project-dialog, #ask-dialog) form { align-items: flex-start; }
 :is(#task-detail, #new-task-dialog, #new-project-dialog, #ask-dialog) form label { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 13px; }
 :is(#task-detail, #new-task-dialog, #new-project-dialog, #ask-dialog) .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }

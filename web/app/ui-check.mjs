@@ -891,6 +891,91 @@ try {
   await rn.getByRole("button", { name: "Cancel edit" }).click();
   await rn.close();
 
+  // Task panel pickers: Lane, Priority, Type, Due (field and presets), Labels (menu button) and Module save on change and keep focus.
+  const pk = await (await browser.newContext()).newPage();
+  pk.on("pageerror", (e) => { throw e; });
+  await pk.goto(origin);
+  await pk.getByRole("button", { name: "New project…" }).click();
+  await pk.getByLabel("Project name").fill("Pickers");
+  await pk.getByRole("button", { name: "Create project" }).click();
+  await pk.getByRole("heading", { name: "Pickers", level: 1 }).waitFor();
+  const pkTabs = pk.getByRole("navigation", { name: "Project sections" });
+  await pkTabs.getByRole("button", { name: "Labels" }).click();
+  for (const name of ["Bug", "Polish"]) { await pk.getByLabel("Label name").fill(name); await pk.getByRole("button", { name: "Add label" }).click(); await pk.getByRole("button", { name: `Rename ${name}` }).waitFor(); }
+  await pkTabs.getByRole("button", { name: "Modules" }).click();
+  await pk.getByLabel("Module name").fill("Core");
+  await pk.getByRole("button", { name: "Add module" }).click();
+  await pk.getByRole("button", { name: "Rename Core" }).waitFor();
+  await pkTabs.getByRole("button", { name: "Board", exact: true }).click();
+  await addTask(pk, "Pick me");
+  await pk.locator("#tasks").getByRole("button", { name: /Pick me/ }).click();
+  await pk.waitForFunction(() => document.activeElement?.id === "task-heading", null, { timeout: 5000 });
+  const pickPanel = pk.locator("#task-detail");
+  const panelStatus = pickPanel.locator("p[role=status]"), panelAlert = pickPanel.locator("p[role=alert]");
+  const pickStays = (id, why) => pk.waitForFunction((i) => document.activeElement?.id === i, id, { timeout: 5000 }).catch(async () => { throw new Error(`${why}: focus is on ${await pk.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
+  const pickChoose = async (label, option) => { const select = pickPanel.getByLabel(label, { exact: true }); await select.focus(); await select.selectOption(option); }; // selectOption alone does not focus
+  const pickSaved = (text) => panelStatus.getByText(text, { exact: false }).waitFor({ timeout: 5000 }).catch(async () => { throw new Error(`Expected "${text}" in the pickPanel status, got "${await panelStatus.textContent()}" / "${await panelAlert.textContent()}"`); });
+  for (const label of ["Lane", "Priority", "Type", "Due", "Module"]) await pickPanel.getByLabel(label, { exact: true }).waitFor();
+  assert(await pickPanel.getByRole("button", { name: /^Labels/ }).getAttribute("aria-haspopup") === "menu" && await pickPanel.getByRole("combobox").count() === 4, "The pickPanel should have four selects and a Labels menu button");
+  await pickChoose("Priority", "high");
+  await pickSaved("Priority set to High"); await pickStays("pick-priority", "Priority");
+  assert(await pk.locator("#tasks .task-row", { hasText: "Pick me" }).getByText("High", { exact: true }).count() === 1, "The row should show the pickSaved priority");
+  await pickChoose("Type", "bug");
+  await pickSaved("Type set to Bug"); await pickStays("pick-type", "Type");
+  await pickChoose("Module", { label: "Core" });
+  await pickSaved("Module set to Core"); await pickStays("pick-module", "Module");
+  await pickChoose("Lane", { label: "In Progress" });
+  await pickSaved("Lane set to In Progress"); await pickStays("pick-lane", "Lane");
+  await pk.locator('#tasks h2[aria-label="In Progress, 1 task"]').waitFor({ timeout: 5000 });
+  // Arrow keys on a closed select change it at once; two quick presses must both save without a conflict.
+  await pickPanel.getByLabel("Priority", { exact: true }).focus();
+  await pk.keyboard.press("ArrowDown"); await pk.keyboard.press("ArrowDown");
+  await pk.waitForFunction(() => document.getElementById("pick-priority").value === "urgent" || document.getElementById("pick-priority").value === "medium", null, { timeout: 5000 });
+  await pk.waitForTimeout(500);
+  assert(await panelAlert.textContent() === "" && await pk.evaluate(() => document.activeElement?.id) === "pick-priority", `Quick arrow presses should save without an error: ${await panelAlert.textContent()}`);
+  // Due: presets save at once, a typed date saves when focus leaves the field, "No due date" clears.
+  await pickPanel.getByRole("group", { name: "Due date presets" }).getByRole("button", { name: "Tomorrow" }).click();
+  await pickSaved("Due date set to");
+  const pickDue = pickPanel.getByLabel("Due", { exact: true });
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(await pickDue.inputValue()), "The Tomorrow preset should fill the date");
+  await pickDue.fill("2031-05-06"); await pickDue.press("Tab");
+  await pickSaved("6 May 2031");
+  await pickPanel.getByRole("button", { name: "No due date" }).click();
+  await pickSaved("Due date cleared");
+  assert(await pickDue.inputValue() === "", "No due date should clear the field");
+  // Labels: a menu button with checkbox items; the menu pickStays open between toggles and Escape returns to the button.
+  const labelsButton = pickPanel.getByRole("button", { name: /^Labels/ });
+  await labelsButton.focus(); await pk.keyboard.press("Enter");
+  const labelsMenu = pk.getByRole("menu", { name: /^Labels for/ });
+  await labelsMenu.waitFor();
+  assert(await labelsButton.getAttribute("aria-expanded") === "true" && await pk.evaluate(() => document.activeElement?.getAttribute("role") === "menuitemcheckbox" && document.activeElement.textContent === "Bug"), "Enter on Labels should open the menu with focus on the first item");
+  await pk.keyboard.press("Space");
+  await pickSaved("Added label Bug");
+  assert(await labelsMenu.isVisible() && await labelsMenu.getByRole("menuitemcheckbox", { name: "Bug" }).getAttribute("aria-checked") === "true", "The menu should stay open with Bug checked");
+  await pk.keyboard.press("ArrowDown"); await pk.keyboard.press("Space");
+  await pickSaved("Added label Polish");
+  assert(await panelAlert.textContent() === "", `Two label toggles in a row should not conflict: ${await panelAlert.textContent()}`);
+  await pk.keyboard.press("Escape");
+  await labelsMenu.waitFor({ state: "hidden" });
+  await pickStays("pick-labels", "Escape in the labels menu");
+  assert((await labelsButton.textContent()).includes("Bug") && (await labelsButton.textContent()).includes("Polish"), "The Labels button should list the chosen labels");
+  await pk.reload();
+  await pk.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
+  await pk.locator("#tasks").getByRole("button", { name: /Pick me/ }).click();
+  assert(await pickPanel.getByLabel("Priority", { exact: true }).inputValue() !== "none" && await pickPanel.getByLabel("Type", { exact: true }).inputValue() === "bug" && await pickPanel.getByLabel("Lane", { exact: true }).locator("option:checked").textContent() === "In Progress"
+    && await pickPanel.getByLabel("Module", { exact: true }).locator("option:checked").textContent() === "Core" && (await pickPanel.getByRole("button", { name: /^Labels/ }).textContent()).includes("Polish"), "Picker values should survive a reload");
+  // At 800 px the pickPanel is the modal drawer: the same pickers work inside it.
+  await pk.setViewportSize({ width: 800, height: 600 });
+  await pk.waitForFunction(() => document.getElementById("task-detail").getAttribute("aria-modal") === "true", null, { timeout: 5000 });
+  await pickChoose("Type", "feature");
+  await pickSaved("Type set to Feature"); await pickStays("pick-type", "Type in the drawer");
+  await labelsButton.click();
+  await labelsMenu.waitFor();
+  assert(await labelsMenu.evaluate((m) => document.getElementById("task-detail").contains(m)), "The labels menu should sit inside the modal drawer");
+  await pk.keyboard.press("Escape");
+  await pickStays("pick-labels", "Escape in the drawer's labels menu");
+  await pk.close();
+
   // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.
   const sb = await (await browser.newContext({ viewport: { width: 800, height: 600 }, acceptDownloads: true })).newPage();
   sb.on("pageerror", (e) => { throw e; });

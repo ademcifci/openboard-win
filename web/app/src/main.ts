@@ -80,6 +80,8 @@ let selectedTask = "";
 let focusPanel: { from: Element | null } | undefined;
 const askPanelFocus = () => { focusPanel = { from: document.activeElement }; };
 let draggedTask: Task | undefined;
+let pickQueue: Promise<void> = Promise.resolve(), dueTimer = 0;
+let panelNote = { id: "", text: "", error: "" }; // the panel's last save result, shown only for its task
 let editing = false;
 let linkTarget = "";
 let linkKind = "blocks";
@@ -106,7 +108,7 @@ const isoDay = (days: number) => {
 // The desktop's due-date presets, as buttons that fill a date field.
 const duePresets = (field: () => HTMLInputElement | null | undefined) => html`<span class="presets" role="group" aria-label="Due date presets">${
   ([["Today", 0], ["Tomorrow", 1], ["In a week", 7], ["In two weeks", 14], ["No due date", -1]] as const).map(([text, days]) =>
-    html`<button type="button" class="small" @click=${() => { const input = field(); if (input) input.value = days < 0 ? "" : isoDay(days); }}>${text}</button>`)}</span>`;
+    html`<button type="button" class="small" @click=${() => { const input = field(); if (input) { input.value = days < 0 ? "" : isoDay(days); input.dispatchEvent(new Event("change", { bubbles: true })); } }}>${text}</button>`)}</span>`;
 // The desktop's colour tokens (ProjectTheme.TokenColors); unknown tokens fall back to indigo, as there.
 const tokens: Record<string, string> = { indigo: "#6366f1", blue: "#3b82f6", teal: "#14b8a6", green: "#22c55e", yellow: "#eab308",
   orange: "#f97316", red: "#ef4444", pink: "#ec4899", purple: "#a855f7", gray: "#6b7280" };
@@ -967,6 +969,33 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not reorder task: ${(error as Error).message}`; }
   };
+  // The panel's pickers save on change through the same conflict-checked call as Edit task. Saves run one after another, each against the task as the last save left it.
+  let base = task as Task;
+  const pick = (shown: Task, changes: Record<string, unknown>, text: string) => { pickQueue = pickQueue.then(async () => {
+    if (!current || editing) return;
+    try {
+      await call("agent_update_task", { project_id: current.id, task_uuid: shown.id, expected: base, changes: { id: `${current.key}-${shown.number}`, ...changes } });
+      base = (await call("tasks", { project_id: current.id }) as Task[]).find((item) => item.id === shown.id) ?? base;
+      panelNote = { id: shown.id, text: `${text}.`, error: "" };
+      await refresh(); void syncNow();
+    } catch (error) { panelNote = { id: shown.id, text: "", error: `Could not update task: ${(error as Error).message}` }; await refresh(); } // refresh puts the pickers back to what is stored
+  }); };
+  // A typed date can pass through valid values on the way (year 0002 while typing 2026), so typing waits for a pause; leaving the field, a preset or the calendar saves at once.
+  const dueChanged = (shown: Task, event: Event, leaving = false) => {
+    const input = event.target as HTMLInputElement;
+    clearTimeout(dueTimer);
+    if (input.validity.badInput || input.value === (base.due_date ?? "")) return; // half-typed, or nothing new
+    const save = () => pick(shown, { due: input.value }, input.value ? `Due date set to ${dueText(input.value)}` : "Due date cleared");
+    if (leaving || !event.isTrusted || document.activeElement !== input) save(); else dueTimer = window.setTimeout(save, 800);
+  };
+  const openLabels = (shown: Task, button: HTMLButtonElement) => {
+    const chosen = new Set(shown.label_ids);
+    openToolbarMenu(button, `Labels for ${current?.key}-${shown.number}`, () => labels.map((label) => checkItem(label.name, chosen.has(label.id), () => {
+      const on = chosen.has(label.id);
+      if (on) chosen.delete(label.id); else chosen.add(label.id);
+      pick(shown, { labels: labels.filter((item) => chosen.has(item.id)).map((item) => item.name) }, `${on ? "Removed" : "Added"} label ${label.name}`);
+    })));
+  };
   // The details panel's "More" menu: the card menu's commands that are not inline here. Focus falls back to the board when the task leaves it.
   const boardFocus = () => $(view === "list" ? "tasks" : "board").querySelector<HTMLElement>("button[data-task-id]") ?? $("new-task");
   const openMore = (button: HTMLButtonElement) => {
@@ -987,14 +1016,25 @@ async function refresh() {
       <button type="button" class="icon" aria-label="Close details" @click=${() => { void closeDetails(task.id); }}><span aria-hidden="true">✕</span></button>
     </div>
     <h2 id="task-heading" tabindex="-1">${task.title}</h2>
-    <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
-    <dt>Priority</dt><dd>${task.priority === "none" ? "None" : html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>`}</dd>
-    <dt>Type</dt><dd>${capital(task.kind)}</dd>
-    <dt>Due</dt><dd>${task.due_date ? dueText(task.due_date) : "None"}</dd>
-    <dt>Labels</dt><dd>${labels.some((label) => task.label_ids.includes(label.id)) ? html`<span class="chips">${labels.filter((label) => task.label_ids.includes(label.id)).map((label) =>
-      html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}</span>` : "None"}</dd>
-    <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd>
+    <dl>
+    <dt><label for="pick-lane">Lane</label></dt><dd><select id="pick-lane" @change=${(event: Event) => { const lane = lanes.find((item) => item.id === (event.target as HTMLSelectElement).value); if (lane) pick(task, { status: lane.name }, `Lane set to ${lane.name}`); }}>
+      ${lanes.map((lane) => html`<option value=${lane.id} .selected=${live(lane.id === task.lane_id)}>${lane.name}</option>`)}</select></dd>
+    <dt><label for="pick-priority">Priority</label></dt><dd><select id="pick-priority" @change=${(event: Event) => { const value = (event.target as HTMLSelectElement).value; pick(task, { priority: value }, `Priority set to ${capital(value)}`); }}>
+      ${priorities.map((value) => html`<option value=${value} .selected=${live(value === task.priority)}>${capital(value)}</option>`)}</select></dd>
+    <dt><label for="pick-type">Type</label></dt><dd><select id="pick-type" @change=${(event: Event) => { const value = (event.target as HTMLSelectElement).value; pick(task, { type: value }, `Type set to ${capital(value)}`); }}>
+      ${kinds.map((value) => html`<option value=${value} .selected=${live(value === task.kind)}>${capital(value)}</option>`)}</select></dd>
+    <dt><label for="pick-due">Due</label></dt><dd><input id="pick-due" type="date" .value=${live(task.due_date ?? "")} @change=${(event: Event) => dueChanged(task, event)} @focusout=${(event: Event) => dueChanged(task, event, true)}>
+      ${duePresets(() => $<HTMLInputElement>("pick-due"))}</dd>
+    <dt id="pick-labels-label">Labels</dt><dd>${labels.length ? html`<button type="button" id="pick-labels" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" aria-labelledby="pick-labels-label pick-labels"
+        @click=${(event: Event) => openLabels(task, event.currentTarget as HTMLButtonElement)}
+        @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLabels(task, event.currentTarget as HTMLButtonElement); } }}>${labels.some((label) => task.label_ids.includes(label.id))
+          ? html`<span class="chips">${labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}</span>` : "None"} <span aria-hidden="true">▾</span></button>`
+        : html`<span class="muted">No labels in this project.</span>`}</dd>
+    <dt><label for="pick-module">Module</label></dt><dd><select id="pick-module" @change=${(event: Event) => { const module = modules.find((item) => item.id === (event.target as HTMLSelectElement).value); pick(task, { module: module?.name ?? "" }, module ? `Module set to ${module.name}` : "Module cleared"); }}>
+      <option value="">None</option>${modules.map((module) => html`<option value=${module.id} .selected=${live(module.id === task.module_id)}>${module.name}</option>`)}</select></dd>
     </dl>
+    <p class="autosave-status muted small" role="status">${panelNote.id === task.id ? panelNote.text : ""}</p>
+    <p class="small" role="alert">${panelNote.id === task.id ? panelNote.error : ""}</p>
     <section class="detail-section"><h3 id="notes-heading">Notes</h3>${notesView(task, current!)}</section>
     <details id="task-links" class="detail-section" ?open=${links.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {

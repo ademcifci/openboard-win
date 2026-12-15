@@ -272,7 +272,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).waitFor({ state: "hidden", timeout: 30000 });
   await a.getByRole("heading", { name: /Edited in browser two/ }).waitFor();
   await a.locator("#task-detail").getByText("Label renamed", { exact: true }).waitFor();
-  await a.locator("#task-detail").getByText("Module renamed", { exact: true }).waitFor();
+  await a.locator("#task-detail").getByLabel("Module", { exact: true }).locator("option:checked").getByText("Module renamed", { exact: true }).waitFor({ state: "attached" });
   await a.locator("#task-history").getByText("Created in browser two", { exact: false }).waitFor();
   await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
   await projectMenu(a, "Edit project…");
