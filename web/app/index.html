@@ -91,7 +91,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     </div>
   </main>
 
-  <div id="task-detail" role="complementary" aria-label="Task details" hidden></div>
+  <div id="task-detail" role="complementary" aria-label="Task details" aria-labelledby="task-heading" hidden></div>
 </div>
 <div id="settings-parts" hidden>
   <section id="sync-section">
@@ -130,24 +130,22 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>
 <dialog id="project-edit-dialog" class="sheet" aria-labelledby="project-edit-heading">
-  <h2 id="project-edit-heading" tabindex="-1">Edit project</h2>
+  <div id="project-edit-head"></div>
   <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
 </dialog>
 <dialog id="lanes-dialog" class="sheet" aria-labelledby="lanes-heading">
-  <h2 id="lanes-heading" tabindex="-1">Lanes</h2>
+  <div id="lanes-head"></div>
   <p id="lane-status" role="status" class="small"></p>
   <ul id="lane-list" class="plain rows"></ul>
   <form id="lane-form"><label>Lane name <input name="name" required></label>
     <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
     <button>Add lane</button></form>
-  <div class="detail-actions"><button type="button" class="primary" data-close>Close</button></div>
 </dialog>
 <dialog id="ask-dialog" class="sheet" aria-labelledby="ask-heading"></dialog>
 <dialog id="archived-dialog" class="sheet" aria-labelledby="archived-heading">
-  <h2 id="archived-heading" tabindex="-1">Archived tasks</h2>
+  <div id="archived-head"></div>
   <p id="archived-status" role="status" class="small"></p>
   <ul id="archived-tasks" class="plain rows"></ul>
-  <div class="detail-actions"><button type="button" class="primary" id="archived-close" data-close>Close</button></div>
 </dialog>
 <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>

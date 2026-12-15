@@ -701,7 +701,7 @@ async function refresh() {
       });
     };
     render(html`<form class="edit-form" @submit=${submit}>
-      <h2 id="new-task-heading">New task in ${project.name}</h2>
+      ${dialogHead("new-task-heading", html`New task in ${project.name}`, dialog)}
       <label>Title <input name="title" required autofocus></label>
       ${notesField("notes-new", "")}
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name}>${lane.name}</option>`)}</select></label>
@@ -760,8 +760,9 @@ async function refresh() {
   projectMenu.hidden = atHome;
   projectMenu.onclick = () => openProjectMore(projectMenu);
   projectMenu.onkeydown = (event) => { if (event.key === "ArrowDown") { event.preventDefault(); openProjectMore(projectMenu); } };
-  $("lanes-heading").textContent = `Lanes in ${current?.name ?? ""}`;
-  $("archived-heading").textContent = `Archived tasks in ${current?.name ?? ""}`;
+  render(dialogHead("lanes-heading", `Lanes in ${current?.name ?? ""}`, $<HTMLDialogElement>("lanes-dialog"), true), $("lanes-head"));
+  render(dialogHead("archived-heading", `Archived tasks in ${current?.name ?? ""}`, $<HTMLDialogElement>("archived-dialog"), true), $("archived-head"));
+  render(dialogHead("project-edit-heading", "Edit project", editDialog, true), $("project-edit-head"));
   const projectDraft = current && projectEdits.get(current.id);
   if (editDialog.open && !projectDraft) editDialog.close(); // the project went away (archived or deleted elsewhere)
   render(!current || !projectDraft ? null : html`<form @submit=${async (event: SubmitEvent) => {
@@ -917,7 +918,7 @@ async function refresh() {
     }
   }
   render(archived.length ? archived.map((task) => html`<li><span class="row-name">${current?.key}-${task.number} ${task.title}</span>
-    <button type="button" @click=${async () => { await setArchive(task, true); $("archived-status").textContent = `${task.title} restored.`; focusIfLost(() => $("archived-tasks").querySelector("button") ?? $("archived-close")); }} aria-label=${`Restore ${task.title}`}>Restore</button></li>`)
+    <button type="button" @click=${async () => { await setArchive(task, true); $("archived-status").textContent = `${task.title} restored.`; focusIfLost(() => $("archived-tasks").querySelector("button") ?? $("archived-heading")); }} aria-label=${`Restore ${task.title}`}>Restore</button></li>`)
     : html`<li class="muted small">No archived tasks.</li>`, $("archived-tasks"));
   $("tasks").hidden = view !== "list";
   $("board").hidden = view !== "board";
@@ -1013,7 +1014,7 @@ async function refresh() {
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<div class="detail-head">
       <p class="muted small">${current?.key}-${task.number} · ${capital(task.kind)}</p>
-      <button type="button" class="icon" aria-label="Close details" @click=${() => { void closeDetails(task.id); }}><span aria-hidden="true">✕</span></button>
+      ${closeButton(() => { void closeDetails(task.id); })}
     </div>
     <h2 id="task-heading" tabindex="-1">${task.title}</h2>
     <dl>
@@ -1035,7 +1036,9 @@ async function refresh() {
     </dl>
     <p class="autosave-status muted small" role="status">${panelNote.id === task.id ? panelNote.text : ""}</p>
     <p class="small" role="alert">${panelNote.id === task.id ? panelNote.error : ""}</p>
-    <section class="detail-section"><h3 id="notes-heading">Notes</h3>${notesView(task, current!)}</section>
+    <section class="detail-section"><div class="notes-head"><h3 id="notes-heading">Notes</h3>${notesEdit?.id === task.id ? null
+      : html`<button type="button" id="edit-notes" class="small" @click=${() => { void startNotes(task, current!); }}>${task.notes ? "Edit notes" : "Add notes"}</button>`}</div>
+      ${notesEdit?.id === task.id ? notesEditor(notesEdit) : notesView(task, current!)}</section>
     <details id="task-links" class="detail-section" ?open=${links.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
@@ -1126,7 +1129,9 @@ function notesView(task: Task, project: Project) {
   const focused = old.indexOf(document.activeElement as HTMLInputElement);
   const node = document.createElement("div");
   node.className = "notes";
-  if (task.notes) node.innerHTML = notesHtml(task.notes); else node.textContent = "No notes";
+  if (task.notes) node.innerHTML = notesHtml(task.notes);
+  // Clicking the text (not a link, button or box, and not a text selection) edits it, like the desktop's notes.
+  node.onclick = (event) => { if (!(event.target as Element).closest("a, button, input") && !getSelection()?.toString()) void startNotes(task, project); };
   // As on the desktop: no remote images (show the alt text), and only http(s) links, opened in a new tab.
   node.querySelectorAll("img").forEach((image) => image.replaceWith(image.alt));
   node.querySelectorAll("a").forEach((link) => {
@@ -1181,6 +1186,66 @@ function notesView(task: Task, project: Project) {
   return node;
 }
 
+// The panel's Notes section is the editor, like the desktop's LiveMarkdownNotesControl: rendered Markdown until edited, then the toolbar and field.
+// Edits save themselves after a pause and on leaving, through the conflict-checked call (`expected` is what the editor believes the store holds).
+const AUTOSAVE_MS = 2000;
+type NotesEdit_ = { id: string; task: Task; project: Project; base: Task; draft: string; timer: number; queue: Promise<void>; stopped: boolean };
+let notesEdit: NotesEdit_ | undefined;
+const notesDirty = (event: Event) => event.preventDefault(); // a reload or close inside the pause would drop the draft
+async function startNotes(task: Task, project: Project) {
+  if (editing || notesEdit?.id === task.id) return;
+  notesEdit = { id: task.id, task, project, base: task, draft: task.notes, timer: 0, queue: Promise.resolve(), stopped: false };
+  await refresh();
+  const area = $<HTMLTextAreaElement>("notes-edit");
+  area.focus(); area.setSelectionRange(area.value.length, area.value.length);
+}
+function saveNotes() {
+  const s = notesEdit;
+  if (!s) return Promise.resolve();
+  clearTimeout(s.timer); s.timer = 0; window.removeEventListener("beforeunload", notesDirty);
+  s.queue = s.queue.then(async () => {
+    const notes = s.draft; // typing may go on during the save
+    if (s.stopped || notes === s.base.notes) return;
+    const status = document.querySelector<HTMLElement>(".notes-editor .autosave-status");
+    if (status) status.textContent = "Saving…";
+    try {
+      await call("agent_update_task", { project_id: s.project.id, task_uuid: s.id, expected: s.base, changes: { id: `${s.project.key}-${s.task.number}`, notes } });
+      s.base = { ...s.base, notes }; if (status) status.textContent = "Saved"; void syncNow();
+    } catch (error) {
+      s.stopped = true; if (status) status.textContent = "";
+      const alert = document.querySelector<HTMLElement>(".notes-editor [role=alert]"); if (alert) alert.textContent = (error as Error).message;
+    }
+  });
+  return s.queue;
+}
+// Saves, then shows the rendered notes again. A conflict keeps the editor (and the draft) open unless `force` (Escape).
+async function leaveNotes(force: boolean, focusButton: boolean) {
+  const s = notesEdit;
+  if (!s) return;
+  await saveNotes();
+  if (s.stopped && !force) return;
+  notesEdit = undefined;
+  await refresh();
+  if (focusButton) $("edit-notes")?.focus();
+}
+function notesEditor(s: NotesEdit_) {
+  return html`<div class="notes-editor"
+    @input=${(event: Event) => {
+      s.draft = (event.target as HTMLTextAreaElement).value;
+      clearTimeout(s.timer); window.addEventListener("beforeunload", notesDirty);
+      s.timer = window.setTimeout(() => { void saveNotes(); }, AUTOSAVE_MS);
+    }}
+    @keydown=${(event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); void leaveNotes(true, true); } }}
+    @focusout=${(event: FocusEvent) => {
+      const box = event.currentTarget as HTMLElement;
+      void saveNotes();
+      // after the new focus lands: still inside (a toolbar button, or the window lost focus) keeps editing
+      setTimeout(() => { if (notesEdit === s && !box.contains(document.activeElement)) void leaveNotes(false, false); });
+    }}>
+    ${notesField("notes-edit", s.draft)}
+    <p class="autosave-status muted small" role="status"></p><p class="small" role="alert"></p>
+  </div>`;
+}
 // The notes field with its formatting toolbar (desktop LiveMarkdownNotesControl): wrap the selection or prefix its lines.
 function applyNotesEdit(area: HTMLTextAreaElement, edit: NotesEdit) {
   area.focus();
@@ -1197,6 +1262,14 @@ const noteTools: [string, string, string, (text: string, start: number, end: num
   ["Checklist", "[ ]", "", (t, s, e) => prefixLines(t, s, e, "- [ ] ")],
   ["Inline code", "</>", "", (t, s, e) => wrapSelection(t, s, e, "`", "`")],
 ];
+// The one Close button, top right of every dialog and the task panel (APG dialog pattern): icon only, so the name is the label.
+function closeButton(onClick: () => void) {
+  return html`<button type="button" class="icon close-button" aria-label="Close" @click=${onClick}><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9m0-9l-9 9"/></svg></button>`;
+}
+// Every dialog's header: the heading (named by aria-labelledby on the dialog) with the Close button, which stays visible while the body scrolls.
+function dialogHead(id: string, title: unknown, dialog: HTMLDialogElement, focusable = false) {
+  return html`<div class="dlg-head"><h2 id=${id} tabindex=${ifDefined(focusable ? "-1" : undefined)}>${title}</h2>${closeButton(() => dialog.close())}</div>`;
+}
 function notesField(id: string, value: string) {
   const area = (from: Element) => from.closest(".notes-field")!.querySelector<HTMLTextAreaElement>("textarea")!;
   return html`<div class="notes-field"><label for=${id}>Notes</label>
@@ -1227,14 +1300,13 @@ function notesField(id: string, value: string) {
 
 function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], modules: Named[]) {
   editing = true;
-  // Title and notes save themselves after a pause and on blur (the desktop inspector's autosave), field by field, through the same
-  // conflict-checked call as Save task. `base` is what this form believes the store holds; a field that conflicts stops autosaving and keeps its draft.
-  const AUTOSAVE_MS = 2000;
+  // The title saves itself after a pause and on blur (the desktop inspector's autosave), through the same
+  // conflict-checked call as Save task. `base` is what this form believes the store holds; a conflict stops autosaving and keeps the draft.
   let base = task, timer = 0, queue: Promise<void> = Promise.resolve();
   const stopped = new Set<string>();
   const unsaved = (event: Event) => event.preventDefault(); // a reload or close inside the pause would drop the draft
   const settle = () => { clearTimeout(timer); timer = 0; window.removeEventListener("beforeunload", unsaved); };
-  const autosave = (name: "title" | "notes") => { queue = queue.then(async () => {
+  const autosave = (name: "title") => { queue = queue.then(async () => {
     const form = $("task-detail").querySelector("form");
     if (!editing || !form) return;
     const value = (form.elements.namedItem(name) as HTMLInputElement).value;
@@ -1246,7 +1318,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       base = { ...base, [name]: value }; status.textContent = "Saved"; void syncNow();
     } catch (error) { stopped.add(name); status.textContent = ""; form.querySelector<HTMLElement>("[role=alert]")!.textContent = (error as Error).message; }
   }); };
-  const typed = (name: "title" | "notes") => {
+  const typed = (name: "title") => {
     settle(); window.addEventListener("beforeunload", unsaved);
     timer = window.setTimeout(() => { settle(); autosave(name); }, AUTOSAVE_MS);
   };
@@ -1261,7 +1333,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       const value = String(values.get(name) ?? "");
       if (value !== (old ?? "")) changes[name] = value;
     };
-    change("title", base.title); change("notes", base.notes); change("priority", task.priority);
+    change("title", base.title); change("priority", task.priority);
     change("type", task.kind); change("due", task.due_date);
     change("status", lanes.find((lane) => lane.id === task.lane_id)?.name);
     change("module", modules.find((module) => module.id === task.module_id)?.name);
@@ -1278,11 +1350,10 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       if (status) status.textContent = (error as Error).message;
     }
   };
-  render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2 id="task-heading" tabindex="-1">${task.title}</h2>
-    <form class="edit-form" @submit=${save} @input=${(event: Event) => { const name = (event.target as HTMLInputElement).name; if (name === "title" || name === "notes") typed(name); }}
-      @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if ((name === "title" || name === "notes") && timer) { settle(); autosave(name); } }}>
+  render(html`<div class="detail-head"><p class="muted small">Editing ${project.key}-${task.number}</p>${closeButton(cancel)}</div><h2 id="task-heading" tabindex="-1">${task.title}</h2>
+    <form class="edit-form" @submit=${save} @input=${(event: Event) => { const name = (event.target as HTMLInputElement).name; if (name === "title") typed(name); }}
+      @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if (name === "title" && timer) { settle(); autosave(name); } }}>
       <label>Title <input name="title" .value=${task.title} required></label>
-      ${notesField("notes-edit", task.notes)}
       <p class="autosave-status muted small" role="status"></p>
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
@@ -1581,7 +1652,6 @@ const editDialog = $<HTMLDialogElement>("project-edit-dialog");
 editDialog.onclose = () => { projectEdits.clear(); $("project-edit-error").textContent = ""; void refresh(); };
 // The lanes and archived-tasks dialogs are static markup that refresh() fills; one dialog at a time.
 const openSheet = (id: string) => { if (document.querySelector("dialog[open]")) return; const sheet = $<HTMLDialogElement>(id); sheet.showModal(); sheet.querySelector<HTMLElement>("h2")?.focus(); };
-document.querySelectorAll<HTMLButtonElement>("dialog [data-close]").forEach((button) => { button.onclick = () => button.closest("dialog")!.close(); });
 // New project asks for name, key, colour and icon up front; the key is suggested from the name until it is edited.
 const deleteDialog = $<HTMLDialogElement>("delete-project-dialog");
 // One small dialog for a name or a choice (Rename lane, label or module; which lane a deleted lane's tasks move to): the field has focus on open, Enter saves,
@@ -1600,7 +1670,7 @@ function ask(options: { heading: string; label: string; submit: string; value?: 
     if (message) field().setAttribute("aria-invalid", "true"); else field().removeAttribute("aria-invalid");
     if (message) field().focus();
   }}>
-    <h2 id="ask-heading" tabindex="-1">${options.heading}</h2>
+    ${dialogHead("ask-heading", options.heading, askDialog, true)}
     <label for="ask-field">${options.label}${options.options
       ? html` <select id="ask-field" aria-describedby="ask-error">${options.options.map(([value, text]) => html`<option value=${value}>${text}</option>`)}</select>`
       : html` <input id="ask-field" aria-describedby="ask-error" autocomplete="off" .value=${options.value ?? ""}>`}</label>
@@ -1634,7 +1704,7 @@ function openDeleteProject(project: Project, from: HTMLElement) {
       } catch (error) { form.querySelector<HTMLElement>("[role=alert]")!.textContent = `Could not delete project: ${(error as Error).message}`; }
     });
   }}>
-    <h2 id="delete-project-heading">Delete ${project.name}?</h2>
+    ${dialogHead("delete-project-heading", html`Delete ${project.name}?`, deleteDialog)}
     <p>This deletes the project and all its tasks on every device it syncs to. It cannot be undone. To keep it, archive it instead.</p>
     <label>Type <strong>${project.key}</strong> to confirm <input name="key" autocomplete="off" autofocus @input=${(event: Event) => { confirmButton().disabled = (event.target as HTMLInputElement).value.trim().toLowerCase() !== project.key.toLowerCase(); }}></label>
     <p role="alert"></p>
@@ -1662,7 +1732,7 @@ const openNewProject = () => {
     });
   };
   render(html`<form class="edit-form" @submit=${submit}>
-    <h2 id="new-project-heading">New project</h2>
+    ${dialogHead("new-project-heading", "New project", projectDialog)}
     <label>Project name <input name="name" required autofocus @input=${async (event: Event) => {
       if (keyTouched) return;
       const [version, name, key] = [++suggestion, (event.target as HTMLInputElement).value, projectDialog.querySelector<HTMLInputElement>('input[name="key"]')!];
@@ -1695,7 +1765,7 @@ const shortcutsDialog = $<HTMLDialogElement>("shortcuts-dialog");
 const openShortcuts = () => {
   if (document.querySelector("dialog[open]")) return;
   render(html`<form @submit=${(event: Event) => event.preventDefault()}>
-    <h2 id="shortcuts-heading" tabindex="-1">Keyboard shortcuts</h2>
+    ${dialogHead("shortcuts-heading", "Keyboard shortcuts", shortcutsDialog, true)}
     <ul class="help">
       <li>Tab enters the board or list as one stop, and Tab again reaches the card's actions button.</li>
       <li>Arrow keys, Home and End move between tasks.</li>
@@ -1705,7 +1775,6 @@ const openShortcuts = () => {
       <li>Alt+N adds a task, and Ctrl+Shift+L adds a link to the focused or open task.</li>
     </ul>
     ${shortcutList}
-    <div class="detail-actions"><button type="button" class="primary" @click=${() => shortcutsDialog.close()}>Close</button></div>
   </form>`, shortcutsDialog);
   shortcutsDialog.onclose = () => { if (!shortcutsDialog.open) render(null, shortcutsDialog); }; // F1 right after Escape reopens it before this event fires
   shortcutsDialog.showModal();
@@ -1730,7 +1799,7 @@ const openSettings = (section: SettingsSection = "general") => {
   };
   const choose = (next: SettingsSection) => { section = next; draw(); $(`settings-tab-${next}`).focus(); };
   const draw = () => render(html`<div class="settings-body">
-    <h2 id="settings-heading" tabindex="-1">Settings</h2>
+    ${dialogHead("settings-heading", "Settings", settingsDialog, true)}
     <div role="tablist" aria-label="Settings sections" @keydown=${(event: KeyboardEvent) => {
       const at = settingsSections.findIndex(([id]) => id === section);
       const go = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? settingsSections.length - 1 : -2;
@@ -1748,7 +1817,6 @@ const openSettings = (section: SettingsSection = "general") => {
     </div>
     <div role="tabpanel" id="settings-panel-sync" aria-labelledby="settings-tab-sync" ?hidden=${section !== "sync"}></div>
     <div role="tabpanel" id="settings-panel-data" aria-labelledby="settings-tab-data" ?hidden=${section !== "data"}></div>
-    <div class="detail-actions"><button type="button" class="primary" @click=${() => settingsDialog.close()}>Close</button></div>
   </div>`, settingsDialog);
   draw();
   $("settings-panel-sync").append($("sync-section"));

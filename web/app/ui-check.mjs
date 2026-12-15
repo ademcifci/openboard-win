@@ -409,8 +409,10 @@ try {
   await tabs.getByRole("button", { name: "Board", exact: true }).click();
   const detail = h.locator("#task-detail");
   await h.locator("#tasks").getByRole("button", { name: /No date/ }).click();
-  await detail.getByRole("button", { name: "Edit task" }).click();
+  await detail.getByRole("button", { name: "Edit task" }).waitFor();
+  await detail.locator("#edit-notes").click();
   const notes = detail.getByLabel("Notes", { exact: true });
+  await h.waitForFunction(() => document.activeElement?.id === "notes-edit", null, { timeout: 5000 }).catch(() => { throw new Error("Edit notes should focus the notes field"); });
   const bar = detail.getByRole("toolbar", { name: "Format notes" });
   await notes.fill("say hello now");
   await notes.evaluate((area) => area.setSelectionRange(4, 9));
@@ -429,7 +431,8 @@ try {
   await h.keyboard.press("End");
   assert(await h.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "Inline code", "End did not reach the last button");
   await notes.fill('```js\nif (ok) { return "<b>x</b>"; } // done\n```\n\n```\nlet plain = 1\n```');
-  await detail.getByRole("button", { name: "Save task" }).click();
+  await h.keyboard.press("Escape"); // saves and shows the rendered notes
+  await h.waitForFunction(() => document.activeElement?.id === "edit-notes", null, { timeout: 5000 }).catch(() => { throw new Error("Escape should return focus to Edit notes"); });
   const block = detail.locator(".code-block").first();
   await block.waitFor();
   assert(await block.locator(".code-lang").textContent() === "js", "The code block lost its language label");
@@ -447,15 +450,35 @@ try {
     assert(keyword !== base && comment !== base && keyword !== comment, `Code colours are not distinct in ${scheme}`);
   }
 
-  // Autosave: title after a pause (not per keystroke), notes on blur, both visible after the form closes.
+  // Notes in the panel: the rendered view, Edit notes, autosave while typing, Escape back to the view; clicking the text edits; boxes in the view save.
+  await detail.locator("#edit-notes").click();
+  const noteBox = detail.locator("#notes-edit"), noteSaved = detail.locator(".notes-editor .autosave-status");
+  await noteBox.fill("- [ ] first box\n- [ ] second box\n\nSaved by pause");
+  assert(await noteSaved.textContent() === "", "Notes announced saving before the pause ended");
+  await noteSaved.getByText("Saved", { exact: true }).waitFor({ timeout: 6000 });
+  await h.keyboard.press("Escape");
+  await detail.locator(".notes").getByText("Saved by pause", { exact: true }).waitFor();
+  assert(await detail.locator("#notes-edit").count() === 0 && await h.evaluate(() => document.activeElement?.id) === "edit-notes", "Escape in notes should show the rendered view with focus on Edit notes");
+  assert(await detail.isVisible(), "Escape in the notes editor must not close the panel");
+  await detail.locator(".notes input[type=checkbox]").first().check();
+  await h.waitForFunction(() => document.querySelector("#task-detail .notes input[type=checkbox]")?.checked && !document.querySelector("#notes-edit"), null, { timeout: 5000 });
+  assert(await detail.locator(".notes input[type=checkbox]").first().isChecked(), "A box in the rendered notes should save");
+  await detail.locator(".notes").getByText("Saved by pause", { exact: true }).click(); // anywhere in the text that is not a link, button or box
+  await detail.locator("#notes-edit").waitFor();
+  await h.waitForFunction(() => document.activeElement?.id === "notes-edit", null, { timeout: 5000 }).catch(() => { throw new Error("Clicking the notes should edit them"); });
+  await noteBox.fill("Saved on blur");
+  await h.keyboard.press("Tab"); await h.keyboard.press("Shift+Tab"); // inside the toolbar and field: still editing
+  assert(await detail.locator("#notes-edit").count() === 1, "Moving inside the notes editor should keep editing");
+  await detail.getByRole("button", { name: "Edit task" }).focus();
+  await detail.locator(".notes").getByText("Saved on blur", { exact: true }).waitFor();
+  assert(await detail.locator("#notes-edit").count() === 0, "Leaving the notes editor should show the rendered view");
+  // Autosave: the Edit task form keeps title only (after a pause, not per keystroke).
   await detail.getByRole("button", { name: "Edit task" }).click();
+  assert(await detail.locator(".edit-form").getByLabel("Notes").count() === 0, "The Edit task form should not have a notes field");
   const saved = detail.locator(".autosave-status");
   await detail.getByLabel("Title", { exact: true }).fill("Autosaved title");
   assert(await saved.textContent() === "", "Autosave announced before the pause ended");
   await saved.getByText("Saved", { exact: true }).waitFor({ timeout: 6000 });
-  await detail.getByLabel("Notes", { exact: true }).fill("Saved on blur");
-  await h.keyboard.press("Tab");
-  await saved.getByText("Saved", { exact: true }).waitFor({ timeout: 1500 });
   await detail.getByRole("button", { name: "Cancel edit" }).click();
   await detail.getByRole("heading", { name: "Autosaved title" }).waitFor();
   await detail.locator(".notes").getByText("Saved on blur", { exact: true }).waitFor();
@@ -667,7 +690,7 @@ try {
   await f.locator("#project-menu").click();
   await f.getByRole("menuitem", { name: "Archived tasks…" }).click();
   await f.getByRole("button", { name: "Restore Item 2" }).click();
-  await f.waitForFunction(() => document.activeElement?.matches("#archived-dialog [data-close]"), null, { timeout: 5000 }).catch(() => { throw new Error("Restoring the last archived task should focus Close in the dialog"); });
+  await f.waitForFunction(() => document.activeElement?.matches("#archived-dialog #archived-heading"), null, { timeout: 5000 }).catch(() => { throw new Error("Restoring the last archived task should focus Close in the dialog"); });
   await f.keyboard.press("Escape");
   await f.locator("#archived-dialog").waitFor({ state: "hidden" });
   assert(await f.locator("#project-menu").evaluate((b) => document.activeElement === b), "Closing the archived dialog should return focus to the Project button");
@@ -809,7 +832,7 @@ try {
   await gl.keyboard.press("Enter");
   await gl.waitForFunction(() => document.activeElement?.id === "task-heading", null, { timeout: 5000 }).catch(() => { throw new Error("Enter on a row should open the task and focus the panel heading"); });
   assert(await gl.locator("#task-detail h2").textContent() === "G3", "Enter on a row opened the wrong task");
-  await gl.getByRole("button", { name: "Close details" }).click();
+  await gl.getByRole("button", { name: "Close", exact: true }).click();
   await gl.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]"), null, { timeout: 5000 }); // closing hands focus back to the row
   // Deleting the only row of a lane drops the group: focus lands on the next group's header.
   gl.on("dialog", (d) => d.accept());
@@ -843,6 +866,9 @@ try {
     assert(await inField() && await rn.locator("#ask-field").inputValue() === fieldValue, `${heading}: the name field should be focused, selected and prefilled: ${await rn.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`);
     await rn.keyboard.press("Escape");
     await dialogGone(`${heading}: Escape should close the dialog`);
+    await opener();
+    await rn.getByRole("dialog", { name: heading }).getByRole("button", { name: "Close", exact: true }).click(); // the top-right Close, like Escape
+    await dialogGone(`${heading}: Close should close the dialog`);
     await opener();
     await rn.locator("#ask-field").fill(value);
     await rn.keyboard.press("Enter");
@@ -1048,7 +1074,7 @@ try {
   const box = await drawer.evaluate((e) => ({ position: getComputedStyle(e).position, width: e.getBoundingClientRect().width, right: e.getBoundingClientRect().right, height: e.getBoundingClientRect().height }));
   assert(box.position === "fixed" && box.width <= 360 && box.right === 800 && box.height === 600, `The details panel should be a right drawer: ${JSON.stringify(box)}`);
   assert(await sb.locator(".content").evaluate((e) => e.getBoundingClientRect().width) === widthBefore, "The drawer should not take a column");
-  await drawer.getByRole("button", { name: "Close details" }).click();
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
   await drawer.waitFor({ state: "hidden" });
   assert(await sb.getByRole("button", { name: /Drawer task/ }).evaluate((b) => document.activeElement === b), "Close details should return focus to the card");
 
@@ -1103,11 +1129,11 @@ try {
   assert(await onCard("Alpha") && await x.locator("#task-detail").isHidden(), "Escape should close the panel and return focus to the card");
   await x.keyboard.press("Enter");
   assert(await focusId() === "task-heading", "Enter on a card should focus the panel heading");
-  await x.getByRole("button", { name: "Close details" }).click();
+  await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Alpha"), "Close should return focus to the card");
   await xcard("Alpha").click(); await xcard("Beta").focus(); await x.keyboard.press("ArrowDown");
   assert(await x.evaluate(() => document.activeElement?.matches("button[data-task-id]")) && await x.locator("#task-detail h2").textContent() === "Alpha", "Arrow keys move focus on the board and leave the panel alone");
-  await x.getByRole("button", { name: "Close details" }).click();
+  await x.getByRole("button", { name: "Close", exact: true }).click();
   await x.getByLabel("Search projects and tasks").fill("Gamma");
   await x.locator("#search-results").getByRole("button", { name: /Gamma/ }).click();
   assert(await focusId() === "task-heading" && await x.locator("#task-detail h2").textContent() === "Gamma", "Opening a task from search should focus the panel heading");
@@ -1116,10 +1142,10 @@ try {
   await x.locator("#task-detail").getByRole("button", { name: /^More/ }).click();
   await x.getByRole("menuitem", { name: "Pin task" }).click();
   await x.locator("#pins").getByRole("button", { name: "Alpha", exact: true }).waitFor();
-  await x.getByRole("button", { name: "Close details" }).click();
+  await x.getByRole("button", { name: "Close", exact: true }).click();
   await x.locator("#pins").getByRole("button", { name: "Alpha", exact: true }).click();
   assert(await focusId() === "task-heading", "A pin should open the task with focus on its heading");
-  await x.getByRole("button", { name: "Close details" }).click();
+  await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Alpha"), "Close should return focus to the pinned task's card");
   // Menus: Enter opens with focus on the first item, Escape returns to the button, an item that opens a dialog hands focus to it.
   const menuButton = x.locator("#project-menu");
@@ -1136,6 +1162,7 @@ try {
     ["Archived tasks", async () => { await menuButton.click(); await x.getByRole("menuitem", { name: /Archived tasks/ }).click(); }, (a) => a.id === "archived-heading", "project-menu"],
     ["Edit project", async () => { await menuButton.click(); await x.getByRole("menuitem", { name: /Edit project/ }).click(); }, (a) => a.tag === "INPUT" && !!a.insideEditor, "project-menu"],
     ["Delete project", async () => { await menuButton.click(); await x.getByRole("menuitem", { name: /Delete project/ }).click(); }, (a) => a.name === "key", "project-menu"],
+    ["New project", () => x.locator("#new-project").click(), (a) => a.name === "name", "new-project"],
   ];
   for (const [name, open, initial, back] of dialogs) {
     await open();
@@ -1143,15 +1170,27 @@ try {
     await x.waitForTimeout(100);
     const at = await x.evaluate(() => ({ id: document.activeElement?.id, name: document.activeElement?.getAttribute("name"), tag: document.activeElement?.tagName, insideEditor: !!document.activeElement?.closest("#project-editor"), inDialog: !!document.activeElement?.closest("dialog[open]") }));
     assert(at.inDialog && initial(at), `${name}: wrong initial focus ${JSON.stringify(at)}`);
+    // APG: labelled by its heading, an icon-only Close top right (the only Close: no bottom one), 24 px or more.
+    const dlg = x.locator("dialog[open]"), closeBtn = dlg.getByRole("button", { name: "Close", exact: true });
+    assert(await dlg.getAttribute("aria-labelledby") && await closeBtn.count() === 1, `${name}: needs aria-labelledby and exactly one Close button`);
+    const [cb, db] = [await closeBtn.boundingBox(), await dlg.boundingBox()];
+    assert(cb.width >= 24 && cb.height >= 24 && cb.x + cb.width >= db.x + db.width - 24 && cb.y <= db.y + 24, `${name}: Close should be top right, at least 24 px ${JSON.stringify([cb, db])}`);
+    assert(await closeBtn.evaluate((b) => !b.textContent.trim() && b.querySelector("svg[aria-hidden=true]") !== null), `${name}: Close should be an icon with a hidden glyph`);
     await x.keyboard.press("Escape");
     await x.locator("dialog[open]").waitFor({ state: "detached" }).catch(() => {});
     assert(await focusId() === back, `${name}: focus should return to #${back}, not #${await focusId()}`);
+    await open();
+    await x.locator("dialog[open]").waitFor();
+    await x.locator("dialog[open]").getByRole("button", { name: "Close", exact: true }).click();
+    await x.locator("dialog[open]").waitFor({ state: "detached" }).catch(() => {});
+    assert(await focusId() === back, `${name}: Close should return focus to #${back}, not #${await focusId()}`);
   }
   // Below 1100 px the details panel is a modal drawer: background inert, focus held, Escape returns to the card.
   await x.setViewportSize({ width: 800, height: 600 });
   await xcard("Beta").click();
   await x.waitForFunction(() => document.activeElement?.id === "task-heading").catch(() => { throw new Error("The drawer should take focus to its heading"); });
   assert(await x.evaluate(() => { const d = document.getElementById("task-detail"); return d.getAttribute("role") === "dialog" && d.getAttribute("aria-modal") === "true" && document.getElementById("sidebar").inert && document.querySelector("main").inert && document.getElementById("skip-link").inert; }), "The drawer should be a modal dialog with the rest of the page inert");
+  await x.getByRole("dialog", { name: "Beta" }).waitFor({ timeout: 3000 }).catch(() => { throw new Error("The modal drawer should be a dialog named by the task title"); });
   for (const shift of [false, true]) for (let i = 0; i < 40; i++) {
     await x.keyboard.press(shift ? "Shift+Tab" : "Tab");
     assert(await focusIn("#task-detail"), `Focus left the modal drawer (${shift ? "Shift+" : ""}Tab press ${i + 1})`);
@@ -1159,7 +1198,7 @@ try {
   await x.keyboard.press("Escape");
   assert(await onCard("Beta") && await x.evaluate(() => !document.getElementById("sidebar").inert && !document.querySelector("main").inert && document.getElementById("task-detail").hidden), "Escape should close the drawer, lift the inert state and return focus to the card");
   await xcard("Beta").click();
-  await x.getByRole("button", { name: "Close details" }).click();
+  await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Beta"), "Close details in the drawer should return focus to the card");
   await xcard("Beta").click();
   await x.setViewportSize({ width: 1440, height: 900 });
