@@ -13,9 +13,15 @@ use crate::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("openboard-sync-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("openboard-sync-{}", std::process::id()));
+        // A folder with our process id is left over from an earlier run whose id Windows reused.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .clone()
 }
 
 pub(super) fn fresh_path() -> PathBuf {
