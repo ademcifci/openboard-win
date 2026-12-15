@@ -21,8 +21,11 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <p id="search-status" role="status" class="muted small"></p>
       <ul id="search-results" class="plain" aria-label="Search results"></ul>
     </div>
+    <div id="side-nav" class="side-group">
+      <ul id="home-nav" class="plain"><li><button id="home-button" type="button"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 7.5 8 3l5.5 4.5V13h-11z"/><path d="M6.5 13V9h3v4"/></svg>Home</button></li></ul>
+      <nav id="project-tabs" aria-label="Project sections"><ul class="plain"><li><button type="button" data-tab="overview"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Overview</button></li><li><button type="button" data-tab="tasks"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="3" height="11" rx="1"/><rect x="6.5" y="2.5" width="3" height="7" rx="1"/><rect x="10.5" y="2.5" width="3" height="9" rx="1"/></svg>Board</button></li><li><button type="button" data-tab="modules"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2 13.5 5v6L8 14 2.5 11V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/></svg>Modules</button></li><li><button type="button" data-tab="labels"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r=".8"/></svg>Labels</button></li></ul></nav>
+    </div>
     <section class="side-group" aria-labelledby="projects-heading">
-      <ul id="home-nav" class="plain"><li><button id="home-button" type="button">Home</button></li></ul>
       <h2 id="projects-heading">Projects</h2>
       <ul id="projects" class="plain"></ul>
       <p id="project-archive-status" role="status" class="small"></p>
@@ -57,9 +60,6 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
         <ul id="home-due" class="plain rows"></ul><p id="home-due-empty" class="muted small">Nothing is due or overdue.</p></section>
     </section>
     <div id="project-view">
-      <nav id="project-tabs" class="segmented" aria-label="Project sections">
-        <button type="button" data-tab="overview">Overview</button><button type="button" data-tab="tasks">Board</button><button type="button" data-tab="modules">Modules</button><button type="button" data-tab="labels">Labels</button>
-      </nav>
       <p id="project-setup-status" role="status" class="small"></p>
       <section id="tab-overview" class="tab tab-pane" aria-label="Overview" hidden></section>
       <div id="tab-tasks" class="tab">

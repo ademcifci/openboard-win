@@ -1365,6 +1365,7 @@ function applyHome() {
   const showing = home || !projectId;
   $("home").hidden = !showing; $("project-view").hidden = showing;
   $("home-button").setAttribute("aria-current", String(showing));
+  $("project-tabs").hidden = showing; // the sections belong to an open project
 }
 function setHome(value: boolean) {
   home = value; setUi("home", value ? "1" : "0");

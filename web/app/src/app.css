@@ -98,10 +98,14 @@ main[data-signout] .content, main[data-signout] #task-detail, main[data-signout]
 .sidebar li { display: flex; align-items: center; gap: 2px; }
 .sidebar li > button:first-child { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; min-height: 36px; overflow-wrap: anywhere; }
 .sidebar li > button:first-child:hover { background: var(--hover); }
-.sidebar li > button[aria-current="true"] { background: var(--hover); font-weight: 600; box-shadow: inset 3px 0 var(--row, var(--project)); }
+.sidebar li > button:is([aria-current="true"], [aria-current="page"]) { background: var(--hover); font-weight: 600; box-shadow: inset 3px 0 var(--row, var(--project)); }
 .sidebar li > button:not(:first-child) { min-height: 28px; padding: 0 6px; font-size: 12px; border-color: transparent; background: transparent; }
 .sidebar li > button:not(:first-child):hover { background: var(--hover); }
 .project-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+/* Home and the open project's sections: icon rows, the current one tinted. */
+#side-nav { gap: 2px; }
+#side-nav li > button { display: flex; align-items: center; gap: 10px; }
+.nav-icon { flex: none; }
 /* Project rows: the "..." menu shows on hover and focus, always on touch screens. */
 #projects li { position: relative; }
 #projects li > button:first-child { padding-right: 36px; }
@@ -191,13 +195,24 @@ button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text)
 .task-menu [role="group"] { display: flex; flex-direction: column; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .menu-heading { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 12px; }
 
-/* List: one row per task, lane on the right. */
-#tasks { display: flex; flex-direction: column; gap: 6px; max-width: 960px; }
-#tasks li { display: flex; align-items: center; gap: 12px; }
-#tasks li > button { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px; min-height: 44px; }
-#tasks .card-key { flex: 0 0 64px; }
-#tasks .card-title { display: inline; margin: 0; flex: 1 1 240px; }
-#tasks .card-meta { margin: 0; }
+/* List: one full-width row per task: key and title (chips under it) | lane | "..." menu, in a card-like row. */
+#tasks { display: flex; flex-direction: column; gap: 6px; }
+#tasks li { display: grid; grid-template-columns: minmax(0, 1fr) 140px 44px; align-items: center; background: var(--surface); border: 1px solid var(--card-line); border-radius: 8px; min-height: 48px; }
+#tasks li:hover { border-color: color-mix(in srgb, var(--project) 45%, var(--card-line)); }
+#tasks li:has(> button[aria-current="true"]) { border: 2px solid var(--accent-text); box-shadow: 0 2px 6px rgba(40, 30, 80, 0.12); }
+#tasks li > button[data-task-id] { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; padding: 8px 12px; min-height: 46px; border: 0; background: transparent; border-radius: 8px; }
+#tasks li > button[data-task-id]:focus-visible { outline-offset: -2px; }
+#tasks .card-key { grid-column: 1; }
+#tasks .card-title { grid-column: 2; margin: 0; }
+#tasks .card-meta { grid-column: 2; margin: 4px 0 0; }
+#tasks .lane-name { grid-column: 2; grid-row: 1; min-width: 0; padding: 0 8px; overflow-wrap: anywhere; }
+#tasks .task-menu-button { grid-column: 3; grid-row: 1; justify-self: center; }
+@media (max-width: 720px) {
+  #tasks li { grid-template-columns: minmax(0, 1fr) 44px; }
+  #tasks li > button[data-task-id] { grid-template-columns: 56px minmax(0, 1fr); }
+  #tasks .task-menu-button { grid-column: 2; }
+  #tasks .lane-name { grid-column: 1; grid-row: 2; padding: 0 12px 8px 68px; }
+}
 #sync-section { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 #sync-section > form { align-self: stretch; }
 #data-section { display: flex; flex-direction: column; gap: 8px; }
@@ -305,6 +320,12 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   .sidebar > :is(#pins-section, #sidebar-foot, details) { order: 3; background: none; color: inherit; padding-bottom: 12px; }
   .content { order: 1; padding: 16px; }
   #task-detail { flex: 1 1 100%; order: 2; border-left: 0; border-top: 1px solid var(--line); }
+  /* Home and the sections share one wrapping row, so the board stays near the top. */
+  #side-nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px; padding-bottom: 8px; }
+  #side-nav ul { flex-direction: row; flex-wrap: wrap; }
+  #side-nav li { flex: none; }
+  #side-nav li > button { min-height: 44px; padding: 0 8px; gap: 6px; }
+  #home-nav { display: none; } /* the breadcrumb's Projects link is Home on a phone */
 }
 
 /* New task dialog: the desktop New Task sheet. */
@@ -336,8 +357,6 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #project-view { display: flex; flex-direction: column; gap: 12px; }
 .tab { display: flex; flex-direction: column; gap: 12px; }
 .tab-pane { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; gap: 10px; }
-#project-tabs { align-self: flex-start; }
-#project-tabs button[aria-current="page"] { background: var(--accent); color: #fff; font-weight: 600; }
 /* Overview: counts, progress and four summary lists. */
 .stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .stats > div { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
@@ -362,8 +381,8 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 /* Windows High Contrast: state must not rest on a fill alone (fills are replaced by the system palette). */
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; }
-  button[data-task-id][aria-current="true"],
-  .sidebar li > button[aria-current="true"],
+  button[data-task-id][aria-current="true"], #tasks li:has(> button[aria-current="true"]),
+  .sidebar li > button:is([aria-current="true"], [aria-current="page"]),
   .segmented button[aria-pressed="true"],
   #project-tabs button[aria-current="page"],
   .task-menu-button[aria-expanded="true"], .lane-menu[aria-expanded="true"],
