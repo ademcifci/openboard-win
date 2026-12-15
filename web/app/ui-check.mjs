@@ -882,6 +882,13 @@ try {
   await rn.getByRole("button", { name: "Rename Lab one" }).waitFor();
   await renameVia("Rename label", () => rn.getByRole("button", { name: "Rename Lab one" }).click(), "Lab two", "Lab one");
   await focusedLabel("Rename Lab two");
+  // The card menu's Rename… does what F2 does: the edit form with the title field focused.
+  await rnTabs.getByRole("button", { name: "Board", exact: true }).click();
+  const renameCard = rn.locator("#tasks .task-row", { hasText: "Rename me" });
+  await renameCard.getByRole("button", { name: /^Task actions for/ }).click();
+  await rn.getByRole("menuitem", { name: "Rename…", exact: true }).click();
+  await rn.waitForFunction(() => document.activeElement?.matches('#task-detail input[name="title"]'), null, { timeout: 5000 }).catch(() => { throw new Error("Rename… on a card should focus the title field of the edit form"); });
+  await rn.getByRole("button", { name: "Cancel edit" }).click();
   await rn.close();
 
   // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.

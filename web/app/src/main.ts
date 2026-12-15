@@ -516,6 +516,13 @@ async function refresh() {
     event.preventDefault(); target[event.key]?.focus();
     return true;
   }
+  // F2 and the card menu's Rename…: the task's edit form, with the title field focused.
+  const renameTask = (task: Task, project: Project) => {
+    if (editing) return;
+    selectedTask = task.id; $("task-detail").hidden = false;
+    editTask(task, project, lanes, labels, modules);
+    $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus();
+  };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
     if (view === "list" && listKey(event)) return;
@@ -541,11 +548,7 @@ async function refresh() {
     }
     if (event.key === "Delete" && !event.ctrlKey) { event.preventDefault(); await deleteTask(task); return; }
     if (event.key === "Enter" && event.ctrlKey) { event.preventDefault(); await markDone(task); return; }
-    if (event.key === "F2" && !event.ctrlKey) {
-      event.preventDefault(); selectedTask = task.id; $("task-detail").hidden = false;
-      editTask(task, current, lanes, labels, modules);
-      $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus(); return;
-    }
+    if (event.key === "F2" && !event.ctrlKey) { event.preventDefault(); renameTask(task, current); return; }
     if (!event.ctrlKey || (event.key !== "[" && event.key !== "]")) return;
     const index = lanes.findIndex((lane) => lane.id === task.lane_id);
     const next = lanes[index + (event.key === "]" ? 1 : -1)];
@@ -587,12 +590,8 @@ async function refresh() {
     const item = menuItem;
     const names = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name);
     render(html`${item("Open details", () => openTask(task))}
-      ${item("Edit", () => {
-        if (editing) return;
-        selectedTask = task.id; $("task-detail").hidden = false;
-        editTask(task, project, lanes, labels, modules);
-        $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus();
-      })}
+      ${item("Edit", () => renameTask(task, project))}
+      ${item("Rename…", () => renameTask(task, project))}
       ${isDone(task) ? null : item("Mark done", () => markDone(task))}
       ${item(pinned("task", task.id) ? "Unpin" : "Pin", () => togglePin("task", task.id))}
       ${item("Copy ID", () => copyId(task))}
