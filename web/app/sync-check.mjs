@@ -20,7 +20,8 @@ const server = phpHost
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });
 // The open task panel is a modal dialog, so the board, sidebar and toolbar are inert until it is closed.
-const closePanel = async (p) => { const d = p.locator("#task-detail"); if (await d.isVisible()) { await d.getByRole("button", { name: "Close", exact: true }).click(); await d.waitFor({ state: "hidden" }); } };
+// The panel may close itself meanwhile (Archive), so a missed Close click is fine.
+const closePanel = async (p) => { const d = p.locator("#task-detail"); if (await d.isVisible()) { await d.getByRole("button", { name: "Close", exact: true }).click({ timeout: 2000 }).catch(() => {}); await d.waitFor({ state: "hidden" }); } };
 const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
   await closePanel(p);
   await p.getByRole("button", { name: "New task", exact: true }).click();
@@ -221,6 +222,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.locator("#task-detail").getByLabel("Module").selectOption({ label: "Module renamed" });
   await b.locator("#task-detail").getByRole("group", { name: "Labels" }).getByLabel("Label renamed").check();
   await b.getByRole("button", { name: "Save task" }).click();
+  await b.locator("#task-detail").getByRole("button", { name: "Edit task" }).waitFor(); // saved: the form is gone
   await closePanel(b);
   const filteredCard = b.locator("#board").getByRole("button", { name: /Edited in browser two/ });
   await filteredCard.waitFor();

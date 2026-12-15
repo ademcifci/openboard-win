@@ -277,6 +277,7 @@ try {
   await m.locator("#tasks:not([hidden])").waitFor({ state: "attached" });
   assert(await m.locator("#tasks").getByRole("button", { name: /Stashed/ }).count() === 0 && await m.locator('#tasks h2:has-text("Backlog")').count() === 0, "The hidden backlog lane should not show in the List either");
   await m.getByRole("button", { name: "Kanban", exact: true }).click();
+  await m.waitForFunction(() => location.hash.endsWith("/board")); // the address (and so a reload) follows the async refresh
   await m.reload();
   await m.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
   await m.locator("#board.compact").waitFor({ timeout: 5000 }).catch(() => { throw new Error("Compact did not survive a reload"); });
@@ -467,7 +468,7 @@ try {
   assert(await detail.locator("#notes-edit").count() === 0 && await h.evaluate(() => document.activeElement?.id) === "edit-notes", "Escape in notes should show the rendered view with focus on Edit notes");
   assert(await detail.isVisible(), "Escape in the notes editor must not close the panel");
   await detail.locator(".notes input[type=checkbox]").first().check();
-  await h.waitForFunction(() => document.querySelector("#task-detail .notes input[type=checkbox]")?.checked && !document.querySelector("#notes-edit"), null, { timeout: 5000 });
+  await h.waitForFunction(() => document.querySelector("#task-detail .notes input[type=checkbox]")?.checked && !document.querySelector("#notes-edit") && !document.querySelector("#task-detail .notes[data-busy]"), null, { timeout: 5000 });
   assert(await detail.locator(".notes input[type=checkbox]").first().isChecked(), "A box in the rendered notes should save");
   await detail.locator(".notes").getByText("Saved by pause", { exact: true }).click(); // anywhere in the text that is not a link, button or box
   await detail.locator("#notes-edit").waitFor();
@@ -1145,7 +1146,7 @@ try {
   assert(await focusId() === "task-heading", "Enter on a card should focus the panel heading");
   await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Alpha"), "Close should return focus to the card");
-  await xcard("Alpha").click(); await xcard("Beta").focus(); // the board is inert behind the modal panel, so focus() does nothing
+  await xcard("Alpha").click(); await x.locator("#task-detail").waitFor(); await focusId(); await xcard("Beta").focus(); // the board is inert behind the modal panel, so focus() does nothing
   assert(await focusIn("#task-detail") && await x.locator("#task-detail h2").textContent() === "Alpha", "The board behind the open panel should not take focus");
   await x.getByRole("button", { name: "Close", exact: true }).click();
   await x.getByLabel("Search projects and tasks").fill("Gamma");
@@ -1222,7 +1223,7 @@ try {
   await x.keyboard.press("Escape");
   assert(await onCard("Beta") && await x.evaluate(() => !document.getElementById("sidebar").inert && !document.querySelector("main").inert), "At 390px Escape should close the panel, lift the inert state and return focus to the card");
   // Widening with the panel open keeps it a modal.
-  await xcard("Beta").click();
+  await xcard("Beta").click(); await x.locator("#task-detail").waitFor();
   await x.setViewportSize({ width: 1440, height: 900 });
   assert(await x.evaluate(() => document.getElementById("sidebar").inert && document.getElementById("task-detail").getAttribute("role") === "dialog"), "Widening the window should leave the open panel modal");
   await x.close();
