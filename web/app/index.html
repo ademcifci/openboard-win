@@ -14,7 +14,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <body>
 <main>
   <nav id="sidebar" class="sidebar" aria-label="Projects and sync">
-    <h1 class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</h1>
+    <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>
     <div class="side-group">
       <label for="search">Search projects and tasks</label>
       <input id="search" type="search" autocomplete="off" aria-describedby="search-status" placeholder="Ctrl+K">
@@ -65,50 +65,40 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
   </nav>
 
   <div class="content">
-    <div class="content-top">
-      <button id="sidebar-toggle" type="button" class="small" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\">Hide sidebar</button>
-      <p id="status" role="status" class="muted small">Loading...</p>
-    </div>
-    <section id="home" aria-labelledby="home-heading" hidden>
-      <h2 id="home-heading">Home</h2>
+    <header class="content-header">
+      <button id="sidebar-toggle" type="button" class="icon" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\"><span aria-hidden="true">☰</span></button>
+      <div class="title-block">
+        <nav id="crumbs" aria-label="Breadcrumb"><ol class="crumbs"><li><button id="crumb-home" type="button" class="link">Projects</button></li><li id="crumb-project" aria-current="page"></li></ol></nav>
+        <h1 id="project-title">Home</h1>
+      </div>
+      <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
+      <p id="status" role="status" class="sr-only">Loading...</p>
+    </header>
+    <section id="home" aria-labelledby="project-title" hidden>
       <p id="home-empty" class="muted" hidden>No projects yet. Create one in the sidebar.</p>
       <ul id="home-tiles" class="plain tiles" aria-label="Projects"></ul>
       <section aria-labelledby="due-heading" class="due-soon"><h3 id="due-heading">Due soon</h3>
         <ul id="home-due" class="plain rows"></ul><p id="home-due-empty" class="muted small">Nothing is due or overdue.</p></section>
     </section>
     <div id="project-view">
-      <header class="content-header"><h2 id="project-title">Tasks</h2></header>
       <nav id="project-tabs" class="segmented" aria-label="Project sections">
         <button type="button" data-tab="overview">Overview</button><button type="button" data-tab="tasks">Board</button><button type="button" data-tab="modules">Modules</button><button type="button" data-tab="labels">Labels</button>
       </nav>
       <p id="project-setup-status" role="status" class="small"></p>
       <section id="tab-overview" class="tab tab-pane" aria-label="Overview" hidden></section>
       <div id="tab-tasks" class="tab">
-        <div class="toolbar">
-        <div role="group" aria-label="Filter tasks" class="toolbar">
-          <span id="filter-scope" class="toolbar"></span>
-          <label class="toggle"><input type="checkbox" id="filter-hide-done"> Hide done</label>
-          <label class="toggle"><input type="checkbox" id="filter-due-soon"> Due within a week</label>
-          <button type="button" id="filter-clear" hidden>Clear filters</button>
+        <div class="toolbar" role="group" aria-label="Filter and view tasks">
+          <span id="filter-scope" class="contents"></span>
+          <div role="group" aria-label="Task view" class="segmented">
+            <button id="list-view" type="button" aria-pressed="true">List</button>
+            <button id="board-view" type="button" aria-pressed="false">Kanban</button>
+          </div>
+          <button type="button" id="new-task" class="primary push" aria-haspopup="dialog" aria-keyshortcuts="Alt+N"><span aria-hidden="true">+ </span>New task</button>
         </div>
-        <span id="display-scope" class="toolbar"></span>
-        <div role="group" aria-label="Task view" class="segmented">
-          <button id="list-view" type="button" aria-pressed="true">List</button>
-          <button id="board-view" type="button" aria-pressed="false">Kanban</button>
-        </div>
-        </div>
-    <p id="filter-status" role="status" class="muted small"></p>
-    <form id="task-form">
-      <label for="task-title">Task title</label>
-      <input id="task-title" required>
-      <button class="primary">Add task</button>
-      <button type="button" id="new-task" aria-haspopup="dialog" aria-keyshortcuts="Alt+N">New task…</button>
-      <p id="task-create-error" role="alert"></p>
-    </form>
+        <p id="filter-line" class="muted small"><span id="filter-status" role="status"></span><span id="filter-clear-wrap" hidden> · <button type="button" id="filter-clear" class="link">Clear filters</button></span></p>
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
     <div id="board" tabindex="-1" hidden></div>
-    <p class="muted small">Tab enters the board or list as one stop and Tab again reaches the card's actions button. Use arrow keys, Home and End to move between tasks, F2 to edit, Ctrl+Enter to mark done, Delete to delete, or Ctrl+[ and Ctrl+] to move a focused task between lanes. Alt+N adds a task and Ctrl+Shift+L adds a link to the focused or open task.</p>
     <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
     <details id="project-setup" class="panel"><summary>Manage project</summary>
       <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
@@ -139,6 +129,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <dialog id="new-project-dialog" aria-labelledby="new-project-heading"></dialog>
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>
+<dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
 <div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>
 <script type="module" src="/src/main.ts"></script>

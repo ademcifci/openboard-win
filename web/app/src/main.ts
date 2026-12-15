@@ -1,4 +1,4 @@
-import { html, render } from "lit-html";
+import { html, render, type TemplateResult } from "lit-html";
 import { repeat } from "lit-html/directives/repeat.js";
 import { live } from "lit-html/directives/live.js";
 import { ifDefined } from "lit-html/directives/if-defined.js";
@@ -86,6 +86,7 @@ const kindFilter = new Set<string>();
 const priorityFilter = new Set<string>();
 const labelFilter = new Set<string>();
 let moduleFilter = "";
+let hideDone = false, dueSoon = false;
 type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string };
 // The desktop's icon picker (IconPickerDialog) stores these emoji; older projects hold Mac symbol names, shown here as their emoji.
 const iconPresets = ["📁", "🚀", "🎯", "💡", "🛠", "📱", "🌐", "✨", "📊", "🧪", "📝", "🎨", "🏠", "⭐", "🔥", "📦", "🧭", "💼", "🎮", "📌", "🚩", "🔖", "❤️", "⚡", "🔔", "📅", "✉️", "📄", "📚", "📷", "🏷️", "🔑", "🔒"];
@@ -383,8 +384,6 @@ async function refresh() {
   // A label or module deleted here or elsewhere drops out of the filter (desktop BoardFilters.Prune).
   for (const id of labelFilter) if (!labels.some((label) => label.id === id)) labelFilter.delete(id);
   if (!modules.some((module) => module.id === moduleFilter)) moduleFilter = "";
-  const hideDone = $<HTMLInputElement>("filter-hide-done").checked;
-  const dueSoon = $<HTMLInputElement>("filter-due-soon").checked;
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
   const [today, weekOut] = [day(0), day(7)];
   const doneLanes = new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id));
@@ -393,17 +392,23 @@ async function refresh() {
     && (!labelFilter.size || task.label_ids.some((id) => labelFilter.has(id))) && (!moduleFilter || task.module_id === moduleFilter)
     && !(hideDone && doneLanes.has(task.lane_id)) && !(doneLanes.has(task.lane_id) && !!task.completed_at && task.completed_at < doneCutoff) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
   const filtered = !!(kindFilter.size || priorityFilter.size || labelFilter.size || moduleFilter || hideDone || dueSoon);
-  const choices = (name: string, set: Set<string>, options: [string, string][]) => html`<details class="filter-menu">
-    <summary>${name}${set.size ? ` (${set.size})` : ""}</summary>
-    <fieldset><legend>Filter by ${name.toLowerCase()}</legend>${options.length ? options.map(([value, text]) => html`<label><input type="checkbox" .checked=${set.has(value)}
-      @change=${(event: Event) => { if ((event.target as HTMLInputElement).checked) set.add(value); else set.delete(value); void refresh(); }}> ${text}</label>`) : html`<p>None in this project.</p>`}</fieldset></details>`;
-  render(html`${choices("Type", kindFilter, [["task", "Task"], ["bug", "Bug"], ["feature", "Feature"], ["improvement", "Improvement"]])}
-    ${choices("Priority", priorityFilter, [["none", "None"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["urgent", "Urgent"]])}
-    ${choices("Labels", labelFilter, labels.map((label) => [label.id, label.name]))}
-    <label><span class="sr-only">Filter by module</span><select .value=${moduleFilter} @change=${(event: Event) => { moduleFilter = (event.target as HTMLSelectElement).value; void refresh(); }}>
-      <option value="" ?selected=${!moduleFilter}>All modules</option>${modules.map((module) => html`<option value=${module.id} ?selected=${module.id === moduleFilter}>${module.name}</option>`)}</select></label>`, $("filter-scope"));
-  $("filter-clear").hidden = !filtered;
-  $("filter-status").textContent = filtered ? `Showing ${visibleTasks.length} of ${tasks.length} tasks.` : "";
+  const setItems = (set: Set<string>, options: [string, string][]) => () => options.length ? options.map(([value, text]) => checkItem(text, set.has(value), () => { if (!set.delete(value)) set.add(value); }))
+    : html`<span class="menu-heading" role="none">None in this project.</span>`;
+  const pairs = (values: string[]): [string, string][] => values.map((value) => [value, capital(value)]);
+  render(html`${toolbarMenu("Type", kindFilter.size, "Filter by type", setItems(kindFilter, pairs(kinds)))}
+    ${toolbarMenu("Priority", priorityFilter.size, "Filter by priority", setItems(priorityFilter, pairs(priorities)))}
+    ${toolbarMenu("Labels", labelFilter.size, "Filter by labels", setItems(labelFilter, labels.map((label) => [label.id, label.name])))}
+    ${toolbarMenu("Module", moduleFilter ? 1 : 0, "Filter by module", () => [["", "All modules"], ...modules.map((module): [string, string] => [module.id, module.name])]
+      .map(([id, name]) => checkItem(name, moduleFilter === id, () => { moduleFilter = id; }, true)))}
+    ${toolbarMenu("Show", Number(hideDone) + Number(dueSoon), "Show", () => html`${checkItem("Hide done", hideDone, () => { hideDone = !hideDone; })}${checkItem("Due within a week", dueSoon, () => { dueSoon = !dueSoon; })}`)}
+    ${toolbarMenu("Display", 0, "Card display", displayMenu)}`, $("filter-scope"));
+  const chosen = (name: string, text: string[]) => text.length ? [`${name}: ${text.join(", ")}`] : [];
+  const summary = [...chosen("Type", kinds.filter((kind) => kindFilter.has(kind)).map(capital)), ...chosen("Priority", priorities.filter((value) => priorityFilter.has(value)).map(capital)),
+    ...chosen("Labels", labels.filter((label) => labelFilter.has(label.id)).map((label) => label.name)), ...chosen("Module", modules.filter((module) => module.id === moduleFilter).map((module) => module.name)),
+    ...(hideDone ? ["Hide done"] : []), ...(dueSoon ? ["Due within a week"] : [])];
+  $("filter-clear-wrap").hidden = !filtered;
+  $("filter-line").classList.toggle("sr-only", !filtered);
+  $("filter-status").textContent = filtered ? `Showing ${visibleTasks.length} of ${tasks.length} tasks${summary.length ? ` · ${summary.join(" · ")}` : ""}` : "";
   const setArchive = async (task: Task, restore: boolean) => {
     if (editing) return;
     const arm = expectFocus(restore ? "show" : "leave", task.id);
@@ -550,7 +555,6 @@ async function refresh() {
     };
     const item = (text: string, action: () => unknown, checked?: boolean) => html`<button type="button" role=${checked === undefined ? "menuitem" : "menuitemradio"} tabindex="-1"
       aria-checked=${ifDefined(checked === undefined ? undefined : String(checked))} @click=${async () => { closeMenu(true); await action(); }}>${text}</button>`;
-    const group = (name: string, items: unknown) => html`<div role="group" aria-label=${name}><span class="menu-heading" aria-hidden="true">${name}</span>${items}</div>`;
     const names = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name);
     render(html`${item("Open details", () => openTask(task))}
       ${item("Edit", () => {
@@ -563,24 +567,16 @@ async function refresh() {
       ${item(pinned("task", task.id) ? "Unpin" : "Pin", () => togglePin("task", task.id))}
       ${item("Copy ID", () => copyId(task))}
       ${item("Add link…", () => addLinkTo(task.id))}
-      ${group("Priority", ["none", "low", "medium", "high", "urgent"].map((value) => item(capital(value), () => change({ priority: value }, `priority ${value}`), task.priority === value)))}
-      ${group("Lane", lanes.map((lane) => item(lane.name, () => moveTask(task, lane, expectFocus(view === "board" ? "leave" : "keep", task.id)), task.lane_id === lane.id)))}
-      ${group("Type", ["task", "bug", "feature", "improvement"].map((value) => item(capital(value), () => change({ type: value }, `type ${value}`), task.kind === value)))}
-      ${labels.length ? group("Labels", labels.map((label) => {
+      ${menuGroup("Priority", ["none", "low", "medium", "high", "urgent"].map((value) => item(capital(value), () => change({ priority: value }, `priority ${value}`), task.priority === value)))}
+      ${menuGroup("Lane", lanes.map((lane) => item(lane.name, () => moveTask(task, lane, expectFocus(view === "board" ? "leave" : "keep", task.id)), task.lane_id === lane.id)))}
+      ${menuGroup("Type", ["task", "bug", "feature", "improvement"].map((value) => item(capital(value), () => change({ type: value }, `type ${value}`), task.kind === value)))}
+      ${labels.length ? menuGroup("Labels", labels.map((label) => {
         const on = task.label_ids.includes(label.id);
         return html`<button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked=${String(on)} @click=${async () => { closeMenu(true); await change({ labels: on ? names.filter((name) => name !== label.name) : [...names, label.name] }, `${on ? "removed" : "added"} label ${label.name}`); }}>${label.name}</button>`;
       })) : null}
       ${item("Archive", () => setArchive(task, false))}
       ${item("Delete…", () => deleteTask(task))}`, taskMenu);
-    menuOwner = button;
-    button.setAttribute("aria-expanded", "true");
-    taskMenu.setAttribute("aria-label", `Task actions for ${id}`);
-    taskMenu.hidden = false;
-    const box = button.getBoundingClientRect();
-    menuTop = box.top;
-    taskMenu.style.left = `${Math.max(8, Math.min(box.right - taskMenu.offsetWidth, innerWidth - taskMenu.offsetWidth - 8))}px`;
-    taskMenu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - taskMenu.offsetHeight - 8))}px`;
-    taskMenu.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    placeMenu(button, `Task actions for ${id}`, false);
   };
   const menuButton = (task: Task) => html`<button type="button" class="task-menu-button" aria-label=${`Task actions for ${current?.key}-${task.number}`} aria-haspopup="menu" aria-expanded="false"
     @click=${(event: Event) => openMenu(task, event.currentTarget as HTMLButtonElement)}
@@ -600,8 +596,11 @@ async function refresh() {
     <button type="button" aria-label=${`Move ${p.name} up`} ?disabled=${index === 0} @click=${() => moveProject(p, index - 1)}>↑</button>
     <button type="button" aria-label=${`Move ${p.name} down`} ?disabled=${index === projects.length - 1} @click=${() => moveProject(p, index + 1)}>↓</button></li>`), $("projects"));
   document.querySelector("main")!.style.setProperty("--project", tokenColor(current?.color));
-  $("project-title").textContent = current?.name ?? "No project";
-  // "New task…" opens the full form, like the desktop's New Task sheet; the quick-add field stays for title-only tasks.
+  const atHome = home || !current;
+  $("project-title").textContent = atHome ? "Home" : current.name;
+  $("crumbs").hidden = atHome;
+  $("crumb-project").textContent = current?.name ?? "";
+  // "New task" opens the full form, like the desktop's New Task sheet; Enter in its title creates the task.
   const dialog = $<HTMLDialogElement>("new-task-dialog");
   $<HTMLButtonElement>("new-task").disabled = !current || !lanes.length;
   $("new-task").onclick = () => {
@@ -631,7 +630,7 @@ async function refresh() {
     };
     render(html`<form class="edit-form" @submit=${submit}>
       <h2 id="new-task-heading">New task in ${project.name}</h2>
-      <label>Title <input name="title" required></label>
+      <label>Title <input name="title" required autofocus></label>
       ${notesField("notes-new", "")}
       <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name}>${lane.name}</option>`)}</select></label>
       <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value}>${capital(value)}</option>`)}</select></label>
@@ -817,7 +816,7 @@ async function refresh() {
       const stayed = self ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(self)}"]`) : null;
       const place = stayed && (view === "list" || stayed.closest<HTMLElement>("section")?.dataset.laneId === lane) ? stayed
         : task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
-        : kind === "leave" ? (view === "list" ? $("task-title") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
+        : kind === "leave" ? (view === "list" ? $("new-task") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
       place?.focus();
     }
   }
@@ -1185,6 +1184,41 @@ document.addEventListener("focusin", (event) => {
 const taskMenu = $("task-menu");
 let menuOwner: HTMLButtonElement | undefined;
 let menuTop = 0;
+// Shows the popup under (left-aligned) or beside (right-aligned) its button and focuses its first item, or the checked one.
+function placeMenu(button: HTMLButtonElement, label: string, left: boolean) {
+  menuOwner = button;
+  button.setAttribute("aria-expanded", "true");
+  taskMenu.setAttribute("aria-label", label);
+  taskMenu.hidden = false;
+  const box = button.getBoundingClientRect();
+  menuTop = box.top;
+  const x = left ? box.left : box.right - taskMenu.offsetWidth;
+  taskMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - taskMenu.offsetWidth - 8))}px`;
+  taskMenu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - taskMenu.offsetHeight - 8))}px`;
+  taskMenu.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+}
+const menuGroup = (name: string, items: unknown) => html`<div role="group" aria-label=${name}><span class="menu-heading" aria-hidden="true">${name}</span>${items}</div>`;
+// Toolbar menus (filters, Show, Display) reuse the card menu's popup but stay open while check items are toggled.
+let menuBuild: (() => unknown) | undefined;
+const checkItem = (text: string, on: boolean, toggle: () => void, radio = false) => html`<button type="button" role=${radio ? "menuitemradio" : "menuitemcheckbox"} tabindex="-1" aria-checked=${String(on)}
+  @click=${() => { toggle(); render(menuBuild!() as TemplateResult, taskMenu); void refresh(); }}>${text}</button>`;
+function openToolbarMenu(button: HTMLButtonElement, label: string, build: () => unknown) {
+  const wasOpen = menuOwner === button && !taskMenu.hidden;
+  closeMenu();
+  if (wasOpen) return;
+  menuBuild = build;
+  render(build() as TemplateResult, taskMenu);
+  placeMenu(button, label, true);
+}
+// No aria-expanded binding: placeMenu and closeMenu own it, so a re-render cannot reset an open menu's button.
+const toolbarMenu = (name: string, count: number, label: string, build: () => unknown) => html`<button type="button" class="menu-button" ?data-active=${count > 0} aria-haspopup="menu" aria-expanded="false"
+  @click=${(event: Event) => openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build)}
+  @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build); } }}>${name}${count ? ` (${count})` : ""} <span aria-hidden="true">▾</span></button>`;
+const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "low", "medium", "high", "urgent"];
+const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column (Kanban)"]];
+const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
+const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
+  ${menuGroup("Done lane shows", ([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => checkItem(text, doneWindow === value, () => { doneWindow = value; saveDisplay(); }, true)))}`;
 function closeMenu(restoreFocus = false) {
   if (taskMenu.hidden) return;
   taskMenu.hidden = true; render(null, taskMenu);
@@ -1259,6 +1293,7 @@ function setTab(name: typeof tab) {
   if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
 }
 document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => { button.onclick = () => setTab(button.dataset.tab as typeof tab); });
+$("crumb-home").onclick = () => $("home-button").click();
 $("home-button").onclick = () => { if (!editing) { projectSelectionVersion++; setHome(true); void refresh(); } };
 // A tile per project (open and done counts) and the open tasks due within a week, across projects.
 async function renderHome(projects: Project[], version: number) {
@@ -1293,7 +1328,7 @@ $("board-view").onclick = () => setView("board");
 const applySidebar = (hidden: boolean) => {
   // An interrupted sign-out needs the Sync section, so the sidebar stays shown then.
   $("sidebar").hidden = hidden && !signoutStage;
-  $("sidebar-toggle").textContent = hidden ? "Show sidebar" : "Hide sidebar";
+  $("sidebar-toggle").setAttribute("aria-label", hidden ? "Show sidebar" : "Hide sidebar");
   $("sidebar-toggle").setAttribute("aria-expanded", String(!hidden));
 };
 const toggleSidebar = () => {
@@ -1309,25 +1344,10 @@ applyHome(); applyTab();
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "\\") { event.preventDefault(); toggleSidebar(); }
 });
-for (const id of ["filter-hide-done", "filter-due-soon"]) $(id).onchange = () => { void refresh(); };
-// Filter menus float over the board: close them like menus, on a click elsewhere or Escape.
-document.addEventListener("click", (event) => {
-  for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]")) if (!menu.contains(event.target as Node)) menu.open = false;
-});
-for (const id of ["filter-scope", "display-scope"]) $(id).addEventListener("keydown", (event) => {
-  const menu = (event.target as HTMLElement).closest<HTMLDetailsElement>("details.filter-menu");
-  if (event.key !== "Escape" || !menu?.open) return;
-  menu.open = false; menu.querySelector("summary")?.focus(); event.stopPropagation();
-});
-const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column (Kanban)"]];
-render(html`<details class="filter-menu display"><summary>Display</summary><fieldset><legend>Card display options</legend>${displayOptions.map(([key, text]) => html`<label><input type="checkbox" .checked=${display[key]}
-  @change=${(event: Event) => { display[key] = (event.target as HTMLInputElement).checked; setUi("display", JSON.stringify({ ...display, doneWindow })); void refresh(); }}> ${text}</label>`)}
-  <div role="radiogroup" aria-label="Done lane shows"><span class="menu-heading" aria-hidden="true">Done lane shows</span>${([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => html`<label><input type="radio" name="done-window" .checked=${doneWindow === value}
-    @change=${() => { doneWindow = value; setUi("display", JSON.stringify({ ...display, doneWindow })); void refresh(); }}> ${text}</label>`)}</div></fieldset></details>`, $("display-scope"));
 $("filter-clear").onclick = () => {
-  $<HTMLInputElement>("filter-hide-done").checked = false; $<HTMLInputElement>("filter-due-soon").checked = false;
+  hideDone = false; dueSoon = false;
   kindFilter.clear(); priorityFilter.clear(); labelFilter.clear(); moduleFilter = "";
-  $("filter-scope").querySelector("summary")?.focus(); // the button hides itself; keep keyboard focus in the filters
+  $("filter-scope").querySelector("button")?.focus(); // the button hides itself; keep keyboard focus in the toolbar
   void refresh();
 };
 
@@ -1411,22 +1431,6 @@ const openNewProject = () => {
   projectDialog.showModal();
 };
 $("new-project").onclick = openNewProject;
-$("task-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const form = e.currentTarget as HTMLFormElement;
-  const title = $<HTMLInputElement>("task-title");
-  const value = title.value;
-  $("task-create-error").textContent = "";
-  const project = projectId;
-  await whileSubmitting(form, async () => {
-    try {
-      await call("create_task", { project_id: project, title: value, top: settings.addToTop });
-      title.value = "";
-      await refresh(); void syncNow();
-    } catch (error) { $("task-create-error").textContent = `Could not create task: ${(error as Error).message}`; }
-  });
-  title.focus(); // the box was disabled while saving, which dropped focus; stay in it to add several in a row
-};
 const download = (name: string, json: string) => {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
@@ -1436,8 +1440,29 @@ const download = (name: string, json: string) => {
 };
 // Only what the web handles (see the keydown handlers above); the settings dialog lists these.
 const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
-  ["Ctrl+,", "Settings"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
+  ["Ctrl+,", "Settings"], ["F1", "Keyboard shortcuts"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
   ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
+const shortcutList = html`<dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl>`;
+const shortcutsDialog = $<HTMLDialogElement>("shortcuts-dialog");
+const openShortcuts = () => {
+  if (document.querySelector("dialog[open]")) return;
+  render(html`<form @submit=${(event: Event) => event.preventDefault()}>
+    <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+    <ul class="help">
+      <li>Tab enters the board or list as one stop, and Tab again reaches the card's actions button.</li>
+      <li>Arrow keys, Home and End move between tasks.</li>
+      <li>F2 edits the focused task, Ctrl+Enter marks it done and Delete deletes it.</li>
+      <li>Ctrl+[ and Ctrl+] move the focused task between lanes.</li>
+      <li>Alt+N adds a task, and Ctrl+Shift+L adds a link to the focused or open task.</li>
+    </ul>
+    ${shortcutList}
+    <div class="detail-actions"><button type="button" class="primary" @click=${() => shortcutsDialog.close()}>Close</button></div>
+  </form>`, shortcutsDialog);
+  shortcutsDialog.onclose = () => render(null, shortcutsDialog);
+  shortcutsDialog.showModal();
+};
+$("shortcuts-button").onclick = openShortcuts;
+document.addEventListener("keydown", (event) => { if (event.key === "F1" && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) { event.preventDefault(); openShortcuts(); } });
 const settingsDialog = $<HTMLDialogElement>("settings-dialog");
 const openSettings = () => {
   if (document.querySelector("dialog[open]")) return;
@@ -1458,8 +1483,7 @@ const openSettings = () => {
     ${radios("layout", "Default layout", [["list", "List"], ["board", "Kanban"]])}
     ${radios("launch", "Open on launch", [["home", "Home"], ["last", "Last project"]])}
     ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
-    <section aria-labelledby="shortcuts-heading"><h3 id="shortcuts-heading">Shortcuts</h3>
-      <dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl></section>
+    <section aria-labelledby="shortcuts-heading"><h3 id="shortcuts-heading">Shortcuts</h3>${shortcutList}</section>
     <div class="detail-actions"><button type="button" class="primary" @click=${() => settingsDialog.close()}>Close</button></div>
   </form>`, settingsDialog);
   settingsDialog.onclose = () => render(null, settingsDialog);
