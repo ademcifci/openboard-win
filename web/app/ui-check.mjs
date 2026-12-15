@@ -19,6 +19,8 @@ const addTask = async (p, title) => { // New task dialog; Enter in its title cre
   await dialog.waitFor({ state: "hidden" });
 };
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
+// The details panel is a modal dialog at every width, so the board, sidebar and toolbar are inert until it is closed.
+const closePanel = async (p) => { const d = p.locator("#task-detail"); if (await d.isVisible()) { await d.getByRole("button", { name: "Close", exact: true }).click(); await d.waitFor({ state: "hidden" }); } };
 let browser;
 try {
   const origin = `http://127.0.0.1:${port}`;
@@ -216,11 +218,14 @@ try {
   assert((await m.getByRole("menuitem").allTextContents()).join("|") === "Copy ID|Pin task|Archive task|Move to top of lane|Move to bottom of lane|Delete task…", "The More menu lists the task commands");
   await m.keyboard.press("Escape");
   assert(await det.getByRole("button", { name: "More" }).evaluate((b) => document.activeElement === b), "Escape in the More menu should return focus to More");
+  await closePanel(m);
   await choose("Beta", "Edit");
   await m.waitForFunction(() => document.activeElement?.getAttribute("name") === "title", null, { timeout: 5000 }).catch(() => { throw new Error("Edit from the menu did not focus the title"); });
   await m.getByRole("button", { name: "Cancel edit" }).click();
+  await closePanel(m);
   await choose("Beta", "Add link…");
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Add link from the menu did not focus the link target"); });
+  await closePanel(m);
   await choose("Gamma", "Mark done");
   await m.locator("#board-status").getByText("Gamma marked done.").waitFor();
   await actions("Gamma").click();
@@ -244,6 +249,7 @@ try {
   await card("Alpha").focus();
   await m.keyboard.press("Control+Shift+L");
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Ctrl+Shift+L did not focus the link target"); });
+  await closePanel(m);
 
   // Display menu: chips and the backlog lane can be hidden, and the choice survives a reload.
   const displayButton = m.getByRole("button", { name: /^Display/ });
@@ -503,7 +509,7 @@ try {
   await hashIs("#/t/ONE-1", "Opening a task should put it in the address");
   await a.reload();
   await a.locator("#task-detail").getByRole("heading", { name: "First" }).waitFor({ timeout: 20000 });
-  await a.getByRole("button", { name: "Two", exact: true }).click();
+  await a.evaluate(() => { location.hash = "#/p/TWO/list"; }); // the open panel is modal, so the sidebar is inert: switch by address
   await a.getByRole("heading", { name: "Two", level: 1 }).waitFor();
   await hashIs("#/p/TWO/list", "Switching project should change the address");
   await a.goBack();
@@ -987,10 +993,10 @@ try {
   assert((await labelsButton.textContent()).includes("Bug") && (await labelsButton.textContent()).includes("Polish"), "The Labels button should list the chosen labels");
   await pk.reload();
   await pk.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
-  await pk.locator("#tasks").getByRole("button", { name: /Pick me/ }).click();
+  await pickPanel.getByLabel("Priority", { exact: true }).waitFor({ timeout: 5000 }).catch(() => pk.locator("#tasks").getByRole("button", { name: /Pick me/ }).click()); // the address reopens the modal panel, and the board behind it is inert
   assert(await pickPanel.getByLabel("Priority", { exact: true }).inputValue() !== "none" && await pickPanel.getByLabel("Type", { exact: true }).inputValue() === "bug" && await pickPanel.getByLabel("Lane", { exact: true }).locator("option:checked").textContent() === "In Progress"
     && await pickPanel.getByLabel("Module", { exact: true }).locator("option:checked").textContent() === "Core" && (await pickPanel.getByRole("button", { name: /^Labels/ }).textContent()).includes("Polish"), "Picker values should survive a reload");
-  // At 800 px the pickPanel is the modal drawer: the same pickers work inside it.
+  // The panel is a modal at every width, including 800 px: the same pickers work inside it.
   await pk.setViewportSize({ width: 800, height: 600 });
   await pk.waitForFunction(() => document.getElementById("task-detail").getAttribute("aria-modal") === "true", null, { timeout: 5000 });
   await pickChoose("Type", "feature");
@@ -1094,6 +1100,14 @@ try {
   const focusId = async () => { await x.waitForTimeout(150); return x.evaluate(() => document.activeElement?.id ?? ""); }; // the settled focus
   const onCard = (name) => x.waitForFunction((n) => document.activeElement?.matches("button[data-task-id]") && document.activeElement.textContent.includes(n), name, { timeout: 3000 }).then(() => true, () => false);
   const focusIn = (selector) => x.evaluate((sel) => !!document.activeElement?.closest(sel), selector);
+  // The open task panel is a modal dialog at every width: named by the task, the rest of the page inert, Tab and Shift+Tab wrap inside it.
+  const assertModalPanel = async (width) => {
+    assert(await x.evaluate(() => { const d = document.getElementById("task-detail"); return d.getAttribute("role") === "dialog" && d.getAttribute("aria-modal") === "true" && !!document.getElementById(d.getAttribute("aria-labelledby")) && document.getElementById("sidebar").inert && document.querySelector("main").inert && document.getElementById("skip-link").inert; }), `At ${width}px the open task panel should be a modal dialog with the rest of the page inert`);
+    for (const shift of [false, true]) for (let i = 0; i < 40; i++) {
+      await x.keyboard.press(shift ? "Shift+Tab" : "Tab");
+      assert(await focusIn("#task-detail"), `At ${width}px focus left the task panel (${shift ? "Shift+" : ""}Tab press ${i + 1})`);
+    }
+  };
   // Skip link, titles, landmarks, headings.
   await x.reload(); await x.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
   await x.keyboard.press("Tab");
@@ -1124,15 +1138,15 @@ try {
   await xcard("Alpha").click();
   const taskId = (await x.locator("#task-detail .detail-head p").textContent()).split(" · ")[0]; // KEY-1
   assert(await focusId() === "task-heading" && await x.title() === `${taskId} Alpha · OpenBoard`, `Click should focus the panel heading (${await focusId()}) and title the page: ${await x.title()}`);
-  assert(await x.evaluate(() => document.getElementById("task-detail").getAttribute("role") === "complementary" && !document.getElementById("sidebar").inert && !document.querySelector("main").inert), "Wide screens keep the non-modal column");
+  await assertModalPanel(1440);
   await x.keyboard.press("Escape");
   assert(await onCard("Alpha") && await x.locator("#task-detail").isHidden(), "Escape should close the panel and return focus to the card");
   await x.keyboard.press("Enter");
   assert(await focusId() === "task-heading", "Enter on a card should focus the panel heading");
   await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Alpha"), "Close should return focus to the card");
-  await xcard("Alpha").click(); await xcard("Beta").focus(); await x.keyboard.press("ArrowDown");
-  assert(await x.evaluate(() => document.activeElement?.matches("button[data-task-id]")) && await x.locator("#task-detail h2").textContent() === "Alpha", "Arrow keys move focus on the board and leave the panel alone");
+  await xcard("Alpha").click(); await xcard("Beta").focus(); // the board is inert behind the modal panel, so focus() does nothing
+  assert(await focusIn("#task-detail") && await x.locator("#task-detail h2").textContent() === "Alpha", "The board behind the open panel should not take focus");
   await x.getByRole("button", { name: "Close", exact: true }).click();
   await x.getByLabel("Search projects and tasks").fill("Gamma");
   await x.locator("#search-results").getByRole("button", { name: /Gamma/ }).click();
@@ -1200,9 +1214,17 @@ try {
   await xcard("Beta").click();
   await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Beta"), "Close details in the drawer should return focus to the card");
+  // Phone width: the panel is stacked in the page, and still a modal dialog.
+  await x.setViewportSize({ width: 390, height: 844 });
+  await xcard("Beta").click();
+  await x.waitForFunction(() => document.activeElement?.id === "task-heading").catch(() => { throw new Error("The panel should take focus to its heading at 390px"); });
+  await assertModalPanel(390);
+  await x.keyboard.press("Escape");
+  assert(await onCard("Beta") && await x.evaluate(() => !document.getElementById("sidebar").inert && !document.querySelector("main").inert), "At 390px Escape should close the panel, lift the inert state and return focus to the card");
+  // Widening with the panel open keeps it a modal.
   await xcard("Beta").click();
   await x.setViewportSize({ width: 1440, height: 900 });
-  assert(await x.evaluate(() => !document.getElementById("sidebar").inert && document.getElementById("task-detail").getAttribute("role") === "complementary"), "Widening the window should end the modal drawer");
+  assert(await x.evaluate(() => document.getElementById("sidebar").inert && document.getElementById("task-detail").getAttribute("role") === "dialog"), "Widening the window should leave the open panel modal");
   await x.close();
 
   // Windows High Contrast (Chromium only): focus, the current card and label dots stay visible in the system palette.

@@ -1463,12 +1463,9 @@ document.addEventListener("click", (event) => { if (!taskMenu.contains(event.tar
 addEventListener("resize", () => closeMenu());
 // The menu is fixed, so it would float off its card once the card moves; scrolling that leaves the card in place (focusing a menu item) keeps it open.
 addEventListener("scroll", () => { if (menuOwner && menuOwner.getBoundingClientRect().top !== menuTop) closeMenu(); }, true);
-// Escape closes the details drawer (narrow windows), or the panel when focus is inside it, and focus returns to the task's card or row.
-const drawerWidth = matchMedia("(min-width: 721px) and (max-width: 1100px)");
+// Escape closes the details dialog and focus returns to the task's card or row.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || editing || !selectedTask || $("task-detail").hidden || !taskMenu.hidden || document.querySelector("dialog[open]")) return;
-  const inside = $("task-detail").contains(event.target as Node);
-  if (!inside && (!drawerWidth.matches || (event.target as HTMLElement).closest("input, textarea, select"))) return;
   event.preventDefault();
   void closeDetails(selectedTask);
 });
@@ -1478,19 +1475,17 @@ async function closeDetails(id: string) {
   const container = $(view === "list" ? "tasks" : "board");
   (container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(id)}"]`) ?? container.querySelector<HTMLElement>("button[data-task-id]") ?? $("project-title")).focus();
 }
-// In the drawer range the panel covers the board, so it is a modal: the rest of the page is inert, focus is held inside and the panel is a dialog.
+// The panel is a modal dialog at every width: the rest of the page is inert, focus is held inside and open focuses the panel if it is elsewhere.
 function syncDrawer() {
   const aside = $("task-detail");
-  const modal = drawerWidth.matches && !aside.hidden;
+  const modal = !aside.hidden;
   for (const part of [$("skip-link"), $("sidebar"), document.querySelector("main")!]) part.inert = modal;
-  if (modal) { aside.setAttribute("role", "dialog"); aside.setAttribute("aria-modal", "true"); } else { aside.setAttribute("role", "complementary"); aside.removeAttribute("aria-modal"); } // a div, so the dialog role is valid while modal
   const at = document.activeElement;
   if (modal && !aside.contains(at) && !at?.closest("dialog")) (aside.querySelector<HTMLElement>("h2[tabindex]") ?? aside.querySelector<HTMLElement>("button, input"))?.focus();
 }
-drawerWidth.onchange = syncDrawer;
 new MutationObserver(syncDrawer).observe($("task-detail"), { attributes: true, attributeFilter: ["hidden"] });
 $("task-detail").addEventListener("keydown", (event) => {
-  if (event.key !== "Tab" || event.defaultPrevented || !drawerWidth.matches) return;
+  if (event.key !== "Tab" || event.defaultPrevented) return;
   const items = Array.from($("task-detail").querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex="0"]')).filter((item) => !item.closest("[hidden]") && !(item as HTMLButtonElement).disabled && item.tabIndex >= 0 && item.checkVisibility());
   const at = items.indexOf(document.activeElement as HTMLElement);
   if (event.shiftKey ? at === 0 : at === items.length - 1) { event.preventDefault(); items[event.shiftKey ? items.length - 1 : 0]?.focus(); }
