@@ -251,12 +251,12 @@ try {
   const openDisplay = async () => { if (await displayButton.getAttribute("aria-expanded") !== "true") await displayButton.click(); };
   await card("Alpha").getByText("High", { exact: true }).waitFor();
   await openDisplay();
-  assert(await displayBox("Priority").isChecked() && !(await displayBox("Module").isChecked()) && await displayBox("Backlog column (Kanban)").isChecked(), "Display defaults should match the desktop");
+  assert(await displayBox("Priority").isChecked() && !(await displayBox("Module").isChecked()) && await displayBox("Backlog column").isChecked(), "Display defaults should match the desktop");
   await displayBox("Priority").uncheck();
   await card("Alpha").getByText("High", { exact: true }).waitFor({ state: "detached" });
   await displayBox("Compact cards").check();
   await m.locator("#board.compact").waitFor({ timeout: 5000 }).catch(() => { throw new Error("Compact cards did not set the board class"); });
-  await displayBox("Backlog column (Kanban)").uncheck();
+  await displayBox("Backlog column").uncheck();
   await m.locator('#board section:has(> h2:has-text("Backlog"))').waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("The backlog lane should be hidden in Kanban"); });
   await m.keyboard.press("Escape");
   assert(await displayButton.getAttribute("aria-expanded") === "false" && await displayButton.evaluate((b) => document.activeElement === b), "Esc did not close the Display menu and return focus to its button");
@@ -268,19 +268,20 @@ try {
   await m.locator("#board-status").getByText("Stashed added.").waitFor();
   assert(await card("Stashed").count() === 0, "A backlog task showed in Kanban with the backlog hidden");
   await m.getByRole("button", { name: "List", exact: true }).click();
-  await m.locator("#tasks").getByRole("button", { name: /Stashed/ }).waitFor();
+  await m.locator("#tasks:not([hidden])").waitFor({ state: "attached" });
+  assert(await m.locator("#tasks").getByRole("button", { name: /Stashed/ }).count() === 0 && await m.locator('#tasks h2:has-text("Backlog")').count() === 0, "The hidden backlog lane should not show in the List either");
   await m.getByRole("button", { name: "Kanban", exact: true }).click();
   await m.reload();
   await m.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
   await m.locator("#board.compact").waitFor({ timeout: 5000 }).catch(() => { throw new Error("Compact did not survive a reload"); });
   assert(await m.locator('#board section:has(> h2:has-text("Backlog"))').count() === 0 && await card("Alpha").count() === 0, "Hidden backlog did not survive a reload");
+  await openDisplay();
+  await displayBox("Backlog column").check();
+  await m.locator('#board section:has(> h2:has-text("Backlog"))').waitFor();
   await m.getByRole("button", { name: "List", exact: true }).click();
   await m.locator("#tasks").getByRole("button", { name: /Alpha/ }).waitFor();
   assert(await m.locator("#tasks").getByText("High", { exact: true }).count() === 0, "Hidden priority did not survive a reload");
   await m.getByRole("button", { name: "Kanban", exact: true }).click();
-  await openDisplay();
-  await displayBox("Backlog column (Kanban)").check();
-  await m.locator('#board section:has(> h2:has-text("Backlog"))').waitFor();
 
   // App shell header: breadcrumb, shortcuts dialog (button and F1), filter status line.
   await m.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Projects", exact: true }).waitFor();
@@ -679,7 +680,7 @@ try {
   // List: a row that stays in the list after Mark done keeps focus.
   await f.getByRole("button", { name: "List", exact: true }).click();
   await f.evaluate(() => document.querySelector(".content").scrollTo(0, 0));
-  const row = f.locator("#tasks li").filter({ hasText: "Item 3" });
+  const row = f.locator("#tasks .task-row").filter({ hasText: "Item 3" });
   await row.getByRole("button", { name: /^Task actions for/ }).click();
   await fmenu.getByRole("menuitem", { name: "Mark done", exact: true }).click();
   await f.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]") && document.activeElement.textContent.includes("Item 3"), null, { timeout: 5000 }).catch(async () => { throw new Error(`Mark done in the List should keep focus on the row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
@@ -690,7 +691,7 @@ try {
     await fmenu.getByRole("group", { name: "Lane" }).getByRole("menuitemradio", { name: lane, exact: true }).click();
   };
   await moveVia(f.locator("#tasks button[data-task-id]").filter({ hasText: "Item 3" }), "Backlog");
-  await f.waitForFunction(() => (row => row?.textContent.includes("Item 3") && row.querySelector(".lane-name").textContent === "Backlog")(document.activeElement?.closest("#tasks li")), null, { timeout: 5000 })
+  await f.waitForFunction(() => (row => row?.textContent.includes("Item 3") && row.closest("[data-lane-id]").querySelector("h2").textContent.startsWith("Backlog"))(document.activeElement?.closest("#tasks .task-row")), null, { timeout: 5000 })
     .catch(async () => { throw new Error(`Lane move in the List should keep focus in the moved row: ${await f.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
   await f.getByRole("button", { name: "Kanban", exact: true }).click();
   await moveVia(fcard("Item 3"), "In Progress");
@@ -717,7 +718,8 @@ try {
     assert(!await inside(), `${layout}: the third Tab should leave the board`);
     await cardOf("Item 4").focus();
     const first = layout === "Kanban" ? await f.evaluate(() => document.activeElement.closest("section").querySelector("button[data-task-id] .card-title").textContent) : await f.locator("#tasks .card-title").first().textContent();
-    await f.keyboard.press("Home"); assert(await title() === first, `${layout}: Home should go to the first card: ${await title()}`);
+    await f.keyboard.press("Home");
+    assert(layout === "List" ? await f.evaluate(() => document.activeElement?.matches("#tasks > li:first-child > h2")) : await title() === first, `${layout}: Home should go to the first card (the List's first header): ${await title()}`);
     await f.keyboard.press("End"); const last = await title(); assert(last !== first, `${layout}: End should go to the last card`);
     await f.keyboard.press("ArrowUp"); assert(await title() !== last, `${layout}: Up should move`);
     await f.keyboard.press("ArrowDown"); assert(await title() === last, `${layout}: Down should move`);
@@ -768,6 +770,57 @@ try {
   await chooseWindow("Last 30 days");
   await chooseWindow("All completed");
   await oldNews.waitFor({ timeout: 5000 }).catch(() => { throw new Error("All completed should show a task done long ago"); });
+
+  // Grouped List: a focusable header per lane (empty lanes hidden), roving keys across headers and rows.
+  const gl = await (await browser.newContext()).newPage();
+  gl.on("pageerror", (e) => { throw e; });
+  await gl.goto(origin);
+  await gl.getByRole("button", { name: "New project…" }).click();
+  await gl.getByLabel("Project name").fill("Grouped");
+  await gl.getByRole("button", { name: "Create project" }).click();
+  await gl.getByRole("heading", { name: "Grouped", level: 1 }).waitFor();
+  for (const [title, lane] of [["G1", "To Do"], ["G2", "To Do"], ["G3", "In Progress"], ["G4", "In Progress"], ["G5", "Backlog"]]) {
+    await gl.getByRole("button", { name: /^New task/ }).click();
+    const gd = gl.getByRole("dialog", { name: /New task in/ });
+    await gd.getByLabel("Title", { exact: true }).fill(title);
+    await gd.getByLabel("Lane").selectOption({ label: lane });
+    await gd.getByRole("button", { name: "Create task" }).click();
+    await gl.locator("#tasks").getByRole("button", { name: title }).waitFor();
+  }
+  const headers = () => gl.locator("#tasks h2").evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")));
+  assert(JSON.stringify(await headers()) === JSON.stringify(["Backlog, 1 task", "To Do, 2 tasks", "In Progress, 2 tasks"]), `List headers: ${await headers()}`);
+  assert(await gl.getByRole("heading", { name: "To Do, 2 tasks" }).count() === 1 && await gl.getByRole("heading", { name: "Backlog, 1 task" }).count() === 1, "A header's name should be the lane and its task count");
+  assert(await gl.evaluate(() => [...document.querySelectorAll("#tasks > li")].every((li, i, all) => li.firstElementChild.matches("h2") && li.dataset.laneId && all.length === 3)) && await gl.locator("#tasks .lane-name").count() === 0, "Groups should be list items (position in set) holding a header and rows, with no lane column");
+  assert(await gl.locator("#tasks h2[tabindex='0'], #tasks button[data-task-id][tabindex='0']").count() === 1, "The List should be one Tab stop");
+  const at = () => gl.evaluate(() => { const a = document.activeElement; return a?.matches("h2") ? `H:${a.getAttribute("aria-label")}` : a?.matches("button[data-task-id]") ? a.querySelector(".card-title").textContent : `?${a?.tagName}`; });
+  await gl.locator("#tasks").getByRole("button", { name: "G1" }).focus();
+  await gl.keyboard.press("ArrowUp"); assert(await at() === "H:To Do, 2 tasks", `Up from a first row should reach its header: ${await at()}`);
+  await gl.keyboard.press("ArrowUp"); assert(await at() === "G5", `Up from a header should reach the previous lane's last row: ${await at()}`);
+  await gl.keyboard.press("ArrowDown"); await gl.keyboard.press("ArrowDown"); assert(await at() === "G1", `Down from a header should reach its first row: ${await at()}`);
+  await gl.keyboard.press("ArrowDown"); await gl.keyboard.press("ArrowDown"); assert(await at() === "H:In Progress, 2 tasks", `Down from a last row should reach the next header: ${await at()}`);
+  await gl.keyboard.press("PageUp"); assert(await at() === "H:To Do, 2 tasks", `PageUp on a header should reach the previous header: ${await at()}`);
+  await gl.keyboard.press("PageDown"); await gl.keyboard.press("PageDown"); assert(await at() === "H:In Progress, 2 tasks", `PageDown on the last header should stay: ${await at()}`);
+  await gl.keyboard.press("Enter"); assert(await at() === "G3", `Enter on a header should go to its first row: ${await at()}`);
+  await gl.keyboard.press("ArrowDown"); await gl.keyboard.press("PageUp"); assert(await at() === "H:In Progress, 2 tasks", `PageUp on a row should reach its header: ${await at()}`);
+  await gl.keyboard.press("Home"); assert(await at() === "H:Backlog, 1 task", `Home should reach the first header: ${await at()}`);
+  await gl.keyboard.press("End"); assert(await at() === "G4", `End should reach the last row: ${await at()}`);
+  await gl.keyboard.press("Escape"); assert(await at() === "H:In Progress, 2 tasks", `Esc on a row should reach its header: ${await at()}`);
+  await gl.keyboard.press("Space"); assert(await at() === "G3", `Space on a header should go to its first row: ${await at()}`);
+  await gl.keyboard.press("Enter");
+  await gl.waitForFunction(() => document.activeElement?.id === "task-heading", null, { timeout: 5000 }).catch(() => { throw new Error("Enter on a row should open the task and focus the panel heading"); });
+  assert(await gl.locator("#task-detail h2").textContent() === "G3", "Enter on a row opened the wrong task");
+  await gl.getByRole("button", { name: "Close details" }).click();
+  await gl.waitForFunction(() => document.activeElement?.matches("#tasks button[data-task-id]"), null, { timeout: 5000 }); // closing hands focus back to the row
+  // Deleting the only row of a lane drops the group: focus lands on the next group's header.
+  gl.on("dialog", (d) => d.accept());
+  await gl.locator("#tasks").getByRole("button", { name: "G5" }).focus(); await gl.keyboard.press("Delete");
+  await gl.waitForFunction(() => document.activeElement?.matches("#tasks h2") && document.activeElement.textContent.startsWith("To Do"), null, { timeout: 5000 }).catch(async () => { throw new Error(`Deleting the last row of a lane should focus the next header: ${await at()}`); });
+  // Filters hide emptied lanes.
+  await gl.getByRole("group", { name: "Filter and view tasks" }).getByRole("button", { name: /^Priority/ }).click();
+  await gl.getByRole("menu").getByRole("menuitemcheckbox", { name: "High" }).click();
+  await gl.keyboard.press("Escape");
+  await gl.locator("#tasks h2").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => { throw new Error("A filter matching nothing should draw no lane headers"); });
+  await gl.close();
 
   // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.
   const sb = await (await browser.newContext({ viewport: { width: 800, height: 600 }, acceptDownloads: true })).newPage();

@@ -499,8 +499,26 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; await refresh(); }
   };
+  // The List's one Tab stop, in reading order over headers and rows (the desktop's BoardNav.RouteList): Up/Down step, Home/End jump to the first header and the last row,
+  // PageDown/PageUp go between headers, Enter or Space on a header goes to its first row, Esc on a row goes back to its header. Enter on a row opens the task (the button's click).
+  function listKey(event: KeyboardEvent): boolean {
+    if (editing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+    const from = event.currentTarget as HTMLElement, onHeader = from.matches("h2");
+    const items = Array.from($("tasks").querySelectorAll<HTMLElement>("h2, button[data-task-id]"));
+    const headers: HTMLElement[] = items.filter((item) => item.matches("h2"));
+    const own: HTMLElement = from.closest("[data-lane-id]")!.querySelector("h2")!;
+    const at = items.indexOf(from);
+    const target: Record<string, HTMLElement | undefined> = { ArrowUp: items[at - 1], ArrowDown: items[at + 1], Home: items[0], End: items[items.length - 1],
+      PageDown: headers[headers.indexOf(own) + 1], PageUp: onHeader ? headers[headers.indexOf(own) - 1] : own };
+    if (onHeader) target.Enter = target[" "] = items[at + 1]; // a header is only drawn with rows, so the next item is its first row
+    else target.Escape = own;
+    if (!(event.key in target)) return false;
+    event.preventDefault(); target[event.key]?.focus();
+    return true;
+  }
   const taskKey = async (event: KeyboardEvent, task: Task) => {
     if (!current || editing || event.altKey || event.metaKey || event.shiftKey) return;
+    if (view === "list" && listKey(event)) return;
     if (!event.ctrlKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       const button = event.currentTarget as HTMLButtonElement;
       const section = button.closest<HTMLElement>("#board section");
@@ -867,7 +885,11 @@ async function refresh() {
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
-  render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)}${menuButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
+  // List: rows under a focusable header per lane, as on the desktop; empty lanes are not drawn, the backlog follows the Display setting.
+  const listGroups = lanes.filter((lane) => display.backlog || lane.status !== "backlog").map((lane) => ({ lane, items: visibleTasks.filter((task) => task.lane_id === lane.id) })).filter((group) => group.items.length);
+  render(view === "list" ? repeat(listGroups, (group) => group.lane.id, ({ lane, items }) => html`<li data-lane-id=${lane.id}>
+    <h2 tabindex="-1" aria-label=${`${lane.name}, ${items.length} ${items.length === 1 ? "task" : "tasks"}`} @keydown=${listKey}>${lane.name}<span class="muted">${items.length}</span></h2>
+    <ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul></li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
   render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
@@ -879,7 +901,7 @@ async function refresh() {
   }
   syncRoving();
   if (pendingFocus) {
-    const { kind, at, from, target, lane, self } = pendingFocus; pendingFocus = undefined;
+    const { kind, at, from, target, lane, laneAt, self } = pendingFocus; pendingFocus = undefined;
     const now = document.activeElement;
     // Focus is free to take when it fell to the page, or still sits where the command started (the button that opened a dialog, the Restore button).
     if (Date.now() - at < 2000 && (!now || now === document.body || !now.isConnected || (kind !== "keep" && now === from))) {
@@ -889,7 +911,9 @@ async function refresh() {
       const stayed = self ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(self)}"]`) : null;
       const place = stayed && (view === "list" || stayed.closest<HTMLElement>("section")?.dataset.laneId === lane) ? stayed
         : task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
-        : kind === "leave" ? (view === "list" ? $("new-task") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h2`)) : null;
+        : kind === "leave" ? (view === "list" // an emptied group is not drawn: the next group's header, else the last one's
+          ? container.querySelector<HTMLElement>(`[data-lane-id="${CSS.escape(lane ?? "")}"] h2`) ?? Array.from(container.querySelectorAll<HTMLElement>("h2")).at(Math.min(laneAt ?? 0, container.children.length - 1)) ?? $("new-task")
+          : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h2`)) : null;
       place?.focus();
     }
   }
@@ -1236,18 +1260,18 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
 // Focus after a command (windows/FOCUS.md). Call at the very start, before confirm(); call the result right before the
 // command's own write, and the next render puts focus on the card (Show/Keep), or on the next card, the previous one
 // or the lane header (Leave), unless it is older than 2 s or the user moved focus elsewhere meanwhile.
-type PendingFocus = { kind: "leave" | "show" | "keep"; at: number; from: Element | null; target?: string; lane?: string; self?: string };
+type PendingFocus = { kind: "leave" | "show" | "keep"; at: number; from: Element | null; target?: string; lane?: string; laneAt?: number; self?: string };
 let pendingFocus: PendingFocus | undefined;
 function expectFocus(kind: PendingFocus["kind"], id: string, from = document.activeElement): () => void {
   const pending: PendingFocus = { kind, at: 0, from, target: id };
   if (kind === "leave") {
     const card = from?.closest("#board, #tasks") ? from.closest("li")?.querySelector<HTMLElement>("button[data-task-id]") : null;
     if (!card || card.dataset.taskId !== id) return () => {}; // not on the board, or acting on another card: leave focus alone
-    const scope = card.closest<HTMLElement>("section") ?? $("tasks");
+    const scope = card.closest<HTMLElement>("[data-lane-id]")!; // the Kanban lane, or the List's group
     const cards = Array.from(scope.querySelectorAll<HTMLElement>("button[data-task-id]"));
     const at = cards.indexOf(card);
     pending.target = (cards[at + 1] ?? cards[at - 1])?.dataset.taskId;
-    pending.lane = scope.dataset.laneId; pending.self = id;
+    pending.lane = scope.dataset.laneId; pending.laneAt = Array.from(scope.parentElement!.children).indexOf(scope); pending.self = id;
   }
   return () => { pending.at = Date.now(); pendingFocus = pending; };
 }
@@ -1306,7 +1330,7 @@ const toolbarMenu = (name: string, count: number, label: string, build: () => un
   @click=${(event: Event) => openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build)}
   @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build); } }}>${name}${count ? ` (${count})` : ""} <span aria-hidden="true">▾</span></button>`;
 const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "low", "medium", "high", "urgent"];
-const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column (Kanban)"]];
+const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column"]];
 const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
 const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
   ${menuGroup("Done lane shows", ([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => checkItem(text, doneWindow === value, () => { doneWindow = value; saveDisplay(); }, true)))}`;
@@ -1610,6 +1634,7 @@ const openShortcuts = () => {
     <ul class="help">
       <li>Tab enters the board or list as one stop, and Tab again reaches the card's actions button.</li>
       <li>Arrow keys, Home and End move between tasks.</li>
+      <li>In the List, tasks sit under a header for each lane: Page Down and Page Up move between headers, Enter on a header goes to its first task, and Esc on a task goes back to its header.</li>
       <li>F2 edits the focused task, Ctrl+Enter marks it done and Delete deletes it.</li>
       <li>Ctrl+[ and Ctrl+] move the focused task between lanes.</li>
       <li>Alt+N adds a task, and Ctrl+Shift+L adds a link to the focused or open task.</li>

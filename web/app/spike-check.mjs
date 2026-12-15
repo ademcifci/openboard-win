@@ -31,11 +31,11 @@ for (const [name, type, opts] of targets) {
     await page.locator("#projects li").filter({ hasText: pn }).waitFor();
     for (const t of ["one", "two"]) {
       await addTask(page, t);
-      await page.locator("#tasks li").filter({ hasText: t }).waitFor();
+      await page.locator("#tasks .task-row").filter({ hasText: t }).waitFor();
     }
     const t0 = Date.now();
     await page.reload();
-    await page.locator("#tasks li").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
+    await page.locator("#tasks .task-row").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
     const reloadMs = Date.now() - t0;
     const first = await page.locator("#status").getAttribute("data-first-list");
     // Export lives in Settings > Data.

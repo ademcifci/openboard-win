@@ -181,7 +181,7 @@ button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text)
 .presets { display: flex; flex-wrap: wrap; gap: 4px; grid-column: 1 / -1; }
 
 /* Card actions menu: the "..." button sits top right of a card (inline in list rows); the popup reuses the filter menus' look. */
-#board li, #tasks li { position: relative; }
+#board li, #tasks .task-row { position: relative; }
 #board li > button[data-task-id] { padding-right: 40px; }
 #board li > button[data-task-id][aria-current="true"] { padding-right: 39px; }
 .task-menu-button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; font-weight: 700; }
@@ -198,31 +198,29 @@ button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text)
 .task-menu [role="group"] { display: flex; flex-direction: column; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .menu-heading { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 12px; }
 
-/* List: one full-width row per task: key and title (chips under it) | lane | "..." menu, in a card-like row. */
-#tasks { display: flex; flex-direction: column; gap: 6px; }
-#tasks li { display: grid; grid-template-columns: minmax(0, 1fr) 140px 44px; align-items: center; background: var(--surface); border: 1px solid var(--card-line); border-radius: 8px; min-height: 48px; }
-#tasks li:hover { border-color: color-mix(in srgb, var(--project) 45%, var(--card-line)); }
-#tasks li:has(> button[aria-current="true"]) { border: 2px solid var(--accent-text); box-shadow: 0 2px 6px rgba(40, 30, 80, 0.12); }
-#tasks li > button[data-task-id] { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; padding: 8px 12px; min-height: 46px; border: 0; background: transparent; border-radius: 8px; }
+/* List: tasks grouped under a focusable header per lane; one full-width row per task: key and title (chips under it) | "..." menu. */
+#tasks, #tasks ul { display: flex; flex-direction: column; gap: 6px; list-style: none; margin: 0; padding: 0; }
+#tasks { gap: 12px; }
+#tasks h2 { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; }
+#tasks h2:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+#tasks .task-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; background: var(--surface); border: 1px solid var(--card-line); border-radius: 8px; min-height: 48px; }
+#tasks .task-row:hover { border-color: color-mix(in srgb, var(--project) 45%, var(--card-line)); }
+#tasks .task-row:has(> button[aria-current="true"]) { border: 2px solid var(--accent-text); box-shadow: 0 2px 6px rgba(40, 30, 80, 0.12); }
+#tasks .task-row > button[data-task-id] { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; padding: 8px 12px; min-height: 46px; border: 0; background: transparent; border-radius: 8px; }
 /* Ring the whole row, not just the key-and-title button inside it. */
-#tasks li > button[data-task-id]:focus-visible { outline: none; }
-#tasks li:has(> button[data-task-id]:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+#tasks .task-row > button[data-task-id]:focus-visible { outline: none; }
+#tasks .task-row:has(> button[data-task-id]:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 #tasks .card-key { grid-column: 1; }
 #tasks .card-title { grid-column: 2; margin: 0; }
 #tasks .card-meta { grid-column: 2; margin: 4px 0 0; }
-#tasks .lane-name { grid-column: 2; grid-row: 1; min-width: 0; padding: 0 8px; overflow-wrap: anywhere; }
-#tasks .task-menu-button { grid-column: 3; grid-row: 1; justify-self: center; }
+#tasks .task-menu-button { grid-column: 2; grid-row: 1; justify-self: center; }
 @media (max-width: 720px) {
-  #tasks li { grid-template-columns: minmax(0, 1fr) 44px; }
-  #tasks li > button[data-task-id] { grid-template-columns: 56px minmax(0, 1fr); }
-  #tasks .task-menu-button { grid-column: 2; }
-  #tasks .lane-name { grid-column: 1; grid-row: 2; padding: 0 12px 8px 68px; }
+  #tasks .task-row > button[data-task-id] { grid-template-columns: 56px minmax(0, 1fr); }
 }
 #sync-section { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 #sync-section > form { align-self: stretch; }
 #data-section { display: flex; flex-direction: column; gap: 8px; }
 #sync-setup { font-size: 13px; padding: 8px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
-.lane-name { color: var(--muted); font-size: 12px; min-width: 96px; }
 
 /* Compact list rows (links, lanes, labels, modules, archived items). */
 ul.rows > li .row-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
@@ -397,8 +395,8 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 
 /* Windows High Contrast: state must not rest on a fill alone (fills are replaced by the system palette). */
 @media (forced-colors: active) {
-  :focus-visible, #tasks li:has(> button[data-task-id]:focus-visible) { outline: 2px solid Highlight; }
-  button[data-task-id][aria-current="true"], #tasks li:has(> button[aria-current="true"]),
+  :focus-visible, #tasks .task-row:has(> button[data-task-id]:focus-visible) { outline: 2px solid Highlight; }
+  button[data-task-id][aria-current="true"], #tasks .task-row:has(> button[aria-current="true"]),
   .sidebar li > button:is([aria-current="true"], [aria-current="page"]),
   .segmented button[aria-pressed="true"],
   #project-tabs button[aria-current="page"],
