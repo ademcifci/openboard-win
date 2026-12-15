@@ -381,6 +381,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await boardCard.focus();
   await b.keyboard.press("Control+Enter");
   await boardCard.click(); // the panel shows the task as done: no Mark done button
+  await b.locator("#task-detail").getByRole("heading", { name: "Dialog task" }).waitFor(); // the panel opens a refresh after the click; until then "Mark done" is trivially absent
   await b.getByRole("button", { name: "Mark done" }).waitFor({ state: "detached" });
   await closePanel(b);
   for (const title of ["Dialog task", "Blocker task"]) {
