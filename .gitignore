@@ -3,6 +3,7 @@
 .swiftpm/
 /mac-reference/dist/
 /core/target/
+/web/dist/
 
 # Windows / .NET
 /windows/**/bin/

@@ -1,4 +1,101 @@
-# OpenBoard on the web (W0 spike)
+# OpenBoard on the web
+
+## Local sync listener (under development)
+
+From `core/`, run `cargo run --features serve -- --store <store-path> serve`. The listener defaults to
+`127.0.0.1:8787`; `--bind` accepts another loopback address and port. Set `OPENBOARD_SETUP_SECRET` to a secret of at
+least 20 characters, or copy the generated secret printed on first startup. Keep the store outside the web root.
+Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
+a dedicated directory; keep stores, backups, secrets and configuration outside it. The server supports the HTTP sync
+API and authenticated WebSocket notices. The browser spike can claim or sign in to this same-origin server and sync
+its local store. Projects can be selected and tasks viewed by list or lane with a details and history panel. The task editor
+supports title, notes, lane, priority, type, due date, module and labels. In notes, Enter continues Markdown lists,
+checklists and quotes (an empty item ends the list). The details panel renders notes as GitHub-flavoured Markdown
+(micromark; raw HTML is shown as text). Checklist boxes can be ticked; images show their alt text and only http(s)
+links are clickable, as on the desktop. Tasks can be filtered by type, priority and label (several at once: any of the ticked values) and by module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
+and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
+can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
+Tasks and modules can be pinned and reordered in the project's pinned list.
+The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
+tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
+the right. It follows the system's light or dark theme unless Appearance says otherwise; on phones the panes stack with the board after the project list.
+New tasks are added from a dialog; due-date fields there and in the editor have the desktop's presets. A project's
+colour and icon (the desktop's emoji set, or a colour dot) are set in the header's Project menu (Edit project…) and shown in the sidebar. The
+task details have Mark done (also `Ctrl+Enter` on a focused card) and Copy ID, and cards with an open blocker show a
+Blocked chip.
+Lane status, label color and
+module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
+to a lane chosen by the user.
+Kanban cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
+focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes. The list and
+Kanban views can be filtered by task type and priority.
+Export JSON downloads the whole store, and Export project (in the Project menu) downloads one project. Import JSON merges a
+file into the store (never replaces it, so a wipe cannot sync to every device) and reports what was added or updated.
+The browser remembers the last project, each project's List or Kanban layout and tab and whether the sidebar is hidden (in local
+storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
+stacked block).
+Settings (the sidebar button, or `Ctrl+,`) holds Confirm before deleting a task, Add new tasks to the top of the lane, the
+default layout for projects with none remembered, Show modules and labels in the sidebar, and Appearance (System, Light or Dark); they are kept per browser.
+It also lists the keyboard shortcuts. New project (sidebar button, or `Ctrl+Alt+O`) asks for name, key, colour and icon. The web app does not show cycles; the data stays and syncs.
+Each card and list row has a Task actions (`…`) button right after it in tab order, opening a menu (arrow keys, Esc) with Open
+details, Edit, Mark done, Pin, Copy ID, Add link, Priority, Lane, Type, Labels, Archive and Delete. `Alt+N` opens New task and
+`Ctrl+Shift+L` adds a link to the focused or open task; both are ignored while typing or in a dialog. The Display menu's Done lane shows (Last 7 days, Last 30 days by default, All completed) hides older
+done tasks. High Contrast themes get system-colour borders and outlines. The menu closes when the page
+scrolls. After a delete, archive or Mark done keyboard focus moves to the next card (else the previous one, else the lane header), and to
+the new or restored card after New task or Restore, so a keyboard user keeps their place; quick add stays in its text box.
+Home (the sidebar item above the projects, and the start page until a project has been opened) shows a tile per project with
+its open and done counts, and the open tasks due within a week or overdue (marked, with the year when it is not this one) across projects. Each project has Overview, Board, Modules and Labels
+tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,
+overdue and done counts, progress, due soon, recently completed, and labels and modules with done counts; a label or module
+opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes and the
+project's fields stay in the Project menu.
+A formatting toolbar above the notes field (in the editor and the New task dialog: Bold, Italic, Heading, Quote, Checklist,
+Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in the field) wraps the selection or prefixes its
+lines. Fenced code blocks in notes show their language, a Copy button and the desktop's syntax colours (keywords, strings,
+comments, numbers) for light and dark; the code is shown as text, never as markup.
+Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
+Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
+rotated there; add the replacement key to an authenticator before signing out.
+An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
+On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made
+offline sync when the connection returns. The local database is held by one tab at a time; another tab reports that
+the store is in use. Browser storage can be cleared by the browser or user, so keep a tested server backup.
+
+For a consistent server snapshot while sync is running, use `openboard --store <store-path> backup <new-file>`.
+The destination must not already exist, and its filesystem must support hard links. The command writes a temporary
+snapshot beside it and publishes the completed file without replacing an existing one. Keep it in a private directory
+outside the web root: the snapshot includes
+board data and server authentication state. On Unix the new file is created with owner-only permissions; on Windows
+the destination directory must have private ACLs. Back up any separately stored desktop peer credentials as well.
+To restore, stop every process using the store, move the current database and its `-wal` and `-shm` sidecars aside
+together, and copy the snapshot to the original store path. Start the server and verify the data. An older snapshot
+can restore old device authorizations or an old sign-in key; review signed-in
+devices and rotate the key after recovery. Test restoration before relying on a backup schedule.
+
+For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
+desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another
+code. Treat the code as a secret. The desktop-peer identity is stored in the OS credential store, or beside the store
+on platforms without a credential-store backend.
+
+The [shared-hosting adapter](shared-hosting/README.md) and [Cloudflare feasibility check](CLOUDFLARE.md) describe
+their respective host checks and current limitations.
+
+## Build a package on Windows
+
+Build the web assets and an `openboard` binary for the destination OS and architecture first. The native server needs
+the `serve` feature; the shared-host adapter needs `sync-http`. From `web/`, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Target shared -Binary <path-to-openboard>
+```
+
+Use `-Target native` for the standalone server. The command creates a new ZIP in `web/dist/` and refuses to overwrite
+an existing package; `-Version` and `-OutputDirectory` can be supplied explicitly. The ZIP separates `public/`
+assets from the `private/` binary and host tools. Do not extract the whole ZIP into a public web directory. The
+package does not build a Linux binary or certify a hosting provider. Unix deployments must make the binary executable
+after extracting it. With the Windows debug binary and PHP installed, `package-check.ps1` builds disposable packages
+and exercises both through isolated browser stores.
 
 A throwaway page proving the shared Rust core runs in a browser Web Worker, with SQLite persisted in OPFS
 (sqlite-wasm-rs SyncAccessHandle-pool VFS, so no COOP/COEP headers are needed).
@@ -25,6 +122,19 @@ npm run preview     # http://localhost:4173, plain static server
 `npm install` then `npx playwright install firefox`, `npm run build`, `npm run spike-check`. It serves `dist/` with
 `vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
 Edge (installed) and Firefox (Playwright's).
+
+For the sync check, build the native server (`cargo build --features serve` in `core/`), run `npm run wasm` and
+`npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
+stores, setup, sign-in, synchronization in both directions and persistence after reload.
+
+For a Windows Hyper-V cross-machine check, build `core/` with `cargo build --features serve,sync-http-client`, build
+the web assets, and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\two-vm-check.ps1` from `web/app/`.
+It defaults to VMs `Win 11 Dev VM` and `Win 11 Dev VM 2` (override with `-BrowserVmName` and `-DesktopVmName`). Both
+need signed-in desktops, Hyper-V PowerShell Direct access and the saved VM credential at
+`%LOCALAPPDATA%\OpenBoard-dev\vm-cred.xml`; the browser VM also needs Edge. The test stages temporary stores and
+uses a temporary firewall rule restricted to the desktop VM. A test-only TCP tunnel carries synthetic data between
+the VMs without TLS, so run it only on a trusted test network. It checks the browser and desktop sync service, not the
+Windows app's UI or an HTTPS reverse proxy. The reported times use the VMs' clocks and are approximate.
 
 ## Results (Windows 11, 2026-12-11)
 | Browser | Version | Keeps data across reload | Export JSON |

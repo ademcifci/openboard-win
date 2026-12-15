@@ -33,6 +33,8 @@ pub mod http;
 mod http_tests;
 #[cfg(feature = "sync-net")]
 pub mod net;
+#[cfg(all(feature = "serve", not(target_family = "wasm")))]
+pub(crate) mod serve;
 #[cfg(test)]
 mod tests;
 
@@ -140,7 +142,7 @@ fn enabled(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
+pub(crate) fn own_device(conn: &Connection) -> Result<Option<String>, CoreError> {
     if !enabled(conn)? {
         return Ok(None);
     }
@@ -163,6 +165,7 @@ CREATE TABLE IF NOT EXISTS obsync_seen (device TEXT PRIMARY KEY, counter INTEGER
 
 // Metadata keeps the original conflict stamp, while each store numbers the current values it can forward.
 // shortcut: a relay may echo the first full sync back to its source; add verified inventories when transfer cost matters.
+// Group same-stamp row cells when making a new relay, so pages need fewer supplemental cells.
 const RELAY_SQL: &str = "
 CREATE TABLE obsync_relay_clock (epoch TEXT NOT NULL, counter INTEGER NOT NULL);
 INSERT INTO obsync_relay_clock VALUES (lower(hex(randomblob(16))), 0);
@@ -171,7 +174,7 @@ CREATE TABLE obsync_relay_tomb (tbl TEXT NOT NULL, row_id TEXT NOT NULL, seq INT
 CREATE TABLE obsync_causal (tbl TEXT NOT NULL, row_id TEXT NOT NULL, col TEXT NOT NULL, device TEXT NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (tbl, row_id, col, device)) WITHOUT ROWID;
 CREATE INDEX obsync_relay_cell_seq ON obsync_relay_cell (seq);
 CREATE INDEX obsync_relay_tomb_seq ON obsync_relay_tomb (seq);
-INSERT INTO obsync_relay_cell SELECT tbl, row_id, col, row_number() OVER (ORDER BY hlc, dev, counter, tbl, row_id, col) FROM obsync_cell;
+INSERT INTO obsync_relay_cell SELECT tbl, row_id, col, row_number() OVER (ORDER BY hlc, dev, tbl, row_id, counter, col) FROM obsync_cell;
 UPDATE obsync_relay_clock SET counter = (SELECT count(*) FROM obsync_relay_cell);
 INSERT INTO obsync_relay_tomb SELECT tbl, row_id, (SELECT counter FROM obsync_relay_clock) + row_number() OVER (ORDER BY hlc, dev, counter, tbl, row_id) FROM obsync_tombstone;
 UPDATE obsync_relay_clock SET counter = counter + (SELECT count(*) FROM obsync_relay_tomb);

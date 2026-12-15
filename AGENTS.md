@@ -17,10 +17,11 @@ shows in the app within a second, and each edit is kept in the task's History.
 
 ## Command
 
-Every command prints JSON. Errors go to stderr with exit code 1 and say what to fix.
+Task commands print JSON. Errors go to stderr with exit code 1 and say what to fix. The server writes status to stderr.
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
+openboard backup <new-file>                         consistent SQLite snapshot; never overwrites a file
 openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
 openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked | --unblocked]
               [--all] [--archived] [--agent claude] [--session working]
@@ -105,6 +106,8 @@ openboard connector log ID | remove ID --yes
 openboard connector serve                           run turned-on connectors by their mode until stopped
                                                     (when the app isn't open; one of the two at a time)
 openboard mcp                                       run as an MCP server on stdin and stdout
+openboard serve [--bind 127.0.0.1:8787] [--web-root <directory>] [--iroh]
+                                                    serve sync and optional web files (serve feature)
 ```
 
 A connector is a folder with `connector.json` and a program, kept beside the store (`Connectors/`).

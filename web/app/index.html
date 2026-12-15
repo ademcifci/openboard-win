@@ -3,30 +3,153 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenBoard web spike</title>
+<meta name="color-scheme" content="light dark">
+<title>OpenBoard</title>
+<script>/* Same choice as applyTheme in main.ts, made before the first paint so dark users get no white flash. */
+try { var t = JSON.parse(localStorage.getItem("openboard.ui.settings")).theme; } catch (e) {}
+document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
+<link rel="stylesheet" href="/src/app.css">
 </head>
 <body>
-<main>
-  <h1>OpenBoard web spike</h1>
-  <p id="status" role="status">Loading...</p>
-  <form id="project-form">
-    <label for="project-name">Project name</label>
-    <input id="project-name" required>
-    <button>Create project</button>
-  </form>
-  <h2>Projects</h2>
-  <ul id="projects"></ul>
-  <form id="task-form">
-    <label for="task-title">Task title</label>
-    <input id="task-title" required>
-    <button>Add task</button>
-  </form>
-  <h2>Tasks</h2>
-  <ul id="tasks"></ul>
-  <button id="export" type="button">Export JSON</button>
-  <label for="export-out">Export</label>
-  <textarea id="export-out" readonly rows="6" cols="60"></textarea>
-</main>
+<a id="skip-link" class="skip-link" href="#project-title">Skip to content</a>
+<div id="app">
+  <nav id="sidebar" class="sidebar" aria-label="Projects">
+    <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>
+    <div class="side-group">
+      <label for="search">Search projects and tasks</label>
+      <input id="search" type="search" autocomplete="off" aria-describedby="search-status" placeholder="Ctrl+K">
+      <p id="search-status" role="status" class="muted small"></p>
+      <ul id="search-results" class="plain" aria-label="Search results"></ul>
+    </div>
+    <div id="side-nav" class="side-group">
+      <ul id="home-nav" class="plain"><li><button id="home-button" type="button"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 7.5 8 3l5.5 4.5V13h-11z"/><path d="M6.5 13V9h3v4"/></svg>Home</button></li></ul>
+      <nav id="project-tabs" aria-label="Project sections"><ul class="plain"><li><button type="button" data-tab="overview"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Overview</button></li><li><button type="button" data-tab="tasks"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="3" height="11" rx="1"/><rect x="6.5" y="2.5" width="3" height="7" rx="1"/><rect x="10.5" y="2.5" width="3" height="9" rx="1"/></svg>Board</button></li><li><button type="button" data-tab="modules"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2 13.5 5v6L8 14 2.5 11V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/></svg>Modules</button></li><li><button type="button" data-tab="labels"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r=".8"/></svg>Labels</button></li></ul></nav>
+    </div>
+    <section class="side-group">
+      <h2 id="projects-heading">Projects</h2>
+      <ul id="projects" class="plain"></ul>
+      <p id="project-archive-status" role="status" class="small"></p>
+      <button id="new-project" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Alt+O">New project…</button>
+      <details id="archived-wrap" class="side-details" hidden><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
+    </section>
+    <section id="side-parts" class="side-group" hidden></section>
+    <section id="pins-section" class="side-group" hidden><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul></section>
+    <p id="pins-status" role="status" class="sr-only"></p>
+    <div id="sidebar-foot">
+      <button id="sync-line" type="button" aria-haspopup="dialog"><span id="sync-dot" class="sync-dot" data-state="off" aria-hidden="true"></span><span id="sync-line-text">Not signed in</span></button>
+      <p id="sync-announce" role="status" class="sr-only"></p>
+      <button id="settings" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+,">Settings</button>
+    </div>
+  </nav>
+
+  <main class="content">
+    <header class="content-header">
+      <button id="sidebar-toggle" type="button" class="icon" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\"><span aria-hidden="true">☰</span></button>
+      <div class="title-block">
+        <nav id="crumbs" aria-label="Breadcrumb"><ol class="crumbs"><li><button id="crumb-home" type="button" class="link">Projects</button></li><li id="crumb-project" aria-current="page"></li></ol></nav>
+        <h1 id="project-title" tabindex="-1">Home</h1>
+        <p id="home-date" class="muted" hidden></p>
+      </div>
+      <button id="project-menu" type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" hidden>Project <span aria-hidden="true">▾</span></button>
+      <button id="home-search" type="button" class="small" hidden>Search</button>
+      <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
+      <p id="status" role="status" class="sr-only">Loading...</p>
+    </header>
+    <div id="home" hidden>
+      <section id="home-empty" class="home-card" aria-labelledby="home-empty-heading" hidden><h2 id="home-empty-heading">No projects yet</h2>
+        <p class="muted">Create one with New project in the sidebar, or import data in Settings › Data.</p></section>
+      <div id="home-body"></div>
+    </div>
+    <div id="project-view">
+      <p id="project-setup-status" role="status" class="small"></p>
+      <section id="tab-overview" class="tab tab-pane" hidden></section>
+      <div id="tab-tasks" class="tab">
+        <div class="toolbar" role="group" aria-label="Filter and view tasks">
+          <span id="filter-scope" class="contents"></span>
+          <div role="group" aria-label="Task view" class="segmented">
+            <button id="list-view" type="button" aria-pressed="true">List</button>
+            <button id="board-view" type="button" aria-pressed="false">Kanban</button>
+          </div>
+          <button type="button" id="new-task" class="primary push" aria-haspopup="dialog" aria-keyshortcuts="Alt+N"><span aria-hidden="true">+ </span>New task</button>
+        </div>
+        <p id="filter-line" class="muted small"><span id="filter-status" role="status"></span><span id="filter-clear-wrap" hidden> · <button type="button" id="filter-clear" class="link">Clear filters</button></span></p>
+    <p id="board-status" role="status" class="small"></p>
+    <ul id="tasks" class="plain"></ul>
+    <div id="board" tabindex="-1" hidden></div>
+      </div>
+      <section id="tab-modules" class="tab tab-pane" hidden>
+      <h2>Modules</h2><ul id="module-list" class="plain rows"></ul>
+      <form id="module-form"><label>Module name <input name="name" required></label>
+        <label>Module description <input name="description"></label><button>Add module</button></form>
+      </section>
+      <section id="tab-labels" class="tab tab-pane" hidden>
+      <h2>Labels</h2><ul id="label-list" class="plain rows"></ul>
+      <form id="label-form"><label>Label name <input name="name" required></label>
+        <label>Label color <select name="color"><option value="indigo">Indigo</option><option value="gray">Gray</option><option value="pink">Pink</option><option value="blue">Blue</option><option value="green">Green</option><option value="orange">Orange</option><option value="red">Red</option></select></label><button>Add label</button></form>
+      </section>
+    </div>
+  </main>
+
+  <div id="task-detail" role="dialog" aria-modal="true" aria-label="Task details" aria-labelledby="task-heading" hidden></div>
+</div>
+<div id="settings-parts" hidden>
+  <section id="sync-section">
+    <p id="sync-status" role="status" class="small">Not signed in</p>
+    <form id="sync-form" class="stack">
+      <label for="sync-name">Device name</label>
+      <input id="sync-name" value="Web browser" required>
+      <label for="sync-code">Setup secret or sign-in code</label>
+      <input id="sync-code" type="password" autocomplete="one-time-code" required>
+      <button type="submit" value="login" class="primary">Sign in</button>
+      <button type="submit" value="claim">Set up server</button>
+    </form>
+    <button id="sync-now" type="button" hidden>Sync now</button>
+    <details id="sync-devices" class="side-details" hidden><summary>Signed-in devices</summary>
+      <button id="devices-refresh" type="button">Refresh devices</button>
+      <button id="sync-rotate" type="button">Rotate sign-in key</button>
+      <p id="devices-status" role="status" class="small"></p><ul id="devices-list" class="plain"></ul>
+    </details>
+    <p id="sync-setup" hidden></p>
+    <button id="sync-signout" type="button" class="danger" hidden>Sign out and remove local data</button>
+  </section>
+  <section id="data-section">
+    <div class="detail-actions">
+      <button id="export" type="button">Export JSON</button>
+      <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
+    </div>
+    <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+    <p id="transfer-status" role="status" class="small"></p>
+    <p id="transfer-error" role="alert"></p>
+    <label for="export-out">Exported JSON</label>
+    <textarea id="export-out" readonly rows="5"></textarea>
+  </section>
+</div>
+<dialog id="new-project-dialog" aria-labelledby="new-project-heading"></dialog>
+<dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
+<dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>
+<dialog id="project-edit-dialog" class="sheet" aria-labelledby="project-edit-heading">
+  <div id="project-edit-head"></div>
+  <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
+</dialog>
+<dialog id="lanes-dialog" class="sheet" aria-labelledby="lanes-heading">
+  <div id="lanes-head"></div>
+  <p id="lane-status" role="status" class="small"></p>
+  <ul id="lane-list" class="plain rows"></ul>
+  <form id="lane-form"><label>Lane name <input name="name" required></label>
+    <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
+    <button>Add lane</button></form>
+</dialog>
+<dialog id="ask-dialog" class="sheet" aria-labelledby="ask-heading"></dialog>
+<dialog id="archived-dialog" class="sheet" aria-labelledby="archived-heading">
+  <div id="archived-head"></div>
+  <p id="archived-status" role="status" class="small"></p>
+  <ul id="archived-tasks" class="plain rows"></ul>
+</dialog>
+<dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading"></dialog>
+<dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
+<div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

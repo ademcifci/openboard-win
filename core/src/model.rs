@@ -423,7 +423,7 @@ pub struct NewProject {
 }
 
 impl NewProject {
-    pub(crate) fn named(name: String) -> Self {
+    pub fn named(name: String) -> Self {
         NewProject {
             name,
             key: String::new(),
