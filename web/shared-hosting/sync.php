@@ -89,7 +89,8 @@ if ($written !== strlen($request) || !fflush($stdin) || !rewind($stdin)) {
     fail(503, 'unavailable', 'The server cannot prepare the sync request.');
 }
 $pipes = [];
-$process = @proc_open([$binaryPath, '--store', $store, 'sync', 'http'], [0 => $stdin, 1 => $stdout, 2 => $errors], $pipes, null, null, ['bypass_shell' => true]);
+// Apache SetEnv reaches getenv() but not the real process environment the child inherits.
+$process = @proc_open([$binaryPath, '--store', $store, 'sync', 'http'], [0 => $stdin, 1 => $stdout, 2 => $errors], $pipes, null, ['OPENBOARD_SETUP_SECRET' => $secret] + getenv(), ['bypass_shell' => true]);
 if (!is_resource($process)) { fclose($stdin); fclose($stdout); fclose($errors); fail(503, 'unavailable', 'The server cannot start the sync process.'); }
 $deadline = microtime(true) + 30;
 do {
