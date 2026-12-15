@@ -1567,7 +1567,7 @@ const openShortcuts = () => {
     ${shortcutList}
     <div class="detail-actions"><button type="button" class="primary" @click=${() => shortcutsDialog.close()}>Close</button></div>
   </form>`, shortcutsDialog);
-  shortcutsDialog.onclose = () => render(null, shortcutsDialog);
+  shortcutsDialog.onclose = () => { if (!shortcutsDialog.open) render(null, shortcutsDialog); }; // F1 right after Escape reopens it before this event fires
   shortcutsDialog.showModal();
 };
 $("shortcuts-button").onclick = openShortcuts;
