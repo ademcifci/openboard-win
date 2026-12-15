@@ -4,6 +4,14 @@ OpenBoard is a local project manager. You can read and change its work items wit
 command, or with its MCP server (`openboard mcp`). Both use the same rules as the app, every change
 shows in the app within a second, and each edit is kept in the task's History.
 
+## Model preferences
+
+- Use GPT-6.2 Sol for planning.
+- Use GPT-6.1 Terra or GPT-6 Luna for implementation and tests.
+- Apply these preferences when the client supports model selection or
+  subagent routing. Otherwise, continue with the active model.
+- Use ponytail for agents and subagents alike
+
 ## Names
 
 - Projects have a key: `WEB`. Use it wherever a project is asked for (the name works too).

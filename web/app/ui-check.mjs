@@ -398,7 +398,7 @@ try {
   await h.getByRole("button", { name: "P1", exact: true }).click();
   await h.getByRole("heading", { name: "P1", level: 1 }).waitFor();
   assert(await currentTab() === "Modules", "Switching back lost the project's tab");
-  for (const [width, height] of [[800, 600], [390, 844]]) {
+  for (const [width, height] of [[800, 600], [390, 844], [320, 568]]) {
     await h.setViewportSize({ width, height });
     await tabs.getByRole("button", { name: "Labels", exact: true }).click();
     await h.getByLabel("Label name").waitFor();
@@ -1215,7 +1215,18 @@ try {
   await xcard("Beta").click();
   await x.getByRole("button", { name: "Close", exact: true }).click();
   assert(await onCard("Beta"), "Close details in the drawer should return focus to the card");
-  // Phone width: the panel is stacked in the page, and still a modal dialog.
+  // Clicking the dimmed page beside the modal drawer closes it, like Close; a click inside it does not.
+  await xcard("Beta").click();
+  await x.locator("#task-detail").waitFor();
+  await x.locator("#task-detail h2").click();
+  assert(await x.locator("#task-detail").isVisible(), "A click inside the drawer should keep it open");
+  await x.mouse.click(40, 300);
+  await x.locator("#task-detail").waitFor({ state: "hidden", timeout: 3000 }).catch(() => { throw new Error("A click on the dimmed page should close the drawer"); });
+  assert(await onCard("Beta"), "Closing the drawer by its backdrop should return focus to the card");
+  // Phone width: the panel is stacked in the page, and still a modal dialog; the board's lanes stack and never scroll sideways, even at 320 px.
+  await x.setViewportSize({ width: 320, height: 568 });
+  await x.getByRole("button", { name: "Kanban", exact: true }).click().catch(() => {});
+  assert(await x.evaluate(() => { const b = document.getElementById("board"); return !b || b.scrollWidth <= b.clientWidth; }), "The board scrolls sideways at 320px");
   await x.setViewportSize({ width: 390, height: 844 });
   await xcard("Beta").click();
   await x.waitForFunction(() => document.activeElement?.id === "task-heading").catch(() => { throw new Error("The panel should take focus to its heading at 390px"); });

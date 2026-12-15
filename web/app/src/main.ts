@@ -522,7 +522,7 @@ async function refresh() {
   const renameTask = (task: Task, project: Project) => {
     if (editing) return;
     selectedTask = task.id; $("task-detail").hidden = false;
-    editTask(task, project, lanes, labels, modules);
+    editTask(task, project);
     $("task-detail").querySelector<HTMLInputElement>('input[name="title"]')?.focus();
   };
   const taskKey = async (event: KeyboardEvent, task: Task) => {
@@ -1057,11 +1057,11 @@ async function refresh() {
       ${history.length ? html`<ol class="history">${history.map((change) => {
         const when = new Date(change.at);
         return html`<li>${Number.isFinite(when.getTime()) ? html`<time class="muted small" datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : html`<span class="muted small">Unknown date</span>`}
-          <span><strong>${change.field}</strong> ${change.old_value ? html`${change.old_value} → ` : null}${change.new_value}</span></li>`;
+          <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div></li>`;
       })}</ol>` : html`<p class="muted small">No history yet.</p>`}
     </details>
     <div class="detail-actions">
-      <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
+      <button type="button" class="primary" @click=${() => editTask(task, current!)}>Edit task</button>
       ${isDone(task) ? null : html`<button type="button" @click=${async () => { await markDone(task); focusIfLost(() => $("task-detail").querySelector("button.primary")); }}>Mark done</button>`}
       <button type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" @click=${(event: Event) => openMore(event.currentTarget as HTMLButtonElement)}
         @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openMore(event.currentTarget as HTMLButtonElement); } }}>More <span aria-hidden="true">▾</span></button>
@@ -1120,6 +1120,23 @@ async function openHash() {
   } else if (part) setTab(part === "overview" || part === "modules" || part === "labels" ? part : "tasks");
 }
 
+// As on the desktop: no remote images (show the alt text), and only http(s) links, opened in a new tab.
+function cleanNotes(node: HTMLElement) {
+  node.querySelectorAll("img").forEach((image) => image.replaceWith(image.alt));
+  node.querySelectorAll("a").forEach((link) => {
+    if (!/^https?:/i.test(link.getAttribute("href") ?? "")) link.replaceWith(...link.childNodes);
+    else { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+  });
+}
+// A History value: notes show as the rendered text (read only, no checkboxes to tick), every other field as plain text.
+function historyValue(field: string, value: string) {
+  if (field !== "notes") return value;
+  const node = document.createElement("div");
+  node.className = "history-notes"; node.innerHTML = notesHtml(value); cleanNotes(node);
+  node.querySelectorAll("input").forEach((box) => { box.disabled = true; });
+  return node;
+}
+
 // Kept while the task is unchanged, so background refreshes do not replace the DOM under the keyboard focus.
 let renderedNotes: { key: string; id: string; node: HTMLElement } | undefined;
 function notesView(task: Task, project: Project) {
@@ -1132,12 +1149,7 @@ function notesView(task: Task, project: Project) {
   if (task.notes) node.innerHTML = notesHtml(task.notes);
   // Clicking the text (not a link, button or box, and not a text selection) edits it, like the desktop's notes.
   node.onclick = (event) => { if (!(event.target as Element).closest("a, button, input") && !getSelection()?.toString()) void startNotes(task, project); };
-  // As on the desktop: no remote images (show the alt text), and only http(s) links, opened in a new tab.
-  node.querySelectorAll("img").forEach((image) => image.replaceWith(image.alt));
-  node.querySelectorAll("a").forEach((link) => {
-    if (!/^https?:/i.test(link.getAttribute("href") ?? "")) link.replaceWith(...link.childNodes);
-    else { link.target = "_blank"; link.rel = "noopener noreferrer"; }
-  });
+  cleanNotes(node);
   // Fenced code: a language label, a Copy button and colours. The pieces are text nodes, so the code can never become markup.
   node.querySelectorAll("pre > code").forEach((code) => {
     const pre = code.parentElement!;
@@ -1298,7 +1310,7 @@ function notesField(id: string, value: string) {
     }}></textarea></div>`;
 }
 
-function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], modules: Named[]) {
+function editTask(task: Task, project: Project) {
   editing = true;
   // The title saves itself after a pause and on blur (the desktop inspector's autosave), through the same
   // conflict-checked call as Save task. `base` is what this form believes the store holds; a conflict stops autosaving and keeps the draft.
@@ -1329,17 +1341,8 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
     settle(); await queue;
     const values = new FormData(form);
     const changes: Record<string, unknown> = { id: `${project.key}-${task.number}` };
-    const change = (name: string, old: string | null | undefined) => {
-      const value = String(values.get(name) ?? "");
-      if (value !== (old ?? "")) changes[name] = value;
-    };
-    change("title", base.title); change("priority", task.priority);
-    change("type", task.kind); change("due", task.due_date);
-    change("status", lanes.find((lane) => lane.id === task.lane_id)?.name);
-    change("module", modules.find((module) => module.id === task.module_id)?.name);
-    const chosenLabels = values.getAll("labels").map(String).sort();
-    const oldLabels = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name).sort();
-    if (JSON.stringify(chosenLabels) !== JSON.stringify(oldLabels)) changes.labels = chosenLabels;
+    const title = String(values.get("title") ?? "");
+    if (title !== base.title) changes.title = title;
     try {
       if (Object.keys(changes).length > 1) await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: base, changes });
       editing = false;
@@ -1355,12 +1358,6 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if (name === "title" && timer) { settle(); autosave(name); } }}>
       <label>Title <input name="title" .value=${task.title} required></label>
       <p class="autosave-status muted small" role="status"></p>
-      <div class="edit-grid"><label>Lane <select name="status">${lanes.map((lane) => html`<option value=${lane.name} ?selected=${lane.id === task.lane_id}>${lane.name}</option>`)}</select></label>
-      <label>Priority <select name="priority">${["none", "low", "medium", "high", "urgent"].map((value) => html`<option value=${value} ?selected=${value === task.priority}>${capital(value)}</option>`)}</select></label>
-      <label>Type <select name="type">${["task", "bug", "feature", "improvement"].map((value) => html`<option value=${value} ?selected=${value === task.kind}>${capital(value)}</option>`)}</select></label>
-      <label>Due date <input name="due" type="date" .value=${task.due_date ?? ""}></label>${duePresets(() => $("task-detail").querySelector<HTMLInputElement>('input[name="due"]'))}
-      <label>Module <select name="module"><option value="">None</option>${modules.map((module) => html`<option value=${module.name} ?selected=${module.id === task.module_id}>${module.name}</option>`)}</select></label></div>
-      <fieldset class="label-picks"><legend>Labels</legend>${labels.length ? labels.map((label) => html`<label><input type="checkbox" name="labels" value=${label.name} ?checked=${task.label_ids.includes(label.id)}><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</label>`) : html`<p class="muted small">No labels in this project.</p>`}</fieldset>
       <p role="alert"></p><div class="detail-actions"><button type="submit" class="primary">Save task</button><button type="button" @click=${cancel}>Cancel edit</button></div>
     </form>`, $("task-detail"));
 }
@@ -1489,6 +1486,12 @@ $("task-detail").addEventListener("keydown", (event) => {
   const items = Array.from($("task-detail").querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex="0"]')).filter((item) => !item.closest("[hidden]") && !(item as HTMLButtonElement).disabled && item.tabIndex >= 0 && item.checkVisibility());
   const at = items.indexOf(document.activeElement as HTMLElement);
   if (event.shiftKey ? at === 0 : at === items.length - 1) { event.preventDefault(); items[event.shiftKey ? items.length - 1 : 0]?.focus(); }
+});
+// The dimmed page beside the modal drawer is inert, so a click there lands on the page itself: it closes the drawer like Close does.
+document.addEventListener("click", (event) => {
+  const aside = $("task-detail"), target = event.target as Element;
+  if (aside.hidden || editing || !selectedTask || getComputedStyle(aside).position !== "fixed" || aside.contains(target) || target.closest("dialog, #task-menu")) return;
+  void closeDetails(selectedTask);
 });
 $("skip-link").onclick = (event) => { event.preventDefault(); $("project-title").focus(); }; // the address is the app's own route, so no #fragment jump
 // Opens a task's details with the link target ready, for the menu and Ctrl+Shift+L.
