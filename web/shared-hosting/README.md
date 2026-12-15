@@ -82,14 +82,14 @@ only if the host maps the directory to its URL oddly (for example behind an `Ali
 
 ## Deploy to a Linux shared host (cPanel)
 
+You need the built app (`npm run wasm` and `npm run build` in `web\app`) and a Linux x86_64 `openboard` at `web\dist-linux\openboard`
+(`build-linux.ps1` makes it with Docker on this PC, or build it on any Linux machine with `cargo build --release --features sync-http --target x86_64-unknown-linux-musl`). Then:
+
 ```powershell
-web\shared-hosting\deploy-cpanel.ps1 -SshTarget me@host.example -PublicDir /home/me/public_html/openboard `
-  -PrivateDir /home/me/openboard-private -SiteUrl https://host.example/openboard
+web\shared-hosting\prepare-host-files.ps1 -PrivateDir /home/me/openboard-private
 ```
 
-Needs SSH access (key login avoids repeated prompts), Docker Desktop for the Linux build, and PHP 8.1+ with `proc_open` on the host.
-`build-linux.ps1` builds a static musl `openboard` (no glibc dependency; x86_64 only) into `web\dist-linux\`. The deploy script builds the
-app, uploads it, creates the private folder (mode 0700), generates `setup-secret` there on the first run, installs the binary, runs
-`host-check.php`, and checks the site. The secret is read from `setup-secret` next to the binary, so it never sits in the web root.
-Re-running updates the app and binary only; `data\` and `setup-secret` are kept. `-StageOnly` builds a local folder to upload by hand
-(edit the two paths in its `.htaccess`). Not tested against a real cPanel host, only the host side in a Debian PHP 8.2 container.
+It fills `web\host-upload\` (git-ignored) and prints what to do: copy `public\` into the site folder, copy `private\` to the
+private path (outside the web root), create `data\`, set the permissions, and claim the server with the printed setup secret.
+The `.htaccess` it writes carries `OPENBOARD_BINARY` and `OPENBOARD_STORE`; `sync.php` reads the secret from `setup-secret`
+next to the binary, so it never sits in the web root. Re-running keeps the secret. Nothing here has run on a real cPanel host.
