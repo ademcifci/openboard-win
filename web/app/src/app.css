@@ -11,7 +11,7 @@
   --line: #dcdae6;
   --card-line: rgba(17, 22, 51, 0.09);
   --field: #ffffff;
-  --field-line: #c9c6da;
+  --field-line: #7d7a94; /* 3:1 or more on white, the sidebar tint and the shell (WCAG 1.4.11) */
   --hover: rgba(255, 255, 255, 0.6);
   --accent: color-mix(in srgb, var(--project) 55%, #000); /* white text passes 4.5:1 on every token */
   --accent-text: color-mix(in srgb, var(--project) 55%, #000);
@@ -35,7 +35,7 @@
   --line: rgba(255, 255, 255, 0.14);
   --card-line: rgba(255, 255, 255, 0.11);
   --field: #1d1c22;
-  --field-line: rgba(255, 255, 255, 0.22);
+  --field-line: rgba(255, 255, 255, 0.5);
   --hover: rgba(255, 255, 255, 0.08);
   --accent-text: color-mix(in srgb, var(--project) 55%, #fff);
   --chip: rgba(255, 255, 255, 0.09);
@@ -60,7 +60,7 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button {
   min-height: 32px; padding: 0 12px; border-radius: 6px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--surface);
+  border: 1px solid var(--field-line); background: var(--surface);
 }
 button:hover { background: color-mix(in srgb, var(--surface) 88%, var(--text)); }
 button:disabled { cursor: default; opacity: 0.55; }
@@ -138,7 +138,7 @@ button.link:hover { background: none; text-decoration-thickness: 2px; }
 .contents { display: contents; }
 .push { margin-left: auto; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.segmented { display: inline-flex; border: 1px solid var(--field-line); border-radius: 6px; overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
 
