@@ -76,6 +76,9 @@ let viewProject: string | undefined;
 let first = true;
 let view: "list" | "board" = "list";
 let selectedTask = "";
+// An explicit open (click, Enter, search, Home, pin, address): refresh() moves focus to the panel heading, unless focus went somewhere else meanwhile.
+let focusPanel: { from: Element | null } | undefined;
+const askPanelFocus = () => { focusPanel = { from: document.activeElement }; };
 let draggedTask: Task | undefined;
 let editing = false;
 let linkTarget = "";
@@ -139,7 +142,7 @@ async function search() {
     if (version !== searchVersion) return;
     const open = async (project: string, task = "", module = "") => {
       if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
-      projectSelectionVersion++; projectId = project; selectedTask = task; setHome(false);
+      projectSelectionVersion++; projectId = project; selectedTask = task; if (task) askPanelFocus(); setHome(false);
       $("task-detail").hidden = true;
       $<HTMLInputElement>("search").value = "";
       void search();
@@ -301,7 +304,7 @@ $<HTMLFormElement>("sync-form").onsubmit = async (event) => {
 };
 
 $("sync-signout").onclick = async () => {
-  const main = document.querySelector("main")!;
+  const main = $("app");
   main.inert = true;
   try {
     if (!signoutStage) {
@@ -359,7 +362,7 @@ new MutationObserver(mirrorSync).observe($("sync-status"), { childList: true, ch
 setSignedIn(!!syncToken || !!signoutStage);
 mirrorSync();
 if (signoutStage) {
-  document.querySelector("main")!.dataset.signout = "";
+  $("app").dataset.signout = "";
   $("sync-status").textContent = signoutStage === "manual" ? "Clear this site's data in your browser to finish signing out." : "Sign out was interrupted. Retry to finish removing local data.";
   $("sync-signout").textContent = "Retry sign out";
   if (signoutStage === "manual") $("sync-signout").hidden = true;
@@ -458,7 +461,7 @@ async function refresh() {
     try { await navigator.clipboard.writeText(id); $("board-status").textContent = `Copied ${id}.`; }
     catch { $("board-status").textContent = `Could not copy. The task ID is ${id}.`; }
   };
-  const openTask = (task: Task) => { if (!editing) { setHome(false); selectedTask = task.id; linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
+  const openTask = (task: Task) => { if (!editing) { setHome(false); selectedTask = task.id; askPanelFocus(); linkTarget = ""; linkError = ""; $("task-detail").hidden = true; void refresh(); } };
   const pinned = (kind: Pin["kind"], id: string) => pins.some((pin) => pin.kind === kind && pin.item_id === id);
   const togglePin = async (kind: Pin["kind"], id: string) => {
     if (!current) return;
@@ -587,7 +590,7 @@ async function refresh() {
       ${item("Delete…", () => deleteTask(task))}`, taskMenu);
     placeMenu(button, `Task actions for ${id}`, false);
   };
-  const menuButton = (task: Task) => html`<button type="button" class="task-menu-button" aria-label=${`Task actions for ${current?.key}-${task.number}`} aria-haspopup="menu" aria-expanded="false"
+  const menuButton = (task: Task) => html`<button type="button" class="task-menu-button" aria-label=${`Task actions for ${current?.key}-${task.number}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
     @click=${(event: Event) => openMenu(task, event.currentTarget as HTMLButtonElement)}
     @keydown=${(event: KeyboardEvent) => {
       if (event.key === "ArrowDown") { event.preventDefault(); openMenu(task, event.currentTarget as HTMLButtonElement); }
@@ -641,10 +644,10 @@ async function refresh() {
   };
   render(repeat(projects, (project) => project.id, (p, index) => html`<li data-project-id=${p.id} style=${`--row: ${tokenColor(p.color)}`}><button type="button" aria-current=${p.id === projectId && !home ? "true" : "false"} aria-keyshortcuts=${ifDefined(index < 9 ? `Alt+${index + 1}` : undefined)}
     @click=${() => { if (!editing) { projectSelectionVersion++; projectId = p.id; selectedTask = ""; setHome(false); $("task-detail").hidden = true; void refresh(); } }}>${projectIcon(p.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(p.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(p.color)}`}></span>`}${p.name}</button>
-    <button type="button" class="row-menu" aria-label=${`Project actions for ${p.name}`} aria-haspopup="menu" aria-expanded="false"
+    <button type="button" class="row-menu" aria-label=${`Project actions for ${p.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openProjectMenu(p, index, event.currentTarget as HTMLButtonElement)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openProjectMenu(p, index, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></li>`), $("projects"));
-  document.querySelector("main")!.style.setProperty("--project", tokenColor(current?.color));
+  $("app").style.setProperty("--project", tokenColor(current?.color));
   const atHome = home || !current;
   $("project-title").textContent = atHome ? "Home" : current.name;
   $("crumbs").hidden = atHome;
@@ -848,7 +851,7 @@ async function refresh() {
     placeMenu(button, `Lane actions for ${lane.name}`, false);
   };
   render(repeat(lanes, (lane) => lane.id, (lane) => html`<li data-lane-id=${lane.id}><span class="row-name">${lane.name}</span><span class="muted small">${laneStatusText[lane.status] ?? lane.status}</span>
-    <button type="button" class="lane-menu" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-expanded="false"
+    <button type="button" class="lane-menu" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></li>`), $("lane-list"));
   render(labels.map((label) => html`<li><span class="row-name"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span> ${manageButtons("label", label)}
@@ -865,9 +868,9 @@ async function refresh() {
   const activeTaskId = activeTask?.dataset.taskId;
   render(view === "list" ? repeat(visibleTasks, (task) => task.id, (t) => html`<li>${taskButton(t)}${menuButton(t)} <span class="lane-name">${lanes.find((l) => l.id === t.lane_id)?.name ?? t.status}</span></li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
-  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section aria-label=${lane.name} data-lane-id=${lane.id}
+  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h3 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h3><ul>
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2><ul>
     ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
@@ -885,7 +888,7 @@ async function refresh() {
       const stayed = self ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(self)}"]`) : null;
       const place = stayed && (view === "list" || stayed.closest<HTMLElement>("section")?.dataset.laneId === lane) ? stayed
         : task ? container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(task.id)}"]`)
-        : kind === "leave" ? (view === "list" ? $("new-task") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h3`)) : null;
+        : kind === "leave" ? (view === "list" ? $("new-task") : container.querySelector<HTMLElement>(`section[data-lane-id="${CSS.escape(lane ?? "")}"] h2`)) : null;
       place?.focus();
     }
   }
@@ -912,11 +915,11 @@ async function refresh() {
       ${stat("Overdue", open.filter((item) => item.due_date && item.due_date < today).length)}${stat("Done", finished)}</dl>
     <div class="progress"><label for="overview-progress">Progress</label><progress id="overview-progress" max="100" .value=${percent}></progress><span class="muted small">${percent}% complete · ${tasks.length} total</span></div>
     <div class="overview-grid">
-      <section aria-labelledby="ov-due"><h3 id="ov-due">Due soon</h3>${rows(open.filter((item) => item.due_date && item.due_date <= weekOut).sort((a, b) => a.due_date!.localeCompare(b.due_date!)).slice(0, 8), "Nothing due in the next 7 days.", true)}</section>
-      <section aria-labelledby="ov-done"><h3 id="ov-done">Recently completed</h3>${rows(tasks.filter((item) => doneLanes.has(item.lane_id)).sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0)).slice(0, 8), "Nothing finished yet.")}</section>
-      <section aria-labelledby="ov-labels"><h3 id="ov-labels">Labels</h3>${groups(byName(labels).map((label) => ({ ...label, match: (item: Task) => item.label_ids.includes(label.id) })), "No labels yet.",
+      <section><h2 id="ov-due">Due soon</h2>${rows(open.filter((item) => item.due_date && item.due_date <= weekOut).sort((a, b) => a.due_date!.localeCompare(b.due_date!)).slice(0, 8), "Nothing due in the next 7 days.", true)}</section>
+      <section><h2 id="ov-done">Recently completed</h2>${rows(tasks.filter((item) => doneLanes.has(item.lane_id)).sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0)).slice(0, 8), "Nothing finished yet.")}</section>
+      <section><h2 id="ov-labels">Labels</h2>${groups(byName(labels).map((label) => ({ ...label, match: (item: Task) => item.label_ids.includes(label.id) })), "No labels yet.",
         (id) => { setTab("tasks"); if (labelFilter.has(id)) labelFilter.delete(id); else labelFilter.add(id); void refresh(); })}</section>
-      <section aria-labelledby="ov-modules"><h3 id="ov-modules">Modules</h3>${groups(byName(modules).map((module) => ({ ...module, match: (item: Task) => item.module_id === module.id })), "No modules yet.",
+      <section><h2 id="ov-modules">Modules</h2>${groups(byName(modules).map((module) => ({ ...module, match: (item: Task) => item.module_id === module.id })), "No modules yet.",
         (id) => { setTab("tasks"); moduleFilter = id; void refresh(); })}</section>
     </div>` : null, $("tab-overview"));
   const task = tasks.find((t) => t.id === selectedTask);
@@ -959,9 +962,9 @@ async function refresh() {
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<div class="detail-head">
       <p class="muted small">${current?.key}-${task.number} · ${capital(task.kind)}</p>
-      <button type="button" class="icon" aria-label="Close details" @click=${() => { expectFocus("show", task.id)(); selectedTask = ""; void refresh(); }}><span aria-hidden="true">✕</span></button>
+      <button type="button" class="icon" aria-label="Close details" @click=${() => { void closeDetails(task.id); }}><span aria-hidden="true">✕</span></button>
     </div>
-    <h2>${task.title}</h2>
+    <h2 id="task-heading" tabindex="-1">${task.title}</h2>
     <dl><dt>Lane</dt><dd>${lanes.find((l) => l.id === task.lane_id)?.name ?? task.status}</dd>
     <dt>Priority</dt><dd>${task.priority === "none" ? "None" : html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>`}</dd>
     <dt>Type</dt><dd>${capital(task.kind)}</dd>
@@ -970,7 +973,7 @@ async function refresh() {
       html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`)}</span>` : "None"}</dd>
     <dt>Module</dt><dd>${modules.find((module) => module.id === task.module_id)?.name ?? "None"}</dd>
     </dl>
-    <section class="detail-section" aria-labelledby="notes-heading"><h3 id="notes-heading">Notes</h3>${notesView(task, current!)}</section>
+    <section class="detail-section"><h3 id="notes-heading">Notes</h3>${notesView(task, current!)}</section>
     <details id="task-links" class="detail-section" ?open=${links.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
@@ -995,9 +998,15 @@ async function refresh() {
     <div class="detail-actions">
       <button type="button" class="primary" @click=${() => editTask(task, current!, lanes, labels, modules)}>Edit task</button>
       ${isDone(task) ? null : html`<button type="button" @click=${async () => { await markDone(task); focusIfLost(() => $("task-detail").querySelector("button.primary")); }}>Mark done</button>`}
-      <button type="button" class="menu-button" aria-haspopup="menu" aria-expanded="false" @click=${(event: Event) => openMore(event.currentTarget as HTMLButtonElement)}
+      <button type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" @click=${(event: Event) => openMore(event.currentTarget as HTMLButtonElement)}
         @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openMore(event.currentTarget as HTMLButtonElement); } }}>More <span aria-hidden="true">▾</span></button>
     </div>` : null, $("task-detail"));
+  syncDrawer();
+  if (focusPanel) {
+    const { from } = focusPanel; focusPanel = undefined;
+    const now = document.activeElement;
+    if (task && !editing && (!now || now === document.body || now === from || !now.isConnected)) $("task-heading").focus();
+  }
   if (home || !current) await renderHome(projects, version);
   $("status").textContent = `${routeNote ? `${routeNote} · ` : ""}${projects.length} ${projects.length === 1 ? "project" : "projects"}${home ? "" : `, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`}`;
   [routeProject, routeTask] = home ? [undefined, undefined] : [current, task];
@@ -1023,6 +1032,8 @@ function syncHash() {
     history[restoring ? "replaceState" : "pushState"](null, "", wanted);
   }
   restoring = false;
+  const sections = { overview: "Overview", tasks: "Board", modules: "Modules", labels: "Labels" };
+  document.title = `${!project ? "Home" : task && tab === "tasks" ? `${project.key}-${task.number} ${task.title}` : `${sections[tab]} · ${project.name}`} · OpenBoard`;
 }
 async function openHash() {
   const route = location.hash.match(/^#\/(?:p\/([^/]+)(?:\/(board|list|modules|labels|overview))?|t\/([^/]+)-(\d+))?$/);
@@ -1037,7 +1048,7 @@ async function openHash() {
   $("task-detail").hidden = true;
   if (number) {
     const task = (await call("tasks", { project_id: project.id }) as Task[]).find((item) => item.number === Number(number));
-    if (task) selectedTask = task.id; else routeNote = `No task ${project.key}-${number}`;
+    if (task) { selectedTask = task.id; askPanelFocus(); } else routeNote = `No task ${project.key}-${number}`;
     setTab("tasks");
   } else if (part === "board" || part === "list") {
     view = part; layouts[project.id] = part; setUi("layouts", JSON.stringify(layouts)); setTab("tasks");
@@ -1205,7 +1216,7 @@ function editTask(task: Task, project: Project, lanes: Lane[], labels: Label[], 
       if (status) status.textContent = (error as Error).message;
     }
   };
-  render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2>${task.title}</h2>
+  render(html`<p class="muted small">Editing ${project.key}-${task.number}</p><h2 id="task-heading" tabindex="-1">${task.title}</h2>
     <form class="edit-form" @submit=${save} @input=${(event: Event) => { const name = (event.target as HTMLInputElement).name; if (name === "title" || name === "notes") typed(name); }}
       @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if ((name === "title" || name === "notes") && timer) { settle(); autosave(name); } }}>
       <label>Title <input name="title" .value=${task.title} required></label>
@@ -1250,7 +1261,7 @@ function syncRoving() {
     card.tabIndex = card === stop ? 0 : -1;
     card.closest("li")?.querySelector<HTMLElement>(".task-menu-button")?.setAttribute("tabindex", card === stop ? "0" : "-1");
   }
-  container.querySelectorAll<HTMLElement>("h3").forEach((header, index) => { header.tabIndex = stop || index ? -1 : 0; });
+  container.querySelectorAll<HTMLElement>("h2").forEach((header, index) => { header.tabIndex = stop || index ? -1 : 0; });
 }
 document.addEventListener("focusin", (event) => {
   const card = (event.target as HTMLElement).closest?.<HTMLElement>("#board button[data-task-id], #tasks button[data-task-id]");
@@ -1265,7 +1276,7 @@ function placeMenu(button: HTMLButtonElement, label: string, left: boolean) {
   menuOwner = button;
   button.setAttribute("aria-expanded", "true");
   taskMenu.setAttribute("aria-label", label);
-  (button.closest("dialog") ?? document.body).append(taskMenu); // a modal dialog makes the rest of the page inert, so the popup goes inside it
+  button.after(taskMenu); // right after its button in the accessibility tree, and inside a modal dialog or the modal drawer (the rest of the page is inert)
   taskMenu.hidden = false;
   const box = button.getBoundingClientRect();
   menuTop = box.top;
@@ -1290,7 +1301,7 @@ function openToolbarMenu(button: HTMLButtonElement, label: string, build: () => 
   placeMenu(button, label, true);
 }
 // No aria-expanded binding: placeMenu and closeMenu own it, so a re-render cannot reset an open menu's button.
-const toolbarMenu = (name: string, count: number, label: string, build: () => unknown) => html`<button type="button" class="menu-button" ?data-active=${count > 0} aria-haspopup="menu" aria-expanded="false"
+const toolbarMenu = (name: string, count: number, label: string, build: () => unknown) => html`<button type="button" class="menu-button" ?data-active=${count > 0} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
   @click=${(event: Event) => openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build)}
   @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build); } }}>${name}${count ? ` (${count})` : ""} <span aria-hidden="true">▾</span></button>`;
 const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "low", "medium", "high", "urgent"];
@@ -1326,9 +1337,32 @@ document.addEventListener("keydown", (event) => {
   const inside = $("task-detail").contains(event.target as Node);
   if (!inside && (!drawerWidth.matches || (event.target as HTMLElement).closest("input, textarea, select"))) return;
   event.preventDefault();
-  expectFocus("show", selectedTask)();
-  selectedTask = ""; void refresh();
+  void closeDetails(selectedTask);
 });
+// Closing returns focus to the task's card or row, or to the board when it is gone.
+async function closeDetails(id: string) {
+  selectedTask = ""; await refresh();
+  const container = $(view === "list" ? "tasks" : "board");
+  (container.querySelector<HTMLElement>(`button[data-task-id="${CSS.escape(id)}"]`) ?? container.querySelector<HTMLElement>("button[data-task-id]") ?? $("project-title")).focus();
+}
+// In the drawer range the panel covers the board, so it is a modal: the rest of the page is inert, focus is held inside and the panel is a dialog.
+function syncDrawer() {
+  const aside = $("task-detail");
+  const modal = drawerWidth.matches && !aside.hidden;
+  for (const part of [$("skip-link"), $("sidebar"), document.querySelector("main")!]) part.inert = modal;
+  if (modal) { aside.setAttribute("role", "dialog"); aside.setAttribute("aria-modal", "true"); } else { aside.setAttribute("role", "complementary"); aside.removeAttribute("aria-modal"); } // a div, so the dialog role is valid while modal
+  const at = document.activeElement;
+  if (modal && !aside.contains(at) && !at?.closest("dialog")) (aside.querySelector<HTMLElement>("h2[tabindex]") ?? aside.querySelector<HTMLElement>("button, input"))?.focus();
+}
+drawerWidth.onchange = syncDrawer;
+new MutationObserver(syncDrawer).observe($("task-detail"), { attributes: true, attributeFilter: ["hidden"] });
+$("task-detail").addEventListener("keydown", (event) => {
+  if (event.key !== "Tab" || event.defaultPrevented || !drawerWidth.matches) return;
+  const items = Array.from($("task-detail").querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex="0"]')).filter((item) => !item.closest("[hidden]") && !(item as HTMLButtonElement).disabled && item.tabIndex >= 0 && item.checkVisibility());
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (event.shiftKey ? at === 0 : at === items.length - 1) { event.preventDefault(); items[event.shiftKey ? items.length - 1 : 0]?.focus(); }
+});
+$("skip-link").onclick = (event) => { event.preventDefault(); $("project-title").focus(); }; // the address is the app's own route, so no #fragment jump
 // Opens a task's details with the link target ready, for the menu and Ctrl+Shift+L.
 async function addLinkTo(id: string) {
   if (editing || !id) return;
@@ -1395,7 +1429,7 @@ async function renderHome(projects: Project[], version: number) {
     return { project, tasks, done: new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id)) };
   }));
   if (version !== refreshVersion) return;
-  const open = (id: string, task = "") => { if (editing) return; projectSelectionVersion++; projectId = id; selectedTask = task; setHome(false); void refresh(); };
+  const open = (id: string, task = "") => { if (editing) return; projectSelectionVersion++; projectId = id; selectedTask = task; if (task) askPanelFocus(); setHome(false); void refresh(); };
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
   const [today, weekOut] = [day(0), day(7)];
   render(lists.map(({ project, tasks, done }) => {
@@ -1470,7 +1504,7 @@ const editDialog = $<HTMLDialogElement>("project-edit-dialog");
 // Closing the editor (Save, Cancel or Escape) drops the draft.
 editDialog.onclose = () => { projectEdits.clear(); $("project-edit-error").textContent = ""; void refresh(); };
 // The lanes and archived-tasks dialogs are static markup that refresh() fills; one dialog at a time.
-const openSheet = (id: string) => { if (!document.querySelector("dialog[open]")) $<HTMLDialogElement>(id).showModal(); };
+const openSheet = (id: string) => { if (document.querySelector("dialog[open]")) return; const sheet = $<HTMLDialogElement>(id); sheet.showModal(); sheet.querySelector<HTMLElement>("h2")?.focus(); };
 document.querySelectorAll<HTMLButtonElement>("dialog [data-close]").forEach((button) => { button.onclick = () => button.closest("dialog")!.close(); });
 // New project asks for name, key, colour and icon up front; the key is suggested from the name until it is edited.
 const deleteDialog = $<HTMLDialogElement>("delete-project-dialog");
@@ -1498,7 +1532,7 @@ function openDeleteProject(project: Project, from: HTMLElement) {
   }}>
     <h2 id="delete-project-heading">Delete ${project.name}?</h2>
     <p>This deletes the project and all its tasks on every device it syncs to. It cannot be undone. To keep it, archive it instead.</p>
-    <label>Type <strong>${project.key}</strong> to confirm <input name="key" autocomplete="off" @input=${(event: Event) => { confirmButton().disabled = (event.target as HTMLInputElement).value.trim().toLowerCase() !== project.key.toLowerCase(); }}></label>
+    <label>Type <strong>${project.key}</strong> to confirm <input name="key" autocomplete="off" autofocus @input=${(event: Event) => { confirmButton().disabled = (event.target as HTMLInputElement).value.trim().toLowerCase() !== project.key.toLowerCase(); }}></label>
     <p role="alert"></p>
     <div class="detail-actions"><button type="submit" class="danger" disabled>Delete project</button><button type="button" @click=${() => deleteDialog.close()}>Cancel</button></div>
   </form>`, deleteDialog);
@@ -1525,7 +1559,7 @@ const openNewProject = () => {
   };
   render(html`<form class="edit-form" @submit=${submit}>
     <h2 id="new-project-heading">New project</h2>
-    <label>Project name <input name="name" required @input=${async (event: Event) => {
+    <label>Project name <input name="name" required autofocus @input=${async (event: Event) => {
       if (keyTouched) return;
       const [version, name, key] = [++suggestion, (event.target as HTMLInputElement).value, projectDialog.querySelector<HTMLInputElement>('input[name="key"]')!];
       const suggested = name.trim() ? await call("suggest_project_key", { name }).catch(() => "") : "";
@@ -1557,7 +1591,7 @@ const shortcutsDialog = $<HTMLDialogElement>("shortcuts-dialog");
 const openShortcuts = () => {
   if (document.querySelector("dialog[open]")) return;
   render(html`<form @submit=${(event: Event) => event.preventDefault()}>
-    <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+    <h2 id="shortcuts-heading" tabindex="-1">Keyboard shortcuts</h2>
     <ul class="help">
       <li>Tab enters the board or list as one stop, and Tab again reaches the card's actions button.</li>
       <li>Arrow keys, Home and End move between tasks.</li>
@@ -1570,6 +1604,7 @@ const openShortcuts = () => {
   </form>`, shortcutsDialog);
   shortcutsDialog.onclose = () => { if (!shortcutsDialog.open) render(null, shortcutsDialog); }; // F1 right after Escape reopens it before this event fires
   shortcutsDialog.showModal();
+  $("shortcuts-heading").focus();
 };
 $("shortcuts-button").onclick = openShortcuts;
 document.addEventListener("keydown", (event) => { if (event.key === "F1" && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) { event.preventDefault(); openShortcuts(); } });
@@ -1590,7 +1625,7 @@ const openSettings = (section: SettingsSection = "general") => {
   };
   const choose = (next: SettingsSection) => { section = next; draw(); $(`settings-tab-${next}`).focus(); };
   const draw = () => render(html`<div class="settings-body">
-    <h2 id="settings-heading">Settings</h2>
+    <h2 id="settings-heading" tabindex="-1">Settings</h2>
     <div role="tablist" aria-label="Settings sections" @keydown=${(event: KeyboardEvent) => {
       const at = settingsSections.findIndex(([id]) => id === section);
       const go = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? settingsSections.length - 1 : -2;
@@ -1615,7 +1650,7 @@ const openSettings = (section: SettingsSection = "general") => {
   $("settings-panel-data").append($("data-section"));
   settingsDialog.onclose = () => { $("settings-parts").append($("sync-section"), $("data-section")); render(null, settingsDialog); };
   settingsDialog.showModal();
-  $(`settings-tab-${section}`).focus();
+  $("settings-heading").focus();
 };
 $("settings").onclick = () => openSettings();
 $("sync-line").onclick = () => openSettings("sync");

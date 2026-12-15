@@ -12,7 +12,8 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <link rel="stylesheet" href="/src/app.css">
 </head>
 <body>
-<main>
+<a id="skip-link" class="skip-link" href="#project-title">Skip to content</a>
+<div id="app">
   <nav id="sidebar" class="sidebar" aria-label="Projects">
     <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>
     <div class="side-group">
@@ -25,15 +26,15 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <ul id="home-nav" class="plain"><li><button id="home-button" type="button"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 7.5 8 3l5.5 4.5V13h-11z"/><path d="M6.5 13V9h3v4"/></svg>Home</button></li></ul>
       <nav id="project-tabs" aria-label="Project sections"><ul class="plain"><li><button type="button" data-tab="overview"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Overview</button></li><li><button type="button" data-tab="tasks"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="3" height="11" rx="1"/><rect x="6.5" y="2.5" width="3" height="7" rx="1"/><rect x="10.5" y="2.5" width="3" height="9" rx="1"/></svg>Board</button></li><li><button type="button" data-tab="modules"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2 13.5 5v6L8 14 2.5 11V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/></svg>Modules</button></li><li><button type="button" data-tab="labels"><svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r=".8"/></svg>Labels</button></li></ul></nav>
     </div>
-    <section class="side-group" aria-labelledby="projects-heading">
+    <section class="side-group">
       <h2 id="projects-heading">Projects</h2>
       <ul id="projects" class="plain"></ul>
       <p id="project-archive-status" role="status" class="small"></p>
       <button id="new-project" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Alt+O">New project…</button>
       <details id="archived-wrap" class="side-details" hidden><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
     </section>
-    <section id="side-parts" class="side-group" aria-label="Modules and labels" hidden></section>
-    <section id="pins-section" class="side-group" aria-labelledby="pins-heading" hidden><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul></section>
+    <section id="side-parts" class="side-group" hidden></section>
+    <section id="pins-section" class="side-group" hidden><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul></section>
     <p id="pins-status" role="status" class="sr-only"></p>
     <div id="sidebar-foot">
       <button id="sync-line" type="button" aria-haspopup="dialog"><span id="sync-dot" class="sync-dot" data-state="off" aria-hidden="true"></span><span id="sync-line-text">Not signed in</span></button>
@@ -42,26 +43,26 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     </div>
   </nav>
 
-  <div class="content">
+  <main class="content">
     <header class="content-header">
       <button id="sidebar-toggle" type="button" class="icon" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+\"><span aria-hidden="true">☰</span></button>
       <div class="title-block">
         <nav id="crumbs" aria-label="Breadcrumb"><ol class="crumbs"><li><button id="crumb-home" type="button" class="link">Projects</button></li><li id="crumb-project" aria-current="page"></li></ol></nav>
-        <h1 id="project-title">Home</h1>
+        <h1 id="project-title" tabindex="-1">Home</h1>
       </div>
-      <button id="project-menu" type="button" class="menu-button" aria-haspopup="menu" aria-expanded="false" hidden>Project <span aria-hidden="true">▾</span></button>
+      <button id="project-menu" type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" hidden>Project <span aria-hidden="true">▾</span></button>
       <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
       <p id="status" role="status" class="sr-only">Loading...</p>
     </header>
-    <section id="home" aria-labelledby="project-title" hidden>
+    <div id="home" hidden>
       <p id="home-empty" class="muted" hidden>No projects yet. Create one in the sidebar.</p>
       <ul id="home-tiles" class="plain tiles" aria-label="Projects"></ul>
-      <section aria-labelledby="due-heading" class="due-soon"><h3 id="due-heading">Due soon</h3>
+      <section class="due-soon"><h2 id="due-heading">Due soon</h2>
         <ul id="home-due" class="plain rows"></ul><p id="home-due-empty" class="muted small">Nothing is due or overdue.</p></section>
-    </section>
+    </div>
     <div id="project-view">
       <p id="project-setup-status" role="status" class="small"></p>
-      <section id="tab-overview" class="tab tab-pane" aria-label="Overview" hidden></section>
+      <section id="tab-overview" class="tab tab-pane" hidden></section>
       <div id="tab-tasks" class="tab">
         <div class="toolbar" role="group" aria-label="Filter and view tasks">
           <span id="filter-scope" class="contents"></span>
@@ -76,23 +77,23 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     <ul id="tasks" class="plain"></ul>
     <div id="board" tabindex="-1" hidden></div>
       </div>
-      <section id="tab-modules" class="tab tab-pane" aria-label="Modules" hidden>
-      <h3>Modules</h3><ul id="module-list" class="plain rows"></ul>
+      <section id="tab-modules" class="tab tab-pane" hidden>
+      <h2>Modules</h2><ul id="module-list" class="plain rows"></ul>
       <form id="module-form"><label>Module name <input name="name" required></label>
         <label>Module description <input name="description"></label><button>Add module</button></form>
       </section>
-      <section id="tab-labels" class="tab tab-pane" aria-label="Labels" hidden>
-      <h3>Labels</h3><ul id="label-list" class="plain rows"></ul>
+      <section id="tab-labels" class="tab tab-pane" hidden>
+      <h2>Labels</h2><ul id="label-list" class="plain rows"></ul>
       <form id="label-form"><label>Label name <input name="name" required></label>
         <label>Label color <select name="color"><option value="indigo">Indigo</option><option value="gray">Gray</option><option value="pink">Pink</option><option value="blue">Blue</option><option value="green">Green</option><option value="orange">Orange</option><option value="red">Red</option></select></label><button>Add label</button></form>
       </section>
     </div>
-  </div>
+  </main>
 
-  <aside id="task-detail" aria-label="Task details" hidden></aside>
-</main>
+  <div id="task-detail" role="complementary" aria-label="Task details" hidden></div>
+</div>
 <div id="settings-parts" hidden>
-  <section id="sync-section" aria-label="Sync">
+  <section id="sync-section">
     <p id="sync-status" role="status" class="small">Not signed in</p>
     <form id="sync-form" class="stack">
       <label for="sync-name">Device name</label>
@@ -111,7 +112,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     <p id="sync-setup" hidden></p>
     <button id="sync-signout" type="button" class="danger" hidden>Sign out and remove local data</button>
   </section>
-  <section id="data-section" aria-label="Data">
+  <section id="data-section">
     <div class="detail-actions">
       <button id="export" type="button">Export JSON</button>
       <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
@@ -128,11 +129,11 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>
 <dialog id="project-edit-dialog" class="sheet" aria-labelledby="project-edit-heading">
-  <h2 id="project-edit-heading">Edit project</h2>
+  <h2 id="project-edit-heading" tabindex="-1">Edit project</h2>
   <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
 </dialog>
 <dialog id="lanes-dialog" class="sheet" aria-labelledby="lanes-heading">
-  <h2 id="lanes-heading">Lanes</h2>
+  <h2 id="lanes-heading" tabindex="-1">Lanes</h2>
   <p id="lane-status" role="status" class="small"></p>
   <ul id="lane-list" class="plain rows"></ul>
   <form id="lane-form"><label>Lane name <input name="name" required></label>
@@ -141,7 +142,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
   <div class="detail-actions"><button type="button" class="primary" data-close>Close</button></div>
 </dialog>
 <dialog id="archived-dialog" class="sheet" aria-labelledby="archived-heading">
-  <h2 id="archived-heading">Archived tasks</h2>
+  <h2 id="archived-heading" tabindex="-1">Archived tasks</h2>
   <p id="archived-status" role="status" class="small"></p>
   <ul id="archived-tasks" class="plain rows"></ul>
   <div class="detail-actions"><button type="button" class="primary" id="archived-close" data-close>Close</button></div>
