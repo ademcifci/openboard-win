@@ -72,8 +72,8 @@ try {
   await b.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ timeout: 30000 });
 
   // Both exports download a file with the planned name.
-  await a.getByText("Manage Transfer project", { exact: true }).click();
-  const [projectDownload] = await Promise.all([a.waitForEvent("download"), a.getByRole("button", { name: "Export project" }).click()]);
+  await a.locator("#project-menu").click();
+  const [projectDownload] = await Promise.all([a.waitForEvent("download"), a.getByRole("menuitem", { name: "Export project" }).click()]);
   if (!/^openboard-[A-Z0-9]+-\d{4}-\d{2}-\d{2}\.json$/.test(projectDownload.suggestedFilename())) throw new Error(`Project export name: ${projectDownload.suggestedFilename()}`);
   const file = join(dir, "project.json");
   await projectDownload.saveAs(file);

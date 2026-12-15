@@ -59,6 +59,14 @@ const exportedJson = (page) => withSettings(page, "Data", async (d) => {
   await page.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
   return d.getByLabel("Exported JSON").inputValue();
 });
+// Same as syncNow + exportedJson without opening Settings, for a page whose edit dialog (and its draft) must stay open.
+const quietExport = async (page) => {
+  await page.evaluate(() => document.getElementById("sync-now").click());
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => { document.getElementById("export-out").value = ""; document.getElementById("export").click(); });
+  await page.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
+  return page.locator("#export-out").inputValue();
+};
 const signIn = (page, code, button, name) => withSettings(page, "Sync", async (d) => {
   if (name) await d.getByLabel("Device name").fill(name);
   await d.getByLabel("Setup secret or sign-in code").fill(code);
@@ -66,6 +74,11 @@ const signIn = (page, code, button, name) => withSettings(page, "Sync", async (d
   await d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 }); // the sign-in form is replaced once signed in
 });
 const tab = (page, name) => page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name, exact: true }).click();
+const projectMenu = async (page, item) => { await page.locator("#project-menu").click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
+const moreMenu = async (page, item) => { await page.locator("#task-detail").getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
+const laneMenu = async (page, lane, item) => { await page.getByRole("button", { name: `Lane actions for ${lane}` }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
+const closeSheet = (page) => page.locator("dialog[open] [data-close]").click();
+const openLinks = async (page) => { if (!(await page.locator("#task-links").evaluate((d) => d.open))) await page.locator("#task-links > summary").click(); };
 const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
@@ -117,20 +130,21 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await signIn(rotatedDevice, totp(rotatedSetup), "Sign in");
   await withSettings(rotatedDevice, "Sync", (d) => d.getByRole("button", { name: "Sync now" }).waitFor());
   await rotatedContext.close();
-  await b.getByText("Manage Synced project", { exact: true }).click();
+  await projectMenu(b, "Lanes…");
   await b.getByLabel("Lane name").fill("Review web");
   await b.getByLabel("Lane status").selectOption("doing");
   await b.getByRole("button", { name: "Add lane" }).click();
   await b.locator("#lane-list").getByText("Review web", { exact: true }).waitFor();
-  while (await b.getByRole("button", { name: "Move lane Review web left" }).isEnabled()) {
-    const move = b.getByRole("button", { name: "Move lane Review web left" });
-    const before = await move.evaluate((button) => [...button.closest("ul").children].indexOf(button.closest("li")));
+  const laneIndex = (page) => page.locator("#lane-list li").evaluateAll((rows) => rows.findIndex((row) => row.textContent.includes("Review web")));
+  for (;;) {
+    await b.getByRole("button", { name: "Lane actions for Review web" }).click();
+    const move = b.getByRole("menuitem", { name: "Move left", exact: true });
+    if (!(await move.count())) { await b.keyboard.press("Escape"); break; }
+    const before = await laneIndex(b);
     await move.click();
-    await b.waitForFunction((previous) => {
-      const button = document.querySelector('[aria-label="Move lane Review web left"]');
-      return button && [...button.closest("ul").children].indexOf(button.closest("li")) < previous;
-    }, before);
+    await b.waitForFunction((previous) => [...document.querySelectorAll("#lane-list li")].findIndex((row) => row.textContent.includes("Review web")) < previous, before);
   }
+  await closeSheet(b);
   await tab(b, "Labels");
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
@@ -145,13 +159,22 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   for (const [oldName, newName, where] of [["Review web", "Review renamed", "Board"], ["Web label", "Label renamed", "Labels"], ["Web module", "Module renamed", "Modules"]]) {
     await tab(b, where);
     b.once("dialog", (dialog) => dialog.accept(newName));
-    await b.getByRole("button", { name: `Rename ${oldName}` }).click();
-    await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
+    if (where === "Board") {
+      await projectMenu(b, "Lanes…");
+      await laneMenu(b, oldName, "Rename…");
+      await b.locator("#lane-list").getByText(newName, { exact: true }).waitFor();
+      await closeSheet(b);
+    } else {
+      await b.getByRole("button", { name: `Rename ${oldName}` }).click();
+      await b.getByRole("button", { name: `Rename ${newName}` }).waitFor();
+    }
   }
   await tab(b, "Board");
-  const laneRow = b.locator("#lane-list li").filter({ hasText: "Review renamed" });
-  await laneRow.getByLabel("Status for Review renamed").selectOption("done");
-  await laneRow.getByRole("button", { name: "Save status" }).click();
+  await projectMenu(b, "Lanes…");
+  await b.getByRole("button", { name: "Lane actions for Review renamed" }).click();
+  await b.getByRole("group", { name: "Status" }).getByRole("menuitemradio", { name: "Done", exact: true }).click();
+  await b.locator("#lane-list li").filter({ hasText: "Review renamed" }).getByText("Done", { exact: true }).waitFor();
+  await closeSheet(b);
   await tab(b, "Labels");
   const labelRow = b.locator("#label-list li").filter({ hasText: "Label renamed" });
   await labelRow.getByLabel("Color for Label renamed").selectOption("green");
@@ -236,7 +259,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByRole("button", { name: "Kanban", exact: true }).click();
   await a.getByRole("button", { name: /Edited in browser two/ }).waitFor({ timeout: 30000 });
   await a.getByRole("button", { name: /Edited in browser two/ }).click();
-  await b.getByRole("button", { name: "Pin task", exact: true }).click();
+  await moreMenu(b, "Pin task");
   await a.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).waitFor({ timeout: 30000 });
   // Two pins now (task, then module): moving the module up reorders them on the other browser too.
   await tab(b, "Modules");
@@ -247,14 +270,12 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await tab(b, "Board");
   await b.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).click();
   await a.locator("#pins").getByRole("button", { name: "Unpin Edited in browser two" }).waitFor({ state: "hidden", timeout: 30000 });
-  await a.getByText("Manage Synced project", { exact: true }).click();
   await a.getByRole("heading", { name: /Edited in browser two/ }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Label renamed", { exact: true }).waitFor();
   await a.getByRole("complementary", { name: "Task details" }).getByText("Module renamed", { exact: true }).waitFor();
-  await a.getByText("History", { exact: true }).click();
   await a.locator("#task-history").getByText("Created in browser two", { exact: false }).waitFor();
   await a.waitForFunction(() => document.querySelector("#lane-list li:nth-child(2)")?.textContent.includes("Review renamed"));
-  await a.getByRole("button", { name: "Edit project" }).click();
+  await projectMenu(a, "Edit project…");
   await a.locator("#project-editor").getByLabel("Project notes").fill("Shared project notes");
   await a.locator("#project-editor").getByLabel("Project colour").selectOption("green");
   await a.locator("#project-editor").getByLabel("Project icon").selectOption("🚀");
@@ -268,15 +289,14 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   if (!projectSynced) throw new Error("Project notes did not sync to the second browser");
-  await b.getByRole("button", { name: "Edit project" }).click();
+  await projectMenu(b, "Edit project…");
   await b.locator("#project-editor").getByLabel("Project notes").fill("Unfinished project draft");
-  await a.getByRole("button", { name: "Edit project" }).click();
+  await projectMenu(a, "Edit project…");
   await a.locator("#project-editor").getByLabel("Project notes").fill("Project changed elsewhere");
   await a.getByRole("button", { name: "Save project" }).click();
   let changedProjectSynced = false;
   for (let attempt = 0; attempt < 30 && !changedProjectSynced; attempt++) {
-    await syncNow(b);
-    const snapshot = JSON.parse(await exportedJson(b));
+    const snapshot = JSON.parse(await quietExport(b));
     changedProjectSynced = snapshot.projects.some((project) => project.notes === "Project changed elsewhere");
     if (!changedProjectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
@@ -287,7 +307,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
   await a.waitForFunction(() => [...document.querySelectorAll("#label-list select")].some((select) => select.value === "green"));
   await a.waitForFunction(() => [...document.querySelectorAll("#module-list input")].some((input) => input.value === "Module details"));
-  await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.querySelector("select")?.value === "done"));
+  await a.waitForFunction(() => [...document.querySelectorAll("#lane-list li")].some((row) => row.textContent.includes("Review renamed") && row.textContent.includes("Done")));
   await a.getByRole("button", { name: "Edit task" }).click();
   await b.getByRole("button", { name: "Edit task" }).click();
   await b.getByLabel("Title", { exact: true }).fill("Changed elsewhere");
@@ -306,10 +326,11 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByLabel("Search projects and tasks").fill("Shared notes");
   await b.locator("#search-results").getByRole("button", { name: /Changed elsewhere/ }).click();
   await b.getByRole("complementary", { name: "Task details" }).getByText("Shared notes", { exact: true }).waitFor();
-  await b.getByRole("button", { name: "Archive task" }).click();
+  await moreMenu(b, "Archive task");
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
-  await b.getByText("Archived tasks", { exact: true }).click();
+  await projectMenu(b, "Archived tasks…");
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await closeSheet(b);
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ timeout: 30000 });
   await addTask(b, "Deleted in browser");
   await a.locator("#tasks").getByRole("button", { name: /Deleted in browser/ }).waitFor({ timeout: 30000 });
@@ -335,11 +356,12 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   const dialogId = (await boardCard.textContent()).trim().split(" ")[0];
   await addTask(b, "Blocker task");
   await b.locator("#board").getByRole("button", { name: /Blocker task/ }).click();
+  await openLinks(b);
   await b.getByLabel("Link target").fill(dialogId);
   await b.getByRole("button", { name: "Add link" }).click();
   await dialogCard.getByText("Blocked", { exact: true }).waitFor({ timeout: 30000 });
   await boardCard.click();
-  await b.getByRole("button", { name: "Copy ID" }).click();
+  await moreMenu(b, "Copy ID");
   await b.locator("#board-status").getByText(dialogId).waitFor();
   await b.getByRole("button", { name: "Mark done" }).waitFor();
   await boardCard.focus();
@@ -406,10 +428,12 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await focusedTask.waitFor({ timeout: 30000 });
   await focusedTask.focus();
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
-  await b.getByRole("button", { name: "Archive task" }).click();
+  await moreMenu(b, "Archive task");
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor({ state: "detached", timeout: 30000 });
   if (!(await focusedTask.evaluate((button) => document.activeElement === button))) throw new Error("A sync update moved keyboard focus away from the remaining task");
+  await projectMenu(b, "Archived tasks…");
   await b.getByRole("button", { name: "Restore Changed elsewhere" }).click();
+  await closeSheet(b);
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   await a.getByRole("button", { name: "Kanban", exact: true }).click();
   const focusedCard = a.locator("#board").getByRole("button", { name: /Linked item/ });
@@ -449,11 +473,12 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByRole("button", { name: "Edit task" }).click();
   await b.locator("#task-detail").getByLabel("Lane").selectOption({ label: "Review renamed" });
   await b.getByRole("button", { name: "Save task" }).click();
-  await b.getByRole("button", { name: "Archive task" }).click();
+  await moreMenu(b, "Archive task");
   await b.locator("#board").getByRole("button", { name: /Changed elsewhere/ }).click();
   await b.getByRole("complementary", { name: "Task details" }).getByRole("heading", { name: /Changed elsewhere/ }).waitFor();
-  await b.getByRole("button", { name: "Move to bottom of lane" }).click();
+  await moreMenu(b, "Move to bottom of lane");
   await a.waitForFunction(() => [...document.querySelectorAll('#tasks button[data-task-id]')].at(-1)?.textContent.includes("Changed elsewhere"), null, { timeout: 30000 });
+  await openLinks(b);
   await b.getByLabel("Link target").fill(linkedId);
   await b.getByRole("button", { name: "Add link" }).click();
   await b.getByRole("button", { name: `Remove link to ${linkedId}` }).waitFor();
@@ -473,14 +498,16 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   };
   await tab(b, "Board");
   b.on("dialog", laneDialog);
-  await b.getByRole("button", { name: "Delete Review renamed" }).click();
-  await b.getByRole("button", { name: "Delete Review renamed" }).waitFor({ state: "detached" });
+  await projectMenu(b, "Lanes…");
+  await laneMenu(b, "Review renamed", "Delete lane…");
+  await b.getByRole("button", { name: "Lane actions for Review renamed" }).waitFor({ state: "detached" });
+  await closeSheet(b);
   await b.getByRole("button", { name: "List", exact: true }).click();
   await b.getByRole("button", { name: "New project…" }).click();
   await b.getByLabel("Project name").fill("Another project");
   await b.getByRole("button", { name: "Create project" }).click();
   await b.getByRole("button", { name: "Another project", exact: true }).waitFor();
-  await b.getByRole("button", { name: "Archive project", exact: true }).click();
+  await projectMenu(b, "Archive project");
   await b.getByText("Archived projects", { exact: true }).click();
   await b.getByRole("button", { name: "Restore project Another project" }).waitFor();
   await a.getByText("Archived projects", { exact: true }).click();
@@ -491,18 +518,18 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByRole("menuitem", { name: "Move up" }).click();
   await a.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent === "Another project", null, { timeout: 30000 });
   await b.getByRole("button", { name: "Another project", exact: true }).click();
-  await b.getByRole("button", { name: "Edit project" }).click();
+  await projectMenu(b, "Edit project…");
   await b.locator("#project-editor").getByLabel("Project notes").fill("Draft while archived elsewhere");
   await a.getByRole("button", { name: "Another project", exact: true }).click();
-  await a.getByRole("button", { name: "Archive project", exact: true }).click();
+  await projectMenu(a, "Archive project");
+  // The edit dialog closes (and drops its draft) when the project is archived elsewhere; the rest of the page is usable again.
+  await b.locator("#project-edit-dialog").waitFor({ state: "hidden", timeout: 30000 });
   await b.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Restore project Another project" }).click();
   await b.getByRole("button", { name: "Another project", exact: true }).click();
-  if (await b.locator("#project-editor").getByLabel("Project notes").inputValue() !== "Draft while archived elsewhere") throw new Error("Project draft was lost when another peer archived it");
-  await b.locator("#project-editor").getByRole("button", { name: "Cancel" }).click();
   // Delete project: needs the typed key, and the other browser (still on it) loses it.
   await a.getByRole("button", { name: "Another project", exact: true }).click();
-  await a.getByRole("button", { name: "Delete project…" }).click();
+  await projectMenu(a, "Delete project…");
   const deleteDialog = a.getByRole("dialog", { name: /Delete Another project/ });
   const deleteButton = deleteDialog.getByRole("button", { name: "Delete project" });
   if (await deleteButton.isEnabled()) throw new Error("Delete project should wait for the typed key");

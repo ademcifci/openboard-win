@@ -21,7 +21,7 @@ The interface follows the Windows app's look (`src/app.css`, values from `window
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
 the right. It follows the system's light or dark theme unless Appearance says otherwise; on phones the panes stack with the board after the project list.
 New tasks are added from a dialog; due-date fields there and in the editor have the desktop's presets. A project's
-colour and icon (the desktop's emoji set, or a colour dot) are set in Manage project and shown in the sidebar. The
+colour and icon (the desktop's emoji set, or a colour dot) are set in the header's Project menu (Edit project…) and shown in the sidebar. The
 task details have Mark done (also `Ctrl+Enter` on a focused card) and Copy ID, and cards with an open blocker show a
 Blocked chip.
 Lane status, label color and
@@ -30,7 +30,7 @@ to a lane chosen by the user.
 Kanban cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
 focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes. The list and
 Kanban views can be filtered by task type and priority.
-Export JSON downloads the whole store, and Export project (in Manage project) downloads one project. Import JSON merges a
+Export JSON downloads the whole store, and Export project (in the Project menu) downloads one project. Import JSON merges a
 file into the store (never replaces it, so a wipe cannot sync to every device) and reports what was added or updated.
 The browser remembers the last project, each project's List or Kanban layout and tab and whether the sidebar is hidden (in local
 storage, per browser). Hide sidebar / Show sidebar at the top of the content, or `Ctrl+\`, collapses the sidebar (on phones, the
@@ -49,7 +49,7 @@ its open and done counts, and the open tasks due within a week or overdue (marke
 tabs under its title (remembered per project; a project opens on Board, as on the desktop). Overview shows open, in progress,
 overdue and done counts, progress, due soon, recently completed, and labels and modules with done counts; a label or module
 opens the Board filtered by it. Modules and labels are managed on their own tabs, while lanes and the
-project's fields stay in Manage project.
+project's fields stay in the Project menu.
 A formatting toolbar above the notes field (in the editor and the New task dialog: Bold, Italic, Heading, Quote, Checklist,
 Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in the field) wraps the selection or prefixes its
 lines. Fenced code blocks in notes show their language, a Copy button and the desktop's syntax colours (keywords, strings,

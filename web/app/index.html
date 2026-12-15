@@ -46,6 +46,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
         <nav id="crumbs" aria-label="Breadcrumb"><ol class="crumbs"><li><button id="crumb-home" type="button" class="link">Projects</button></li><li id="crumb-project" aria-current="page"></li></ol></nav>
         <h1 id="project-title">Home</h1>
       </div>
+      <button id="project-menu" type="button" class="menu-button" aria-haspopup="menu" aria-expanded="false" hidden>Project <span aria-hidden="true">▾</span></button>
       <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
       <p id="status" role="status" class="sr-only">Loading...</p>
     </header>
@@ -74,17 +75,6 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
     <p id="board-status" role="status" class="small"></p>
     <ul id="tasks" class="plain"></ul>
     <div id="board" tabindex="-1" hidden></div>
-    <details class="panel"><summary>Archived tasks</summary><ul id="archived-tasks" class="plain rows"></ul></details>
-    <details id="project-setup" class="panel"><summary>Manage project</summary>
-      <div class="manage-actions"><button id="project-archive" type="button">Archive project</button>
-      <button id="project-delete" type="button" aria-haspopup="dialog">Delete project…</button>
-      <button id="project-export" type="button">Export project</button>
-      <div id="project-editor"></div></div><p id="project-edit-error" role="alert"></p>
-      <h3>Lanes</h3><ul id="lane-list" class="plain rows"></ul>
-      <form id="lane-form"><label>Lane name <input name="name" required></label>
-        <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
-        <button>Add lane</button></form>
-    </details>
       </div>
       <section id="tab-modules" class="tab tab-pane" aria-label="Modules" hidden>
       <h3>Modules</h3><ul id="module-list" class="plain rows"></ul>
@@ -137,6 +127,25 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 <dialog id="new-project-dialog" aria-labelledby="new-project-heading"></dialog>
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>
+<dialog id="project-edit-dialog" class="sheet" aria-labelledby="project-edit-heading">
+  <h2 id="project-edit-heading">Edit project</h2>
+  <div id="project-editor"></div><p id="project-edit-error" role="alert"></p>
+</dialog>
+<dialog id="lanes-dialog" class="sheet" aria-labelledby="lanes-heading">
+  <h2 id="lanes-heading">Lanes</h2>
+  <p id="lane-status" role="status" class="small"></p>
+  <ul id="lane-list" class="plain rows"></ul>
+  <form id="lane-form"><label>Lane name <input name="name" required></label>
+    <label>Lane status <select name="status"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select></label>
+    <button>Add lane</button></form>
+  <div class="detail-actions"><button type="button" class="primary" data-close>Close</button></div>
+</dialog>
+<dialog id="archived-dialog" class="sheet" aria-labelledby="archived-heading">
+  <h2 id="archived-heading">Archived tasks</h2>
+  <p id="archived-status" role="status" class="small"></p>
+  <ul id="archived-tasks" class="plain rows"></ul>
+  <div class="detail-actions"><button type="button" class="primary" id="archived-close" data-close>Close</button></div>
+</dialog>
 <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
 <div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>
