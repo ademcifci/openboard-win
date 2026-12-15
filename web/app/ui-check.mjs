@@ -301,7 +301,7 @@ try {
   await m.getByRole("button", { name: "Clear filters" }).click();
   await m.getByRole("button", { name: "Clear filters" }).waitFor({ state: "hidden" });
   await m.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Projects", exact: true }).click();
-  await m.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+  await m.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
   await m.getByRole("button", { name: "Menu", exact: true }).click();
   await m.getByRole("heading", { name: "Menu", level: 1 }).waitFor();
 
@@ -309,8 +309,9 @@ try {
   const h = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   h.on("pageerror", (e) => { throw e; });
   await h.goto(origin);
-  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
-  await h.getByText("No projects yet", { exact: false }).waitFor();
+  await h.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
+  await h.getByRole("heading", { name: "No projects yet", level: 2 }).waitFor();
+  assert(/New project in the sidebar.*Settings › Data/.test(await h.locator("#home-empty").textContent()) && await h.locator("#home .stats").count() === 0, "Empty Home should point to New project and Settings › Data");
   for (const name of ["P1", "P2"]) {
     await h.getByRole("button", { name: "New project…" }).click();
     await h.getByLabel("Project name").fill(name);
@@ -334,15 +335,34 @@ try {
   await late.getByRole("button", { name: "Create task" }).click();
   await h.locator("#tasks").getByRole("button", { name: /Long overdue/ }).waitFor();
   await h.getByRole("button", { name: "Home", exact: true }).click();
-  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+  await h.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
   await h.getByRole("button", { name: /^P1\s*3 open, 0 done$/ }).waitFor();
   await h.getByRole("button", { name: /^P2\s*0 open, 0 done$/ }).waitFor();
-  const dueRows = await h.locator("#home-due li").allTextContents();
-  assert(dueRows.length === 2 && /Long overdue/.test(dueRows[0]) && /Overdue · 1 Jan 2020/.test(dueRows[0].replace(/\s+/g, " ")) && /Due tomorrow/.test(dueRows[1]) && !/Overdue/.test(dueRows[1]), `Home Due soon should list the overdue task first, marked, with its year: ${dueRows}`);
+  // Home mirrors the desktop: stats, Overdue, Due this week, In progress, Projects.
+  const homeStats = (await h.locator("#home .stats > div").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  assert(homeStats.join("|") === "Open3|In progress0|Overdue1|Done0", `Home stat row: ${homeStats}`);
+  assert((await h.locator("#home-body h2").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim()).join("|") === "Overdue (1)|Due this week (1)|In progress|Projects", "Home h2 order");
+  assert(await h.locator("#home-date").isVisible() && await h.locator("#project-title").evaluate((e) => e.tagName) === "H1", "Home greeting is the h1 with a date under it");
+  const homeRows = async (id) => (await h.locator(`#${id} li`).allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  const lateRows = await homeRows("home-overdue"), soonRows = await homeRows("home-week");
+  assert(lateRows.length === 1 && /^P1-3 Long overdue Overdue · 1 Jan 2020$/.test(lateRows[0]) && soonRows.length === 1 && /^P1-1 Due tomorrow /.test(soonRows[0]) && !/Overdue/.test(soonRows[0]), `Home due rows: ${lateRows} / ${soonRows}`);
+  assert((await h.locator("#home-doing > p").textContent()) === "Nothing in progress right now.", "Home In progress empty text");
+  await h.getByRole("button", { name: "Search", exact: true }).click();
+  assert(await h.evaluate(() => document.activeElement?.id) === "search", "Home Search should focus the sidebar search");
+  await h.locator("#home-overdue").getByRole("button", { name: /Long overdue/ }).click();
+  await h.getByRole("heading", { name: "Long overdue" }).waitFor();
+  assert(await h.evaluate(() => document.activeElement?.closest("#task-detail") !== null), "Opening a task from Home should focus the task panel");
+  await h.keyboard.press("Escape"); // the panel is a modal drawer at 800 px
+  await h.getByRole("button", { name: "Home", exact: true }).click();
+  await h.locator("#home:not([hidden]) #home-projects").waitFor(); await h.waitForFunction(() => document.querySelector("#projects [aria-current=true]") === null);
+  await h.getByRole("button", { name: /^P2\s*0 open, 0 done$/ }).click();
+  await h.getByRole("heading", { name: "P2", level: 1 }).waitFor();
+  await h.getByRole("button", { name: "Home", exact: true }).click();
+  await h.locator("#home:not([hidden]) #home-projects").waitFor(); await h.waitForFunction(() => document.querySelector("#projects [aria-current=true]") === null);
   assert(await h.locator('#projects [aria-current]:not([aria-current="false"])').count() === 0 && await h.locator("#home-button").getAttribute("aria-current") === "true", "A project is marked current on Home");
   assert(await h.locator("#status").textContent() === "2 projects", `Home status should only count projects: ${await h.locator("#status").textContent()}`);
   await h.reload();
-  await h.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+  await h.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
   await h.getByRole("button", { name: /Due tomorrow/ }).click();
   await h.locator("#task-detail").getByRole("heading", { name: "Due tomorrow" }).waitFor();
   const tabs = h.getByRole("navigation", { name: "Project sections" });
@@ -466,7 +486,7 @@ try {
   await a.locator("#task-detail").getByRole("heading", { name: "First" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("Back did not return to the task"); });
   await a.evaluate(() => { location.hash = "#/p/NOPE"; });
   await a.locator("#status").getByText("No project NOPE").waitFor({ timeout: 5000 });
-  await a.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+  await a.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
   await hashIs("#/", "An unknown project should show Home");
   await a.evaluate(() => { location.hash = "#/p/two/modules"; });
   await a.locator("#project-tabs").locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 });
@@ -860,6 +880,8 @@ try {
   await x.getByRole("button", { name: "Home", exact: true }).click();
   await x.waitForFunction(() => document.title === "Home · OpenBoard", null, { timeout: 5000 }).catch(() => {});
   assert(await x.title() === "Home · OpenBoard" && await focusId() === "home-button", `Home title and focus: ${await x.title()} ${await focusId()}`);
+  const empties = (await x.locator("#home-body section > p").allTextContents()).join("|");
+  assert(empties === "Nothing overdue — you're all caught up.|Nothing due this week.|Nothing in progress right now.", `Home empty texts: ${empties}`);
   await x.getByRole("button", { name: "Access", exact: true }).click();
   assert(await x.evaluate(() => document.activeElement?.textContent.trim() === "Access"), "A project row should keep focus when activated");
   // Every menu button names its popup.

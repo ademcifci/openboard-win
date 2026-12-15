@@ -49,16 +49,17 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <div class="title-block">
         <nav id="crumbs" aria-label="Breadcrumb"><ol class="crumbs"><li><button id="crumb-home" type="button" class="link">Projects</button></li><li id="crumb-project" aria-current="page"></li></ol></nav>
         <h1 id="project-title" tabindex="-1">Home</h1>
+        <p id="home-date" class="muted" hidden></p>
       </div>
       <button id="project-menu" type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" hidden>Project <span aria-hidden="true">▾</span></button>
+      <button id="home-search" type="button" class="small" hidden>Search</button>
       <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
       <p id="status" role="status" class="sr-only">Loading...</p>
     </header>
     <div id="home" hidden>
-      <p id="home-empty" class="muted" hidden>No projects yet. Create one in the sidebar.</p>
-      <ul id="home-tiles" class="plain tiles" aria-label="Projects"></ul>
-      <section class="due-soon"><h2 id="due-heading">Due soon</h2>
-        <ul id="home-due" class="plain rows"></ul><p id="home-due-empty" class="muted small">Nothing is due or overdue.</p></section>
+      <section id="home-empty" class="home-card" aria-labelledby="home-empty-heading" hidden><h2 id="home-empty-heading">No projects yet</h2>
+        <p class="muted">Create one with New project in the sidebar, or import data in Settings › Data.</p></section>
+      <div id="home-body"></div>
     </div>
     <div id="project-view">
       <p id="project-setup-status" role="status" class="small"></p>

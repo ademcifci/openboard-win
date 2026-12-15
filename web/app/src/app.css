@@ -375,14 +375,25 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 .overview-grid section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .overview-grid li { padding: 0; border: 0; }
 .overview-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Home: a tile per project, then the tasks due soon. */
-#home { display: flex; flex-direction: column; gap: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.tiles button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: auto; padding: 14px; text-align: left; border-radius: 8px; border: 1px solid var(--card-line); }
-.tile-name { font-weight: 600; }
+/* Home: stat row, due and in-progress cards, a tile per project; a 1120 px column like the desktop's. */
+#home, #home-body { display: flex; flex-direction: column; gap: 20px; }
+.content.at-home > * { max-width: 1120px; width: 100%; }
+#home-date { margin: 2px 0 0; }
+.home-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.home-card h2, #home-projects { margin: 0; }
+.home-card p { margin: 0; }
+.home-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.home-row-title { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.home-card .due-row { display: flex; width: 100%; gap: 8px; align-items: baseline; }
+.home-card ul.rows > li { flex-wrap: nowrap; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 280px)); gap: 12px; }
+#home-projects { margin-bottom: 10px; }
+.tiles button { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; height: auto; padding: 14px 16px; text-align: left; border-radius: 12px; border: 1px solid var(--card-line); background: var(--surface); }
+.tiles progress { width: 100%; height: 4px; accent-color: var(--accent); }
+.tile-name { font-weight: 600; overflow-wrap: anywhere; }
 .overdue { color: var(--error); }
 .due-row { flex: 1 1 240px; text-align: left; border: 0; background: transparent; }
-.due-soon { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 720px) { .home-pair { grid-template-columns: minmax(0, 1fr); } }
 
 /* Windows High Contrast: state must not rest on a fill alone (fills are replaced by the system palette). */
 @media (forced-colors: active) {

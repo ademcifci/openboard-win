@@ -649,7 +649,8 @@ async function refresh() {
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openProjectMenu(p, index, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></li>`), $("projects"));
   $("app").style.setProperty("--project", tokenColor(current?.color));
   const atHome = home || !current;
-  $("project-title").textContent = atHome ? "Home" : current.name;
+  $("project-title").textContent = atHome ? greeting(new Date().getHours()) : current.name;
+  $("home-date").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   $("crumbs").hidden = atHome;
   $("crumb-project").textContent = current?.name ?? "";
   // "New task" opens the full form, like the desktop's New Task sheet; Enter in its title creates the task.
@@ -1398,6 +1399,7 @@ document.addEventListener("keydown", (event) => {
 function applyHome() {
   const showing = home || !projectId;
   $("home").hidden = !showing; $("project-view").hidden = showing;
+  $("home-date").hidden = $("home-search").hidden = !showing; document.querySelector(".content")!.classList.toggle("at-home", showing);
   $("home-button").setAttribute("aria-current", String(showing));
   $("project-tabs").hidden = showing; // the sections belong to an open project
 }
@@ -1420,30 +1422,43 @@ function setTab(name: typeof tab) {
   if (projectId) { tabs[projectId] = name; setUi("tabs", JSON.stringify(tabs)); }
 }
 document.querySelectorAll<HTMLButtonElement>("#project-tabs button").forEach((button) => { button.onclick = () => setTab(button.dataset.tab as typeof tab); });
+$("home-search").onclick = () => $("search").focus();
 $("crumb-home").onclick = () => $("home-button").click();
 $("home-button").onclick = () => { if (!editing) { projectSelectionVersion++; setHome(true); void refresh(); } };
-// A tile per project (open and done counts) and the open tasks due within a week, across projects.
+// Like the desktop Home: counts across projects, Overdue, Due this week and In progress lists, then a tile per project.
+const greeting = (hour: number) => hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 18 ? "Good afternoon" : "Good evening";
 async function renderHome(projects: Project[], version: number) {
   const lists = await Promise.all(projects.map(async (project) => {
     const [tasks, lanes]: [Task[], Lane[]] = await Promise.all([call("tasks", { project_id: project.id }), call("lanes", { project_id: project.id })]);
-    return { project, tasks, done: new Set(lanes.filter((lane) => lane.status === "done").map((lane) => lane.id)) };
+    const status = new Map(lanes.map((lane) => [lane.id, lane.status]));
+    return { project, tasks, status };
   }));
   if (version !== refreshVersion) return;
   const open = (id: string, task = "") => { if (editing) return; projectSelectionVersion++; projectId = id; selectedTask = task; if (task) askPanelFocus(); setHome(false); void refresh(); };
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString("en-CA"); };
   const [today, weekOut] = [day(0), day(7)];
-  render(lists.map(({ project, tasks, done }) => {
-    const finished = tasks.filter((task) => done.has(task.lane_id)).length;
-    return html`<li><button type="button" @click=${() => open(project.id)}>
-      <span class="tile-name">${projectIcon(project.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(project.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(project.color)}`}></span>`}${project.name}</span>
-      <span class="muted small">${tasks.length - finished} open, ${finished} done</span></button></li>`;
-  }), $("home-tiles"));
-  const due = lists.flatMap(({ project, tasks, done }) => tasks.filter((task) => !done.has(task.lane_id) && task.due_date && task.due_date <= weekOut).map((task) => ({ project, task })))
-    .sort((a, b) => a.task.due_date!.localeCompare(b.task.due_date!));
-  render(due.map(({ project, task }) => html`<li><button type="button" class="due-row" @click=${() => open(project.id, task.id)}><span class="card-key">${project.key}-${task.number}</span> ${task.title}</button>
-    <span class="muted small">${project.name} · ${task.due_date! < today ? html`<strong class="overdue">Overdue</strong> · ` : "Due "}${dueText(task.due_date!)}</span></li>`), $("home-due"));
-  $("home-due-empty").hidden = due.length > 0;
+  const all = lists.flatMap(({ project, tasks, status }) => tasks.map((task) => ({ project, task, state: status.get(task.lane_id) })));
+  const live = all.filter(({ state }) => state !== "done");
+  const byDue = (a: { task: Task }, b: { task: Task }) => (a.task.due_date ?? "").localeCompare(b.task.due_date ?? "");
+  const overdue = live.filter(({ task }) => task.due_date && task.due_date < today).sort(byDue);
+  const week = live.filter(({ task }) => task.due_date && task.due_date >= today && task.due_date <= weekOut).sort(byDue);
+  const doing = live.filter(({ state }) => state === "doing");
+  const stat = (name: string, value: number) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`;
+  const card = (id: string, title: string, items: typeof all, empty: string, limit: number) => html`<section class="home-card" id=${id} aria-labelledby=${id}-h><h2 id=${id}-h>${title}${items.length ? html` <span class="muted small">(${items.length})</span>` : null}</h2>
+    ${items.length ? html`<ul class="plain rows">${items.slice(0, limit).map(({ project, task }) => html`<li><button type="button" class="due-row" @click=${() => open(project.id, task.id)}><span class="card-key">${project.key}-${task.number}</span> <span class="home-row-title">${task.title}</span>
+      <span class="muted small">${task.due_date ? html`${task.due_date < today ? html`<strong class="overdue">Overdue</strong> · ` : null}${dueText(task.due_date)}` : project.key}</span></button></li>`)}</ul>` : html`<p class="muted small">${empty}</p>`}</section>`;
   $("home-empty").hidden = projects.length > 0;
+  render(projects.length ? html`<dl class="stats">${stat("Open", live.length)}${stat("In progress", doing.length)}${stat("Overdue", overdue.length)}${stat("Done", all.length - live.length)}</dl>
+    <div class="home-pair">${card("home-overdue", "Overdue", overdue, "Nothing overdue — you're all caught up.", 8)}${card("home-week", "Due this week", week, "Nothing due this week.", 8)}</div>
+    ${card("home-doing", "In progress", doing, "Nothing in progress right now.", 10)}
+    <section aria-labelledby="home-projects"><h2 id="home-projects">Projects</h2>
+      <ul class="plain tiles">${lists.map(({ project, tasks, status }) => {
+        const finished = tasks.filter((task) => status.get(task.lane_id) === "done").length;
+        return html`<li><button type="button" @click=${() => open(project.id)}>
+          <span class="tile-name">${projectIcon(project.icon) ? html`<span class="project-icon" aria-hidden="true">${projectIcon(project.icon)}</span>` : html`<span class="project-dot" aria-hidden="true" style=${`background: ${tokenColor(project.color)}`}></span>`}${project.name}</span>
+          <progress max="100" .value=${tasks.length ? Math.round(100 * finished / tasks.length) : 0} aria-hidden="true"></progress>
+          <span class="muted small">${tasks.length - finished} open, ${finished} done</span></button></li>`;
+      })}</ul></section>` : null, $("home-body"));
 }
 const setView = (next: "list" | "board") => {
   view = next;
