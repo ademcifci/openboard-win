@@ -46,11 +46,25 @@ try {
   for (let i = 0; i < 100; i++) {
     try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
-  // Export sits in a collapsed sidebar section.
-const exportJson = async (page) => {
-  if (!(await page.getByRole("button", { name: "Export JSON" }).isVisible())) await page.locator("summary", { hasText: "Export" }).click();
-  await page.getByRole("button", { name: "Export JSON" }).click();
+  // Sync and Export live in Settings (Sync and Data sections); the dialog is modal, so each use opens and closes it.
+const withSettings = async (page, section, work) => {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("tab", { name: section }).click();
+  try { return await work(dialog); } finally { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" }); }
 };
+const syncNow = (page) => withSettings(page, "Sync", (d) => d.getByRole("button", { name: "Sync now" }).click());
+const exportedJson = (page) => withSettings(page, "Data", async (d) => {
+  await d.getByRole("button", { name: "Export JSON" }).click();
+  await page.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
+  return d.getByLabel("Exported JSON").inputValue();
+});
+const signIn = (page, code, button, name) => withSettings(page, "Sync", async (d) => {
+  if (name) await d.getByLabel("Device name").fill(name);
+  await d.getByLabel("Setup secret or sign-in code").fill(code);
+  await d.getByRole("button", { name: button, exact: true }).click();
+  await d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 }); // the sign-in form is replaced once signed in
+});
 const tab = (page, name) => page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name, exact: true }).click();
 const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
@@ -60,45 +74,48 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
   await a.goto(appUrl);
-  await a.getByLabel("Setup secret or sign-in code").fill(secret);
-  await a.getByRole("button", { name: "Set up server" }).click();
-  await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  await withSettings(a, "Sync", async (d) => {
+    await d.getByLabel("Setup secret or sign-in code").fill(secret);
+    await d.getByRole("button", { name: "Set up server" }).click();
+    await d.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  });
   const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
   await a.getByRole("button", { name: "New project…" }).click();
   await a.getByLabel("Project name").fill("Synced project");
   await a.getByRole("button", { name: "Create project" }).click();
   await a.getByRole("button", { name: "Synced project", exact: true }).waitFor();
   await b.goto(appUrl);
-  await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
-  await b.getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn(b, totp(setup), "Sign in");
   await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Synced project", exact: true }).click(); // a browser with nothing remembered starts on Home
   const temporaryContext = await browser.newContext();
   const temporaryDevice = await temporaryContext.newPage();
   await temporaryDevice.goto(appUrl);
-  await temporaryDevice.getByLabel("Device name").fill("Temporary test device");
-  await temporaryDevice.getByLabel("Setup secret or sign-in code").fill(totp(setup, 1));
-  await temporaryDevice.getByRole("button", { name: "Sign in", exact: true }).click();
-  await temporaryDevice.getByRole("button", { name: "Sync now" }).waitFor();
-  await a.getByText("Signed-in devices", { exact: true }).click();
-  await a.getByRole("button", { name: "Sign out Temporary test device" }).waitFor();
-  a.once("dialog", (dialog) => dialog.accept());
-  await a.getByRole("button", { name: "Sign out Temporary test device" }).click();
-  await a.getByText("Temporary test device signed out.").waitFor();
-  await temporaryDevice.getByRole("button", { name: "Sync now" }).click();
-  await temporaryDevice.getByText("Sync failed", { exact: false }).waitFor();
+  await signIn(temporaryDevice, totp(setup, 1), "Sign in", "Temporary test device");
+  await withSettings(temporaryDevice, "Sync", (d) => d.getByRole("button", { name: "Sync now" }).waitFor());
+  await withSettings(a, "Sync", async (d) => {
+    await d.getByText("Signed-in devices", { exact: true }).click();
+    await d.getByRole("button", { name: "Sign out Temporary test device" }).waitFor();
+    a.once("dialog", (dialog) => dialog.accept());
+    await d.getByRole("button", { name: "Sign out Temporary test device" }).click();
+    await d.getByText("Temporary test device signed out.").waitFor();
+  });
+  await syncNow(temporaryDevice);
+  await withSettings(temporaryDevice, "Sync", (d) => d.locator("#sync-status").filter({ hasText: "Sync failed" }).waitFor());
+  if (!(await temporaryDevice.locator("#sync-line-text").textContent()).includes("needs attention")) throw new Error("The sidebar status line should flag the failure");
   await temporaryContext.close();
-  a.once("dialog", (dialog) => dialog.accept());
-  await a.getByRole("button", { name: "Rotate sign-in key" }).click();
-  await a.getByText("The old sign-in key no longer works.").waitFor();
+  await withSettings(a, "Sync", async (d) => {
+    a.once("dialog", (dialog) => dialog.accept());
+    await d.getByRole("button", { name: "Rotate sign-in key" }).click();
+    await d.getByText("The old sign-in key no longer works.").waitFor();
+  });
   const rotatedSetup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
   if (!rotatedSetup || rotatedSetup === setup) throw new Error("Rotation did not provide a new setup key");
   const rotatedContext = await browser.newContext();
   const rotatedDevice = await rotatedContext.newPage();
   await rotatedDevice.goto(appUrl);
-  await rotatedDevice.getByLabel("Setup secret or sign-in code").fill(totp(rotatedSetup));
-  await rotatedDevice.getByRole("button", { name: "Sign in", exact: true }).click();
-  await rotatedDevice.getByRole("button", { name: "Sync now" }).waitFor();
+  await signIn(rotatedDevice, totp(rotatedSetup), "Sign in");
+  await withSettings(rotatedDevice, "Sync", (d) => d.getByRole("button", { name: "Sync now" }).waitFor());
   await rotatedContext.close();
   await b.getByText("Manage Synced project", { exact: true }).click();
   await b.getByLabel("Lane name").fill("Review web");
@@ -118,9 +135,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByLabel("Label name").fill("Web label");
   await b.getByRole("button", { name: "Add label" }).click();
   await b.locator("#label-list").getByText("Web label", { exact: true }).waitFor();
-  await exportJson(b);
-  await b.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
-  const exported = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+  const exported = JSON.parse(await exportedJson(b));
   if (exported.labels.find((label) => label.name === "Web label")?.color !== "indigo") throw new Error("Label color is not a desktop-compatible token");
   await tab(b, "Modules");
   await b.getByLabel("Module name").fill("Web module");
@@ -247,9 +262,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.locator("#projects .project-icon").getByText("🚀").waitFor();
   let projectSynced = false;
   for (let attempt = 0; attempt < 30 && !projectSynced; attempt++) {
-    await b.getByRole("button", { name: "Sync now" }).click();
-    await exportJson(b);
-    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    await syncNow(b);
+    const snapshot = JSON.parse(await exportedJson(b));
     projectSynced = snapshot.projects.some((project) => project.name === "Synced project" && project.notes === "Shared project notes" && project.color === "green" && project.icon === "🚀");
     if (!projectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
@@ -261,9 +275,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.getByRole("button", { name: "Save project" }).click();
   let changedProjectSynced = false;
   for (let attempt = 0; attempt < 30 && !changedProjectSynced; attempt++) {
-    await b.getByRole("button", { name: "Sync now" }).click();
-    await exportJson(b);
-    const snapshot = JSON.parse(await b.getByLabel("Export", { exact: true }).inputValue());
+    await syncNow(b);
+    const snapshot = JSON.parse(await exportedJson(b));
     changedProjectSynced = snapshot.projects.some((project) => project.notes === "Project changed elsewhere");
     if (!changedProjectSynced) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
@@ -474,7 +487,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await a.getByRole("button", { name: "Restore project Another project" }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Restore project Another project" }).click();
   await a.getByRole("button", { name: "Another project", exact: true }).waitFor({ timeout: 30000 });
-  await b.getByRole("button", { name: "Move Another project up" }).click();
+  await b.getByRole("button", { name: "Project actions for Another project" }).click();
+  await b.getByRole("menuitem", { name: "Move up" }).click();
   await a.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent === "Another project", null, { timeout: 30000 });
   await b.getByRole("button", { name: "Another project", exact: true }).click();
   await b.getByRole("button", { name: "Edit project" }).click();
@@ -516,21 +530,29 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await addTask(b, "Created offline");
   await b.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor();
   await b.context().setOffline(false);
-  await b.getByRole("button", { name: "Sync now" }).click();
+  await syncNow(b);
   await a.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor({ timeout: 30000 });
   await b.route("**/v1/sync", (route) => route.abort());
-  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
-  await b.getByText("Sign out failed; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  const syncStatus = (text) => b.locator("#sync-status").filter({ hasText: text });
+  await withSettings(b, "Sync", async (d) => {
+    await d.getByRole("button", { name: "Sign out and remove local data" }).click();
+    await syncStatus("Sign out failed; local data was kept").waitFor({ timeout: 30000 });
+  });
   await b.getByText("Changed elsewhere", { exact: false }).waitFor();
   await b.unroute("**/v1/sync");
   await b.route("**/v1/devices/*", (route) => route.abort());
-  await b.getByRole("button", { name: "Sign out and remove local data" }).click();
-  await b.getByText("Sign out is incomplete; local data was kept", { exact: false }).waitFor({ timeout: 30000 });
+  await withSettings(b, "Sync", async (d) => {
+    await d.getByRole("button", { name: "Sign out and remove local data" }).click();
+    await syncStatus("Sign out is incomplete; local data was kept").waitFor({ timeout: 30000 });
+  });
   await b.reload();
-  await b.getByText("Sign out was interrupted", { exact: false }).waitFor();
+  // An interrupted sign-out opens Settings at Sync by itself, to be finished there.
+  const finish = b.getByRole("dialog", { name: "Settings" });
+  await finish.waitFor();
+  await syncStatus("Sign out was interrupted").waitFor();
   await b.unroute("**/v1/devices/*");
-  await b.getByRole("button", { name: "Retry sign out" }).click();
-  await b.getByText("Not signed in", { exact: true }).waitFor({ timeout: 30000 });
+  await finish.getByRole("button", { name: "Retry sign out" }).click();
+  await b.locator("#sync-line-text").filter({ hasText: /^Not signed in$/ }).waitFor({ timeout: 30000 });
   await b.getByText(/0 projects/).waitFor({ timeout: 30000 });
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   console.log(`PASS ${target}${phpHost ? " via PHP" : ""}: two browser stores sign in, sync in both directions and survive reload`);

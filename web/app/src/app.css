@@ -84,7 +84,7 @@ form.inline-add [role="alert"]:empty { display: none; }
 /* Three panes, as on the desktop: tinted sidebar, content, task details. */
 /* App shell: the panes keep their place and only the content column scrolls. */
 main { display: flex; align-items: stretch; height: 100vh; height: 100dvh; }
-main[data-signout] .content, main[data-signout] #task-detail, main[data-signout] .sidebar > :not(#sync-section, .brand) { display: none !important; }
+main[data-signout] .content, main[data-signout] #task-detail, main[data-signout] .sidebar > :not(#sidebar-foot, .brand) { display: none !important; }
 
 .sidebar {
   flex: 0 0 260px; padding: 16px 12px; background: var(--tint); color: var(--sidebar-text);
@@ -98,10 +98,25 @@ main[data-signout] .content, main[data-signout] #task-detail, main[data-signout]
 .sidebar li { display: flex; align-items: center; gap: 2px; }
 .sidebar li > button:first-child { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; min-height: 36px; overflow-wrap: anywhere; }
 .sidebar li > button:first-child:hover { background: var(--hover); }
-.sidebar li > button[aria-current="true"] { background: var(--hover); font-weight: 600; }
+.sidebar li > button[aria-current="true"] { background: var(--hover); font-weight: 600; box-shadow: inset 3px 0 var(--row, var(--project)); }
 .sidebar li > button:not(:first-child) { min-height: 28px; padding: 0 6px; font-size: 12px; border-color: transparent; background: transparent; }
 .sidebar li > button:not(:first-child):hover { background: var(--hover); }
 .project-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+/* Project rows: the "..." menu shows on hover and focus, always on touch screens. */
+#projects li { position: relative; }
+#projects li > button:first-child { padding-right: 36px; }
+.row-menu { position: absolute; right: 4px; top: 4px; width: 28px; padding: 0; font-weight: 700; opacity: 0; }
+#projects li:is(:hover, :focus-within) .row-menu, .row-menu[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .row-menu { opacity: 1; } }
+/* Sidebar foot: the sync status line (dot and words) and Settings. */
+#sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 0 4px; }
+#sidebar-foot button { min-height: 36px; border: 0; background: transparent; text-align: left; display: flex; align-items: center; gap: 8px; }
+#sidebar-foot button:hover { background: var(--hover); }
+.sync-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--muted); }
+.sync-dot[data-state="ok"] { background: #1a7f37; border-color: #1a7f37; }
+.sync-dot[data-state="busy"] { background: var(--muted); }
+.sync-dot[data-state="error"] { background: var(--error); border-color: var(--error); }
+:root[data-theme="dark"] .sync-dot[data-state="ok"] { background: #4ac26b; border-color: #4ac26b; }
 .side-details summary { font-size: 12px; padding: 0 4px; }
 .side-details[open] { display: flex; flex-direction: column; gap: 6px; }
 
@@ -183,7 +198,9 @@ button[data-task-id][aria-current="true"] { border: 2px solid var(--accent-text)
 #tasks .card-key { flex: 0 0 64px; }
 #tasks .card-title { display: inline; margin: 0; flex: 1 1 240px; }
 #tasks .card-meta { margin: 0; }
-#sync-section > button { width: 100%; }
+#sync-section { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+#sync-section > form { align-self: stretch; }
+#data-section { display: flex; flex-direction: column; gap: 8px; }
 #sync-setup { font-size: 13px; padding: 8px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
 .lane-name { color: var(--muted); font-size: 12px; min-width: 96px; }
 
@@ -262,8 +279,11 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 /* Medium windows: narrower side panes keep the board usable next to the details panel. */
 @media (max-width: 1100px) {
   .sidebar { flex-basis: 220px; }
-  #task-detail { flex-basis: 300px; padding: 16px; }
   .content { padding: 12px 16px 20px; }
+}
+/* Below 1100px the details panel is a non-modal drawer over the right edge, so the board keeps its width. */
+@media (min-width: 721px) and (max-width: 1100px) {
+  #task-detail { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; flex: none; width: min(360px, calc(100vw - 48px)); padding: 16px; box-shadow: -8px 0 24px rgba(20, 16, 40, 0.18); }
 }
 /* Narrow windows: panes stack, the sidebar spans the width. */
 /* Phones: the sidebar's sections join one column; search and projects stay on top, the rest follows the board. */
@@ -272,13 +292,13 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   .content { overflow: visible; }
   .sidebar { display: contents; }
   .sidebar > * { flex: 1 1 100%; order: 0; margin: 0; padding: 12px 16px 0; background: var(--tint); color: var(--sidebar-text); }
-  .sidebar > :is(#pins-section, #sync-section, #settings, details) { order: 3; background: none; color: inherit; padding-bottom: 12px; }
+  .sidebar > :is(#pins-section, #sidebar-foot, details) { order: 3; background: none; color: inherit; padding-bottom: 12px; }
   .content { order: 1; padding: 16px; }
   #task-detail { flex: 1 1 100%; order: 2; border-left: 0; border-top: 1px solid var(--line); }
 }
 
 /* New task dialog: the desktop New Task sheet. */
-#settings-dialog, #shortcuts-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
+#settings-dialog, #shortcuts-dialog { width: min(560px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
 #settings-dialog::backdrop, #shortcuts-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
 #settings-dialog h2, #shortcuts-dialog h2 { font-size: 18px; }
 #settings-dialog, #shortcuts-dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
@@ -286,12 +306,16 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #settings-dialog .shortcuts, #shortcuts-dialog .shortcuts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; }
 #settings-dialog .shortcuts, #shortcuts-dialog .shortcuts dd { margin: 0; }
 #settings-dialog kbd, #shortcuts-dialog kbd { font-family: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--lane); }
-#settings-dialog form, #shortcuts-dialog form { flex-direction: column; align-items: stretch; gap: 12px; }
+#settings-dialog form:not(#sync-form), #shortcuts-dialog form, .settings-body { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+#settings-dialog [role="tabpanel"] { display: flex; flex-direction: column; gap: 12px; min-height: 280px; }
+#settings-dialog [role="tabpanel"][hidden] { display: none; }
+#settings-dialog [role="tablist"] { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+#settings-dialog [role="tab"] { border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; background: transparent; padding: 0 14px; }
+#settings-dialog [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent-text); font-weight: 600; }
 #settings-dialog fieldset { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 #settings-dialog legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
 #settings-dialog label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; }
 #settings-dialog input[type="radio"] { accent-color: var(--accent); }
-#settings { margin: 0 4px; }
 #new-task-dialog, #new-project-dialog, #delete-project-dialog { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 16px 48px rgba(20, 16, 40, 0.24); }
 #new-task-dialog::backdrop, #new-project-dialog::backdrop, #delete-project-dialog::backdrop { background: rgba(20, 16, 40, 0.35); }
 #new-task-dialog h2, #new-project-dialog h2, #delete-project-dialog h2 { font-size: 18px; }
@@ -333,8 +357,9 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   .segmented button[aria-pressed="true"],
   #project-tabs button[aria-current="page"],
   .task-menu-button[aria-expanded="true"],
-  .menu-button[data-active] { border: 2px solid Highlight; }
+  .menu-button[data-active],
+  #settings-dialog [role="tab"][aria-selected="true"] { border: 2px solid Highlight; }
   .chip, #board section { border: 1px solid CanvasText; }
-  .chip-dot, .project-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .chip-dot, .project-dot, .sync-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
 }
 .autosave-status { margin: 0; min-height: 1.4em; } /* reserved, so the Saving text does not shift the buttons under the pointer */

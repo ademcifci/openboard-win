@@ -13,7 +13,7 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 </head>
 <body>
 <main>
-  <nav id="sidebar" class="sidebar" aria-label="Projects and sync">
+  <nav id="sidebar" class="sidebar" aria-label="Projects">
     <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>
     <div class="side-group">
       <label for="search">Search projects and tasks</label>
@@ -27,41 +27,16 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
       <ul id="projects" class="plain"></ul>
       <p id="project-archive-status" role="status" class="small"></p>
       <button id="new-project" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Alt+O">New project…</button>
-      <details class="side-details"><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
+      <details id="archived-wrap" class="side-details" hidden><summary>Archived projects</summary><ul id="archived-projects" class="plain rows"></ul></details>
     </section>
     <section id="side-parts" class="side-group" aria-label="Modules and labels" hidden></section>
-    <section id="pins-section" class="side-group" aria-labelledby="pins-heading"><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul><p id="pins-status" role="status" class="small"></p></section>
-    <section id="sync-section" class="side-group" aria-labelledby="sync-heading">
-      <h2 id="sync-heading">Sync</h2>
-      <p id="sync-status" role="status" class="small">Not signed in</p>
-      <form id="sync-form" class="stack">
-        <label for="sync-name">Device name</label>
-        <input id="sync-name" value="Web browser" required>
-        <label for="sync-code">Setup secret or sign-in code</label>
-        <input id="sync-code" type="password" autocomplete="one-time-code" required>
-        <button type="submit" value="login" class="primary">Sign in</button>
-        <button type="submit" value="claim">Set up server</button>
-      </form>
-      <button id="sync-now" type="button" hidden>Sync now</button>
-      <button id="sync-signout" type="button" hidden>Sign out and remove local data</button>
-      <details id="sync-devices" class="side-details" hidden><summary>Signed-in devices</summary>
-        <button id="devices-refresh" type="button">Refresh devices</button>
-        <button id="sync-rotate" type="button">Rotate sign-in key</button>
-        <p id="devices-status" role="status" class="small"></p><ul id="devices-list" class="plain"></ul>
-      </details>
-      <p id="sync-setup" hidden></p>
-    </section>
-    <button id="settings" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+,">Settings</button>
-    <details class="side-details"><summary>Export</summary>
-      <button id="export" type="button">Export JSON</button>
-      <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
-      <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
-      <input id="import-file" type="file" accept=".json,application/json" hidden>
-      <p id="transfer-status" role="status" class="small"></p>
-      <p id="transfer-error" role="alert"></p>
-      <label for="export-out">Export</label>
-      <textarea id="export-out" readonly rows="6"></textarea>
-    </details>
+    <section id="pins-section" class="side-group" aria-labelledby="pins-heading" hidden><h2 id="pins-heading">Pinned</h2><ul id="pins" class="plain"></ul></section>
+    <p id="pins-status" role="status" class="sr-only"></p>
+    <div id="sidebar-foot">
+      <button id="sync-line" type="button" aria-haspopup="dialog"><span id="sync-dot" class="sync-dot" data-state="off" aria-hidden="true"></span><span id="sync-line-text">Not signed in</span></button>
+      <p id="sync-announce" role="status" class="sr-only"></p>
+      <button id="settings" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+,">Settings</button>
+    </div>
   </nav>
 
   <div class="content">
@@ -126,6 +101,39 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 
   <aside id="task-detail" aria-label="Task details" hidden></aside>
 </main>
+<div id="settings-parts" hidden>
+  <section id="sync-section" aria-label="Sync">
+    <p id="sync-status" role="status" class="small">Not signed in</p>
+    <form id="sync-form" class="stack">
+      <label for="sync-name">Device name</label>
+      <input id="sync-name" value="Web browser" required>
+      <label for="sync-code">Setup secret or sign-in code</label>
+      <input id="sync-code" type="password" autocomplete="one-time-code" required>
+      <button type="submit" value="login" class="primary">Sign in</button>
+      <button type="submit" value="claim">Set up server</button>
+    </form>
+    <button id="sync-now" type="button" hidden>Sync now</button>
+    <details id="sync-devices" class="side-details" hidden><summary>Signed-in devices</summary>
+      <button id="devices-refresh" type="button">Refresh devices</button>
+      <button id="sync-rotate" type="button">Rotate sign-in key</button>
+      <p id="devices-status" role="status" class="small"></p><ul id="devices-list" class="plain"></ul>
+    </details>
+    <p id="sync-setup" hidden></p>
+    <button id="sync-signout" type="button" class="danger" hidden>Sign out and remove local data</button>
+  </section>
+  <section id="data-section" aria-label="Data">
+    <div class="detail-actions">
+      <button id="export" type="button">Export JSON</button>
+      <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
+    </div>
+    <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+    <p id="transfer-status" role="status" class="small"></p>
+    <p id="transfer-error" role="alert"></p>
+    <label for="export-out">Exported JSON</label>
+    <textarea id="export-out" readonly rows="5"></textarea>
+  </section>
+</div>
 <dialog id="new-project-dialog" aria-labelledby="new-project-heading"></dialog>
 <dialog id="new-task-dialog" aria-labelledby="new-task-heading"></dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-heading"></dialog>

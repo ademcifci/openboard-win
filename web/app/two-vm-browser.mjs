@@ -33,10 +33,15 @@ try {
   browser = await chromium.launch({ channel: "msedge", headless: true });
   const page = await (await browser.newContext()).newPage();
   await page.goto("http://127.0.0.1:18787/");
-  await page.getByLabel("Setup secret or sign-in code").fill(secret);
-  await page.getByRole("button", { name: "Set up server" }).click();
-  await page.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 30000 });
+  // Sync lives in Settings > Sync (the sidebar's status line opens it there).
+  await page.locator("#sync-line").click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByLabel("Setup secret or sign-in code").fill(secret);
+  await settings.getByRole("button", { name: "Set up server" }).click();
+  await settings.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 30000 });
   const seed = (await page.locator("#sync-setup").textContent()).split(": ").at(-1);
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "New project…" }).click();
   await page.getByLabel("Project name").fill("VM sync");
   await page.getByRole("button", { name: "Create project" }).click();

@@ -38,10 +38,12 @@ for (const [name, type, opts] of targets) {
     await page.locator("#tasks li").filter({ hasText: "two" }).waitFor({ timeout: 15000 });
     const reloadMs = Date.now() - t0;
     const first = await page.locator("#status").getAttribute("data-first-list");
-    await page.locator("summary", { hasText: "Export" }).click();
+    // Export lives in Settings > Data.
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Data" }).click();
     await page.getByRole("button", { name: "Export JSON" }).click();
     await page.waitForFunction(() => document.getElementById("export-out").value);
-    const json = await page.getByLabel("Export", { exact: true }).inputValue();
+    const json = await page.getByLabel("Exported JSON").inputValue();
     const titles = (JSON.parse(json).tasks ?? []).map((t) => t.title);
     if (!titles.includes("one") || !titles.includes("two")) throw new Error("export lacks tasks");
     console.log(`PASS ${name}: reload to list ${reloadMs} ms, first list at ${first} ms after load, export ${json.length} chars`);

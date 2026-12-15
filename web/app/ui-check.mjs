@@ -340,6 +340,10 @@ try {
   const tabs = h.getByRole("navigation", { name: "Project sections" });
   const currentTab = async () => (await tabs.locator('[aria-current="page"]').allTextContents()).join();
   assert(await currentTab() === "Board", "The Board tab should be current by default");
+  // At 800 px the details panel is a drawer over the right edge: Escape closes it and focus returns to the card.
+  await h.keyboard.press("Escape");
+  await h.getByRole("complementary", { name: "Task details" }).waitFor({ state: "hidden" });
+  assert(await h.getByRole("button", { name: /Due tomorrow/ }).evaluate((card) => document.activeElement === card), "Escape did not return focus to the card");
   await tabs.getByRole("button", { name: "Modules", exact: true }).click();
   await h.getByLabel("Module name").fill("Search");
   await h.getByRole("button", { name: "Add module" }).click();
@@ -725,6 +729,78 @@ try {
   await chooseWindow("Last 30 days");
   await chooseWindow("All completed");
   await oldNews.waitFor({ timeout: 5000 }).catch(() => { throw new Error("All completed should show a task done long ago"); });
+
+  // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.
+  const sb = await (await browser.newContext({ viewport: { width: 800, height: 600 }, acceptDownloads: true })).newPage();
+  sb.on("pageerror", (e) => { throw e; });
+  await sb.goto(origin);
+  for (const name of ["Side one", "Side two"]) {
+    await sb.getByRole("button", { name: "New project…" }).click();
+    await sb.getByLabel("Project name").fill(name);
+    await sb.getByRole("button", { name: "Create project" }).click();
+    await sb.getByRole("button", { name, exact: true }).waitFor();
+  }
+  assert(await sb.locator("#pins-section").isHidden() && await sb.locator("#archived-wrap").isHidden(), "Empty Pinned and Archived groups should be hidden");
+  assert(await sb.locator("#sync-line").textContent().then((t) => t.trim() === "Not signed in"), "The sidebar should end with the sync status line");
+  const rowMenu = (name) => sb.getByRole("button", { name: `Project actions for ${name}` });
+  const popup = sb.getByRole("menu");
+  assert(await rowMenu("Side two").getAttribute("aria-haspopup") === "menu", "The row menu button should say it opens a menu");
+  await rowMenu("Side two").focus();
+  await sb.keyboard.press("Enter");
+  await popup.waitFor();
+  assert(await popup.getByRole("menuitem").allTextContents().then((t) => t.join("|") === "Move up|Edit project…|Export project|Archive project|Delete project…"), "The last project's menu has no Move down");
+  await popup.getByRole("menuitem", { name: "Move up" }).click();
+  await sb.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent.trim() === "Side two");
+  assert(await rowMenu("Side two").evaluate((b) => document.activeElement === b), "Focus should stay on the moved row's menu button");
+  await rowMenu("Side one").click();
+  const [download] = await Promise.all([sb.waitForEvent("download"), popup.getByRole("menuitem", { name: "Export project" }).click()]);
+  assert(/^openboard-.*\.json$/.test(download.suggestedFilename()), "Export project from the row menu should download a file");
+  await rowMenu("Side one").click();
+  await popup.getByRole("menuitem", { name: "Delete project…" }).click();
+  const deleting = sb.getByRole("dialog", { name: /Delete Side one/ });
+  await deleting.getByRole("button", { name: "Cancel" }).click();
+  assert(await rowMenu("Side one").evaluate((b) => document.activeElement === b), "Cancel in Delete project should return focus to the row's menu button");
+  await rowMenu("Side one").click();
+  await popup.getByRole("menuitem", { name: "Edit project…" }).click();
+  await sb.getByRole("heading", { name: "Side one", level: 1 }).waitFor();
+  await sb.locator("#project-editor input").first().waitFor();
+  await sb.waitForFunction(() => document.activeElement?.matches("#project-editor input"), null, { timeout: 5000 }).catch(() => { throw new Error("Edit project… should open the project's edit form with the name focused"); });
+  await sb.getByRole("button", { name: "Cancel", exact: true }).click();
+  await rowMenu("Side two").click();
+  await popup.getByRole("menuitem", { name: "Archive project" }).click();
+  await sb.locator("#archived-wrap").waitFor();
+  assert(await sb.locator('#projects button[aria-current="true"]').evaluate((b) => document.activeElement === b), "After Archive project focus should land on the current project");
+  await sb.locator("#archived-wrap summary").click();
+  await sb.getByRole("button", { name: "Restore project Side two" }).click();
+  await sb.locator("#archived-wrap").waitFor({ state: "hidden" });
+  assert(await sb.getByRole("button", { name: "Side two", exact: true }).evaluate((b) => document.activeElement === b), "After Restore focus should land on the restored project");
+  // Settings: the status line opens it at Sync; Sync and Data hold what the sidebar used to.
+  const syncDialog = sb.getByRole("dialog", { name: "Settings" });
+  await sb.locator("#sync-line").click();
+  await syncDialog.waitFor();
+  assert(await syncDialog.getByRole("tab", { name: "Sync" }).getAttribute("aria-selected") === "true", "The status line should open Settings at Sync");
+  await syncDialog.getByLabel("Setup secret or sign-in code").waitFor();
+  await sb.keyboard.press("ArrowRight");
+  await syncDialog.getByRole("button", { name: "Export JSON" }).waitFor();
+  await syncDialog.getByRole("button", { name: "Import JSON…" }).waitFor();
+  await sb.keyboard.press("Home");
+  await syncDialog.getByLabel("Confirm before deleting a task").waitFor();
+  await sb.keyboard.press("Escape");
+  assert(await sb.locator("#sync-line").evaluate((b) => document.activeElement === b), "Focus should return to the status line");
+  await sb.waitForFunction(() => document.querySelector("#sync-section")?.closest("#settings-parts"), null, { timeout: 5000 }).catch(() => { throw new Error("Closing Settings should put Sync back"); });
+  // The details panel is a drawer below 1100 px: over the right edge, 360 px at most, and the board keeps its width.
+  await sb.getByRole("button", { name: "Side one", exact: true }).click();
+  await addTask(sb, "Drawer task");
+  const widthBefore = await sb.locator(".content").evaluate((e) => e.getBoundingClientRect().width);
+  await sb.locator("#tasks").getByRole("button", { name: /Drawer task/ }).click();
+  const drawer = sb.getByRole("complementary", { name: "Task details" });
+  await drawer.waitFor();
+  const box = await drawer.evaluate((e) => ({ position: getComputedStyle(e).position, width: e.getBoundingClientRect().width, right: e.getBoundingClientRect().right, height: e.getBoundingClientRect().height }));
+  assert(box.position === "fixed" && box.width <= 360 && box.right === 800 && box.height === 600, `The details panel should be a right drawer: ${JSON.stringify(box)}`);
+  assert(await sb.locator(".content").evaluate((e) => e.getBoundingClientRect().width) === widthBefore, "The drawer should not take a column");
+  await drawer.getByRole("button", { name: "Close details" }).click();
+  await drawer.waitFor({ state: "hidden" });
+  assert(await sb.getByRole("button", { name: /Drawer task/ }).evaluate((b) => document.activeElement === b), "Close details should return focus to the card");
 
   // Windows High Contrast (Chromium only): focus, the current card and label dots stay visible in the system palette.
   if (target !== "firefox") {

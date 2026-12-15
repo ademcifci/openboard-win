@@ -31,6 +31,13 @@ const addTask = async (p, title) => { // New task dialog; Enter in its title cre
   await dialog.getByLabel("Title", { exact: true }).press("Enter");
   await dialog.waitFor({ state: "hidden" });
 };
+// Sync and Export live in Settings (Sync and Data sections); the dialog is modal, so each use opens and closes it.
+const withSettings = async (page, section, work) => {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("tab", { name: section }).click();
+  try { return await work(dialog); } finally { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" }); }
+};
 let browser;
 try {
   const origin = `http://127.0.0.1:${port}`;
@@ -41,9 +48,11 @@ try {
   const b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => { throw e; });
   await a.goto(origin);
-  await a.getByLabel("Setup secret or sign-in code").fill(secret);
-  await a.getByRole("button", { name: "Set up server" }).click();
-  await a.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  await withSettings(a, "Sync", async (d) => {
+    await d.getByLabel("Setup secret or sign-in code").fill(secret);
+    await d.getByRole("button", { name: "Set up server" }).click();
+    await d.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  });
   const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
   await a.getByRole("button", { name: "New project…" }).click();
   await a.getByLabel("Project name").fill("Transfer project");
@@ -54,8 +63,11 @@ try {
     await a.locator("#tasks").getByRole("button", { name: new RegExp(title) }).waitFor();
   }
   await b.goto(origin);
-  await b.getByLabel("Setup secret or sign-in code").fill(totp(setup));
-  await b.getByRole("button", { name: "Sign in", exact: true }).click();
+  await withSettings(b, "Sync", async (d) => {
+    await d.getByLabel("Setup secret or sign-in code").fill(totp(setup));
+    await d.getByRole("button", { name: "Sign in", exact: true }).click();
+    await d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 });
+  });
   await b.getByRole("button", { name: "Transfer project", exact: true }).click(); // nothing remembered: it starts on Home
   await b.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ timeout: 30000 });
 
@@ -65,8 +77,7 @@ try {
   if (!/^openboard-[A-Z0-9]+-\d{4}-\d{2}-\d{2}\.json$/.test(projectDownload.suggestedFilename())) throw new Error(`Project export name: ${projectDownload.suggestedFilename()}`);
   const file = join(dir, "project.json");
   await projectDownload.saveAs(file);
-  await a.locator("summary", { hasText: "Export" }).click();
-  const [allDownload] = await Promise.all([a.waitForEvent("download"), a.getByRole("button", { name: "Export JSON" }).click()]);
+  const [allDownload] = await withSettings(a, "Data", (d) => Promise.all([a.waitForEvent("download"), d.getByRole("button", { name: "Export JSON" }).click()]));
   if (!/^openboard-\d{4}-\d{2}-\d{2}\.json$/.test(allDownload.suggestedFilename())) throw new Error(`Export name: ${allDownload.suggestedFilename()}`);
 
   // Delete a task, let it sync away, then import the project file: it comes back here and on the other browser.
@@ -74,17 +85,21 @@ try {
   await a.locator("#tasks").getByRole("button", { name: /Delete me/ }).press("Delete");
   await a.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ state: "detached" });
   await b.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ state: "detached", timeout: 30000 });
-  const [chooser] = await Promise.all([a.waitForEvent("filechooser"), a.getByRole("button", { name: "Import JSON…" }).click()]);
-  await chooser.setFiles(file);
-  await a.locator("#transfer-status").getByText(/^Imported 1 project and \d+ tasks\.$/).waitFor();
+  await withSettings(a, "Data", async (d) => {
+    const [chooser] = await Promise.all([a.waitForEvent("filechooser"), d.getByRole("button", { name: "Import JSON…" }).click()]);
+    await chooser.setFiles(file);
+    await d.locator("#transfer-status").getByText(/^Imported 1 project and \d+ tasks\.$/).waitFor();
+  });
   await a.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor();
   await b.locator("#tasks").getByRole("button", { name: /Delete me/ }).waitFor({ timeout: 30000 });
   await b.locator("#tasks").getByRole("button", { name: /Keep me/ }).waitFor();
 
   // A file that is not an export is refused in an alert.
-  const [bad] = await Promise.all([a.waitForEvent("filechooser"), a.getByRole("button", { name: "Import JSON…" }).click()]);
-  await bad.setFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("not json") });
-  await a.locator("#transfer-error").getByText("Could not import", { exact: false }).waitFor();
+  await withSettings(a, "Data", async (d) => {
+    const [bad] = await Promise.all([a.waitForEvent("filechooser"), d.getByRole("button", { name: "Import JSON…" }).click()]);
+    await bad.setFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("not json") });
+    await d.locator("#transfer-error").getByText("Could not import", { exact: false }).waitFor();
+  });
   console.log(`PASS ${target}: export downloads, import restores a deleted task and syncs`);
 } catch (error) {
   console.error(error, errors);
