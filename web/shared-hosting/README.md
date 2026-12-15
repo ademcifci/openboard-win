@@ -79,3 +79,17 @@ Subfolder hosting: the app uses relative URLs and `sync.php` strips its own fold
 files work at a site root or in a folder such as `/openboard/`. The `.htaccess` needs no change: its rules are
 per-directory, so `^v1` matches relative to the folder and `sync.php` resolves there. Add `RewriteBase /openboard/`
 only if the host maps the directory to its URL oddly (for example behind an `Alias`).
+
+## Deploy to a Linux shared host (cPanel)
+
+```powershell
+web\shared-hosting\deploy-cpanel.ps1 -SshTarget me@host.example -PublicDir /home/me/public_html/openboard `
+  -PrivateDir /home/me/openboard-private -SiteUrl https://host.example/openboard
+```
+
+Needs SSH access (key login avoids repeated prompts), Docker Desktop for the Linux build, and PHP 8.1+ with `proc_open` on the host.
+`build-linux.ps1` builds a static musl `openboard` (no glibc dependency; x86_64 only) into `web\dist-linux\`. The deploy script builds the
+app, uploads it, creates the private folder (mode 0700), generates `setup-secret` there on the first run, installs the binary, runs
+`host-check.php`, and checks the site. The secret is read from `setup-secret` next to the binary, so it never sits in the web root.
+Re-running updates the app and binary only; `data\` and `setup-secret` are kept. `-StageOnly` builds a local folder to upload by hand
+(edit the two paths in its `.htaccess`). Not tested against a real cPanel host, only the host side in a Debian PHP 8.2 container.

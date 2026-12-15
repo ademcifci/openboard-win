@@ -40,6 +40,8 @@ if (!function_exists('proc_open')) fail(503, 'unavailable', 'The server cannot s
 $binary = getenv('OPENBOARD_BINARY') ?: '';
 $store = getenv('OPENBOARD_STORE') ?: '';
 $secret = getenv('OPENBOARD_SETUP_SECRET') ?: '';
+// A host that cannot set private environment variables keeps the secret in a file next to the binary (outside the web root, mode 0600).
+if ($secret === '' && $binary !== '' && is_file(dirname($binary) . '/setup-secret')) $secret = trim((string) file_get_contents(dirname($binary) . '/setup-secret'));
 $root = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
 $binaryPath = realpath($binary);
 $storeParent = $store !== '' ? realpath(dirname($store)) : false;
