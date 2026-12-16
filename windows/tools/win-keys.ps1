@@ -81,7 +81,7 @@ function Invoke-ConfirmButton([string] $name) {
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
     $end = [DateTime]::Now.AddSeconds(3)
-    do { $b = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond); if (-not $b) { Start-Sleep -Milliseconds 150 } } while (-not $b -and [DateTime]::Now -lt $end)
+    do { $b = Find-AllSafe $cond | Select-Object -First 1; if (-not $b) { Start-Sleep -Milliseconds 150 } } while (-not $b -and [DateTime]::Now -lt $end)
     if (-not $b) { throw "Dialog button '$name' not found." }
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
@@ -159,7 +159,15 @@ function Remove-TestCredentials() {
 # FindAll throws an empty COM exception when the board rebuilds mid-walk; retry before giving up.
 function Find-AllSafe($condition) {
     for ($try = 0; ; $try++) {
-        try { return @($script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) }
+        try {
+            $found = @($script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $condition))
+            # A flyout (the confirm popups) is its own top-level window of the same process, not a child of the main window.
+            $mine = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $script:main.Current.ProcessId)
+            foreach ($top in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $mine)) {
+                if (-not [Windows.Automation.Automation]::Compare($top, $script:main)) { $found += @($top.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) }
+            }
+            return $found
+        }
         catch { if ($try -ge 4) { throw }; Start-Sleep -Milliseconds 250 }
     }
 }

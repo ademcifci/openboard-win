@@ -43,7 +43,9 @@ public sealed class SyncDialog : ContentDialog
     private readonly Button _syncNow = new() { Content = "Sync now" };
     private readonly Button _turnOff = new() { Content = "Turn off sync" };
     private readonly TextBlock _message = Live();
-    private readonly StackPanel _confirmPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _confirmPanel = new() { Spacing = 8, MaxWidth = 300 };
+    private readonly Flyout _confirmFlyout = new();
+    private bool _confirmRestoreFocus = true;
     private readonly TextBlock _confirmText = Live();
     private readonly Button _confirmYes = new();
     private readonly Button _confirmNo = new() { Content = "Cancel" };
@@ -121,11 +123,18 @@ public sealed class SyncDialog : ContentDialog
         _turnOff.Click += (_, _) => Ask(
             "This PC forgets its paired devices. Your projects stay.", "Yes, turn off sync", _turnOff, TurnOffAsync);
 
-        _confirmNo.Click += (_, _) => EndConfirm();
+        // The question pops up next to the button that asked it, so it is in view wherever the dialog is scrolled.
+        _confirmText.TextWrapping = TextWrapping.Wrap;
+        _confirmFlyout.Content = _confirmPanel;
+        _confirmFlyout.Opened += (_, _) => _confirmNo.Focus(FocusState.Programmatic); // the safe answer is the default
+        _confirmFlyout.Closed += (_, _) => EndConfirm();
+        _confirmNo.Click += (_, _) => _confirmFlyout.Hide();
         _confirmYes.Click += async (_, _) =>
         {
             var run = _confirmed;
-            EndConfirm(restoreFocus: false);
+            _confirmed = null;
+            _confirmRestoreFocus = false; // the command moves focus itself
+            _confirmFlyout.Hide();
             if (run is not null) await run();
         };
         _confirmPanel.Children.Add(_confirmText);
@@ -149,7 +158,6 @@ public sealed class SyncDialog : ContentDialog
         _onPanel.Children.Add(enterField);
         _onPanel.Children.Add(_pair);
         _onPanel.Children.Add(_enterError);
-        _onPanel.Children.Add(_confirmPanel);
         _onPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _syncNow, _turnOff } });
 
         _relayBox.Text = status.Relay ?? string.Empty;
@@ -424,16 +432,15 @@ public sealed class SyncDialog : ContentDialog
         _confirmText.Text = question;
         _confirmYes.Content = verb;
         AutomationProperties.SetName(_confirmYes, verb);
-        _confirmPanel.Visibility = Visibility.Visible;
-        _confirmNo.Focus(FocusState.Programmatic); // the safe answer is the default
+        _confirmRestoreFocus = true;
+        _confirmFlyout.ShowAt(origin);
     }
 
-    private void EndConfirm(bool restoreFocus = true)
+    private void EndConfirm()
     {
         _confirmed = null;
         _confirmText.Text = string.Empty;
-        _confirmPanel.Visibility = Visibility.Collapsed;
-        if (restoreFocus) _confirmOrigin?.Focus(FocusState.Programmatic);
+        if (_confirmRestoreFocus) _confirmOrigin?.Focus(FocusState.Programmatic);
     }
 
     private async Task TurnOnAsync()
