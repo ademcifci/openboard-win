@@ -1,4 +1,5 @@
 ﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -34,6 +35,9 @@ public sealed partial class BoardFocusItem : ContentControl
     }
 
     private bool _isSelectedItem;
+
+    /// <summary>A collapsed Done lane: one stop that expands the lane when invoked.</summary>
+    public bool IsRail { get; set; }
 
     public bool IsCard => TaskId != null;
 
@@ -75,13 +79,22 @@ public sealed partial class BoardFocusItem : ContentControl
 
     protected override AutomationPeer OnCreateAutomationPeer() => new BoardFocusItemPeer(this);
 
-    private sealed partial class BoardFocusItemPeer(BoardFocusItem owner) : FrameworkElementAutomationPeer(owner), IInvokeProvider, ISelectionItemProvider
+    private sealed partial class BoardFocusItemPeer(BoardFocusItem owner) : FrameworkElementAutomationPeer(owner), IInvokeProvider, ISelectionItemProvider, IExpandCollapseProvider
     {
         protected override AutomationControlType GetAutomationControlTypeCore() =>
-            owner.IsCard ? AutomationControlType.ListItem : AutomationControlType.Group;
+            owner.IsCard ? AutomationControlType.ListItem : owner.IsRail ? AutomationControlType.Button : AutomationControlType.Group;
 
         protected override object? GetPatternCore(PatternInterface pattern) =>
-            pattern is PatternInterface.Invoke or PatternInterface.SelectionItem && owner.IsCard ? this : base.GetPatternCore(pattern);
+            (pattern is PatternInterface.Invoke or PatternInterface.SelectionItem && owner.IsCard)
+            || (pattern is PatternInterface.Invoke or PatternInterface.ExpandCollapse && owner.IsRail)
+                ? this
+                : base.GetPatternCore(pattern);
+
+        public ExpandCollapseState ExpandCollapseState => ExpandCollapseState.Collapsed;
+
+        public void Expand() => Invoke();
+
+        public void Collapse() { }
 
         public bool IsSelected => owner.IsSelectedItem;
 

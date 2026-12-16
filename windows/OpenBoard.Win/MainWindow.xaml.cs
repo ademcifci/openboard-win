@@ -210,6 +210,10 @@ public sealed partial class MainWindow : Window
         AddShellAccelerator(VirtualKey.F2, VirtualKeyModifiers.None, () => _ = RenameKeyAsync());
         AddShellAccelerator(VirtualKey.Enter, VirtualKeyModifiers.Control, () => _ = MarkDoneKeyAsync());
         AddShellAccelerator(VirtualKey.L, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = AddLinkKeyAsync());
+        AddShellAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () =>
+        {
+            if (!IsTyping() && !ShellDialogs.IsDialogOpen && TryGetBoardPage(out var page)) page.ToggleDoneLane();
+        });
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
         // handledEventsToo: the project list may mark the press handled.
         SidebarHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnSidebarPointerPressed), true);

@@ -171,9 +171,11 @@ public sealed partial class BoardPage
     private void SetRoving(BoardPos pos)
     {
         _roving = pos;
+        // A collapsed Done rail is registered at two positions; the other one must not switch its tab stop off.
+        var current = _navItems.TryGetValue(pos, out var at) ? at.Item : null;
         foreach (var (key, (item, inner)) in _navItems)
         {
-            item.IsTabStop = key == pos;
+            item.IsTabStop = key == pos || ReferenceEquals(item, current);
             if (inner is not null) inner.IsTabStop = key == pos;
         }
     }
@@ -184,6 +186,12 @@ public sealed partial class BoardPage
         SetRoving(pos);
         target.Item.Focus(state);
         target.Item.StartBringIntoView();
+    }
+
+    internal void FocusLaneForTest(string laneId)
+    {
+        var lane = _navLanes.FindIndex(l => l.LaneId == laneId);
+        if (lane >= 0) FocusPos(new(lane, 0), FocusState.Keyboard);
     }
 
     internal void FocusTaskForReturn(string taskId)
@@ -212,6 +220,14 @@ public sealed partial class BoardPage
     {
         if (Shell is not { } shell || shell.Session.DragActive || ShellDialogs.IsDialogOpen) return false;
         if (!TryFocusedPos(out var at, out var onInner)) return false;
+        // A collapsed Done lane is a button: Enter or Space opens it, where on a header they would step into the lane.
+        if (!ctrl && !alt && !shift && !onInner && key is VirtualKey.Enter or VirtualKey.Space
+            && _navItems.TryGetValue(at, out var stop) && stop.Item is BoardFocusItem { IsRail: true } rail)
+        {
+            rail.InvokeAction?.Invoke();
+            return true;
+        }
+
         var counts = _navLanes.Select(l => l.TaskIds.Count).ToList();
         var (action, to) = _listView
             ? BoardNav.RouteList(counts, at, onInner, (int)key, ctrl, alt, shift)

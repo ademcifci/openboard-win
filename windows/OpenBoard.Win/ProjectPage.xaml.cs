@@ -226,13 +226,16 @@ public sealed partial class ProjectPage : Page, IContentPage
         };
         ToolTipService.SetToolTip(display, "Display options");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(display, "Display options");
-        if (AppPreferences.BoardDisplayIsCustom()
+        if (_args is not null && AppPreferences.Board(_args.Project.Id).IsCustom
             && Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var displayAccent))
         {
             display.BorderBrush = displayAccent as Brush;
         }
 
-        display.Click += (_, _) => BoardDisplayMenu.Create().ShowAt(display);
+        display.Click += (_, _) =>
+        {
+            if (_args is not null) BoardDisplayMenu.Create(_args.Project.Id).ShowAt(display);
+        };
 
         var add = new Button
         {

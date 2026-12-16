@@ -35,7 +35,7 @@ public sealed partial class BoardPage
         grid.Children.Add(TaskChrome.KindIcon(task.Kind));
 
         var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        if (AppPreferences.ShowTaskIdOnCards)
+        if (Display.ShowTaskId)
         {
             textCol.Children.Add(new TextBlock
             {
@@ -70,18 +70,18 @@ public sealed partial class BoardPage
             meta.Children.Add(TaskChrome.CreateBlockedChip(blockers));
         }
 
-        var priority = AppPreferences.ShowPriorityOnCards ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
+        var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
             meta.Children.Add(TaskChrome.CreateTextChip(priority));
         }
 
-        if (AppPreferences.ShowDueDateOnCards && !string.IsNullOrEmpty(task.DueDate))
+        if (Display.ShowDueDate && !string.IsNullOrEmpty(task.DueDate))
         {
             meta.Children.Add(TaskChrome.CreateDueChip(task.DueDate, done));
         }
 
-        if (AppPreferences.ShowModuleOnCards)
+        if (Display.ShowModule)
         {
             var moduleName = ModuleNameForTask(task);
             if (!string.IsNullOrEmpty(moduleName))
@@ -90,7 +90,7 @@ public sealed partial class BoardPage
             }
         }
 
-        foreach (var name in (AppPreferences.ShowLabelsOnCards ? LabelNamesForTask(task) : []).Take(2))
+        foreach (var name in (Display.ShowLabels ? LabelNamesForTask(task) : []).Take(2))
         {
             meta.Children.Add(TaskChrome.CreateLabelChip(name));
         }
@@ -104,7 +104,7 @@ public sealed partial class BoardPage
         Grid.SetColumn(menuButton, 3);
         grid.Children.Add(menuButton);
 
-        var pad = AppPreferences.CompactCardDensity ? 10 : 12;
+        var pad = Display.Compact ? 10 : 12;
         var border = new Border
         {
             Tag = task,

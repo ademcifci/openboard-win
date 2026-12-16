@@ -15,6 +15,24 @@ namespace OpenBoard_Win;
 public sealed partial class BoardPage : Page, IContentPage
 {
     private ProjectNavigationArgs? _args;
+    private BoardDisplay? _displayCache;
+    private string? _displayCacheFor;
+
+    /// <summary>This project's display options, read once until a preference changes (cards ask per card).</summary>
+    private BoardDisplay Display
+    {
+        get
+        {
+            var id = _args!.Project.Id;
+            if (_displayCache is null || _displayCacheFor != id)
+            {
+                _displayCache = AppPreferences.Board(id);
+                _displayCacheFor = id;
+            }
+
+            return _displayCache;
+        }
+    }
     private BoardSnapshot? _board;
     private ProjectContext? _projectContext;
     private TaskSummary? _selectedTask;
@@ -277,6 +295,7 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void OnBoardPreferencesChanged()
     {
+        _displayCache = null;
         if (_board is null)
         {
             return;
@@ -467,6 +486,31 @@ public sealed partial class BoardPage : Page, IContentPage
                 .Where(task => task.LaneId == lane.Id)
                 .OrderBy(task => task.SortOrder)
                 .ToList();
+            if (Display.DoneLane == DoneLaneState.Collapsed && IsDoneLane(lane))
+            {
+                var rail = CreateDoneRail(lane, laneTasks.Count, vertical: true);
+                AutomationProperties.SetPositionInSet(rail, laneIndex + 1);
+                AutomationProperties.SetSizeOfSet(rail, laneCount);
+                // Row 1 is the same rail, so Down and the Add-row landing spots stay valid with no cards.
+                _navItems[new(laneIndex, 0)] = (rail, null);
+                _navItems[new(laneIndex, 1)] = (rail, null);
+                _navLanes.Add((lane.Id, []));
+                // An empty stack the size of the rail is what a dragged card is dropped on.
+                var dropStack = new StackPanel { VerticalAlignment = VerticalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch };
+                _laneStacks[lane.Id] = dropStack;
+                var railGrid = new Grid();
+                railGrid.Children.Add(dropStack);
+                railGrid.Children.Add(rail);
+                LanesHost.Children.Add(new Border
+                {
+                    Width = 48,
+                    Background = ObTheme.Brush(ObTheme.LaneColor(_pageTheme)),
+                    CornerRadius = new CornerRadius((int)BoardMetrics.LaneCorner),
+                    Child = railGrid,
+                });
+                continue;
+            }
+
             var header = new Grid
             {
                 Margin = new Thickness(2, 0, 0, 10),
@@ -1131,25 +1175,93 @@ public sealed partial class BoardPage : Page, IContentPage
             _filters.Matches(task, doneLanes, today) && PassesDoneWindow(board, task));
     }
 
-    private static IEnumerable<LaneSummary> BoardLanes(BoardSnapshot board)
-    {
-        var lanes = board.Lanes.OrderBy(lane => lane.SortOrder);
-        if (AppPreferences.ShowBacklogColumn)
-        {
-            return lanes;
-        }
+    private static bool IsDoneLane(LaneSummary lane) => lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase);
 
-        return lanes.Where(lane => !lane.Status.Equals("backlog", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Ctrl+Shift+D: collapse the Done lane to a rail, or open it again.</summary>
+    internal void ToggleDoneLane() => SetDoneLane(BoardDisplay.Toggled(Display.DoneLane));
+
+    private void SetDoneLane(DoneLaneState state)
+    {
+        if (_args is null) return;
+        // Focus follows the lane: onto the rail when it collapses, onto the lane header when it opens.
+        if (_board?.Lanes.FirstOrDefault(IsDoneLane) is { } done) ExpectBoardFocus(BoardFocus.Show, laneId: done.Id);
+        AppPreferences.UpdateBoard(_args.Project.Id, display => display with { DoneLane = state });
     }
 
-    private static int HiddenDoneTaskCount(BoardSnapshot board, LaneSummary lane)
+    /// <summary>The Done lane while collapsed: a narrow button that opens it, and still a place to drop a card.</summary>
+    private BoardFocusItem CreateDoneRail(LaneSummary lane, int count, bool vertical)
+    {
+        var name = $"{lane.Name}, {count} work item{(count == 1 ? string.Empty : "s")}, collapsed. Press Enter to expand";
+        var content = new StackPanel
+        {
+            Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal,
+            Spacing = vertical ? 10 : 8,
+            HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            VerticalAlignment = vertical ? VerticalAlignment.Top : VerticalAlignment.Center,
+            Margin = vertical ? new Thickness(0, 12, 0, 0) : new Thickness(6, 8, 6, 8),
+        };
+        content.Children.Add(new FontIcon
+        {
+            FontFamily = ProjectGlyph.FontFamilyResource,
+            Glyph = vertical ? "\ue76b" : "\ue70d",
+            FontSize = 12,
+            Foreground = TryBrush("OpenBoardMutedBrush"),
+        });
+        content.Children.Add(TaskChrome.StatusIcon(lane.Status, 16));
+        if (!vertical)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = lane.Name,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = TryBrush("OpenBoardPageTextBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = count.ToString(),
+            FontSize = 12,
+            Foreground = TryBrush("OpenBoardMutedBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var expand = () => SetDoneLane(DoneLaneState.Expanded);
+        var rail = new BoardFocusItem
+        {
+            Content = content,
+            LaneId = lane.Id,
+            IsRail = true,
+            InvokeAction = expand,
+            CornerRadius = new CornerRadius(8),
+            Background = ObTheme.Brush(Windows.UI.Color.FromArgb(1, 0, 0, 0)), // so a click anywhere on it lands
+        };
+        AutomationProperties.SetName(rail, name);
+        ToolTipService.SetToolTip(rail, $"Expand {lane.Name} (Ctrl+Shift+D)");
+        rail.Tapped += (_, _) => expand();
+        return rail;
+    }
+
+    private IEnumerable<LaneSummary> BoardLanes(BoardSnapshot board)
+    {
+        IEnumerable<LaneSummary> lanes = board.Lanes.OrderBy(lane => lane.SortOrder);
+        if (!Display.ShowBacklog)
+        {
+            lanes = lanes.Where(lane => !lane.Status.Equals("backlog", StringComparison.OrdinalIgnoreCase));
+        }
+
+        return Display.DoneLane == DoneLaneState.Hidden ? lanes.Where(lane => !IsDoneLane(lane)) : lanes;
+    }
+
+    private int HiddenDoneTaskCount(BoardSnapshot board, LaneSummary lane)
     {
         if (!lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase))
         {
             return 0;
         }
 
-        var cutoff = AppPreferences.DoneCutoffUtcMillis();
+        var cutoff = Display.DoneCutoffUtcMillis(DateTimeOffset.UtcNow);
         if (cutoff is null)
         {
             return 0;
@@ -1161,7 +1273,7 @@ public sealed partial class BoardPage : Page, IContentPage
             && task.CompletedAt < cutoff);
     }
 
-    private static bool PassesDoneWindow(BoardSnapshot board, TaskSummary task)
+    private bool PassesDoneWindow(BoardSnapshot board, TaskSummary task)
     {
         var lane = board.Lanes.FirstOrDefault(lane => lane.Id == task.LaneId);
         if (lane is null || !lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase))
@@ -1169,7 +1281,7 @@ public sealed partial class BoardPage : Page, IContentPage
             return true;
         }
 
-        var cutoff = AppPreferences.DoneCutoffUtcMillis();
+        var cutoff = Display.DoneCutoffUtcMillis(DateTimeOffset.UtcNow);
         if (cutoff is null)
         {
             return true;
@@ -1255,6 +1367,17 @@ public sealed partial class BoardPage : Page, IContentPage
         foreach (var (lane, laneTasks) in groups)
         {
             groupIndex++;
+
+            if (Display.DoneLane == DoneLaneState.Collapsed && IsDoneLane(lane))
+            {
+                var rail = CreateDoneRail(lane, laneTasks.Count, vertical: false);
+                AutomationProperties.SetPositionInSet(rail, groupIndex + 1);
+                AutomationProperties.SetSizeOfSet(rail, groups.Count);
+                _navItems[new(groupIndex, 0)] = (rail, null);
+                _navLanes.Add((lane.Id, []));
+                ListHost.Children.Add(rail);
+                continue;
+            }
 
             var taskStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 4) };
             _laneStacks[lane.Id] = taskStack;

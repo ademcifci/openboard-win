@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using OpenBoard.Shell;
 
 namespace OpenBoard_Win;
 
@@ -7,9 +8,6 @@ internal static class AppPreferences
 {
     public const string LaunchHome = "home";
     public const string LaunchLastProject = "lastProject";
-    public const string DoneWindowWeek = "week";
-    public const string DoneWindowMonth = "month";
-    public const string DoneWindowAll = "all";
 
     public const string AppearanceSystem = WindowAppearance.System;
     public const string AppearanceLight = WindowAppearance.Light;
@@ -162,89 +160,36 @@ internal static class AppPreferences
         }
     }
 
-    public static bool ShowBacklogColumn
+    /// <summary>
+    /// One project's board display. A project nobody has changed reads the old global values, which stay in the file
+    /// as the default for every project; the first change copies them into the project's own entry.
+    /// </summary>
+    public static BoardDisplay Board(string projectId)
     {
-        get => LoadBlob().ShowBacklogColumn ?? true;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowBacklogColumn = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
+        var blob = LoadBlob();
+        return blob.Boards is not null && blob.Boards.TryGetValue(projectId, out var own) ? own : GlobalBoard(blob);
     }
 
-    public static string DoneWindow
+    public static void UpdateBoard(string projectId, Func<BoardDisplay, BoardDisplay> change)
     {
-        get => LoadBlob().DoneWindow ?? DoneWindowMonth;
-        set
-        {
-            var blob = LoadBlob();
-            blob.DoneWindow = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
+        var blob = LoadBlob();
+        var boards = blob.Boards ??= [];
+        boards[projectId] = change(boards.TryGetValue(projectId, out var own) ? own : GlobalBoard(blob));
+        SaveBlob(blob);
+        BoardDisplayChanged?.Invoke();
     }
 
-    public static bool ShowTaskIdOnCards
+    private static BoardDisplay GlobalBoard(PreferenceBlob blob) => new()
     {
-        get => LoadBlob().ShowTaskIdOnCards ?? true;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowTaskIdOnCards = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
-
-    public static bool ShowPriorityOnCards
-    {
-        get => LoadBlob().ShowPriorityOnCards ?? true;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowPriorityOnCards = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
-
-    public static bool ShowDueDateOnCards
-    {
-        get => LoadBlob().ShowDueDateOnCards ?? true;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowDueDateOnCards = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
-
-    public static bool ShowLabelsOnCards
-    {
-        get => LoadBlob().ShowLabelsOnCards ?? true;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowLabelsOnCards = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
-
-    public static bool ShowModuleOnCards
-    {
-        get => LoadBlob().ShowModuleOnCards ?? false;
-        set
-        {
-            var blob = LoadBlob();
-            blob.ShowModuleOnCards = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
+        ShowBacklog = blob.ShowBacklogColumn ?? true,
+        DoneWindow = blob.DoneWindow ?? BoardDisplay.DoneMonth,
+        ShowTaskId = blob.ShowTaskIdOnCards ?? true,
+        ShowPriority = blob.ShowPriorityOnCards ?? true,
+        ShowDueDate = blob.ShowDueDateOnCards ?? true,
+        ShowLabels = blob.ShowLabelsOnCards ?? true,
+        ShowModule = blob.ShowModuleOnCards ?? false,
+        Compact = blob.CompactCardDensity ?? false,
+    };
 
     public static bool SidebarPinsExpanded
     {
@@ -285,28 +230,6 @@ internal static class AppPreferences
         }
     }
 
-    public static bool BoardDisplayIsCustom() =>
-        !ShowBacklogColumn
-        || DoneWindow != DoneWindowMonth
-        || !ShowTaskIdOnCards
-        || !ShowPriorityOnCards
-        || !ShowDueDateOnCards
-        || !ShowLabelsOnCards
-        || ShowModuleOnCards
-        || CompactCardDensity;
-
-    public static bool CompactCardDensity
-    {
-        get => LoadBlob().CompactCardDensity ?? false;
-        set
-        {
-            var blob = LoadBlob();
-            blob.CompactCardDensity = value;
-            SaveBlob(blob);
-            BoardDisplayChanged?.Invoke();
-        }
-    }
-
     public static bool ConfirmDeletes
     {
         get => LoadBlob().ConfirmDeletes ?? true;
@@ -343,25 +266,6 @@ internal static class AppPreferences
         set { var blob = LoadBlob(); blob.LastBackupUtc = value; SaveBlob(blob); }
     }
 
-    /// <summary>Hide done tasks completed before this UTC millis; null shows all.</summary>
-    public static long? DoneCutoffUtcMillis()
-    {
-        var days = DoneWindow switch
-        {
-            DoneWindowWeek => 7,
-            DoneWindowMonth => 30,
-            DoneWindowAll => (int?)null,
-            _ => 30,
-        };
-        if (days is null)
-        {
-            return null;
-        }
-
-        var cutoff = DateTimeOffset.UtcNow.AddDays(-days.Value);
-        return cutoff.ToUnixTimeMilliseconds();
-    }
-
     private sealed class PreferenceBlob
     {
         public bool? PageFrame { get; set; }
@@ -388,6 +292,7 @@ internal static class AppPreferences
         public bool? SidebarModulesExpanded { get; set; }
         public bool? SidebarLabelsExpanded { get; set; }
         public bool? CompactCardDensity { get; set; }
+        public Dictionary<string, BoardDisplay>? Boards { get; set; }
         public bool? ConfirmDeletes { get; set; }
         public bool? NewTasksAtTop { get; set; }
         public bool? OpenTaskInDialog { get; set; }
