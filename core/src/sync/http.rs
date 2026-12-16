@@ -246,6 +246,8 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
     ensure(&conn)?;
     let (method, path) = (req.method.as_str(), req.path.split('?').next().unwrap_or_default());
     match (method, path) {
+        // Lets a page show "Sign in" or "Set up server" without guessing; nothing secret, and it counts as no attempt.
+        ("GET", "/v1/status") => return Ok(json!({ "claimed": get(&conn, "claimed")?.is_some() }).to_string()),
         ("POST", "/v1/claim") => return claim(&conn, now, &req.body),
         ("POST", "/v1/login") => return login(&conn, now, &req.body),
         ("GET", "/v1/devices") | ("POST", "/v1/totp/rotate" | "/v1/sync") => {}

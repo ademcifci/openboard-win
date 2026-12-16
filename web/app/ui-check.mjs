@@ -27,6 +27,8 @@ try {
   for (let i = 0; i < 100; i++) { try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox" ? await firefox.launch({ headless: true }) : await chromium.launch({ channel: target, headless: true });
+  const newContext = browser.newContext.bind(browser); // these checks test local features: skip the sign-in card
+  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); return context; };
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (e) => { throw e; });
   await page.goto(origin);
@@ -1060,7 +1062,7 @@ try {
   await sb.locator("#sync-line").click();
   await syncDialog.waitFor();
   assert(await syncDialog.getByRole("tab", { name: "Sync" }).getAttribute("aria-selected") === "true", "The status line should open Settings at Sync");
-  await syncDialog.getByLabel("Setup secret or sign-in code").waitFor();
+  await syncDialog.getByLabel(/setup secret/i).waitFor();
   assert(await sb.evaluate(() => document.activeElement?.id === "settings-heading"), "Settings should open with focus on its heading");
   await syncDialog.getByRole("tab", { name: "Sync" }).focus();
   await sb.keyboard.press("ArrowRight");

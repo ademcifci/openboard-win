@@ -13,6 +13,24 @@ document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : mat
 </head>
 <body>
 <a id="skip-link" class="skip-link" href="#project-title">Skip to content</a>
+<div id="gate" class="gate" role="main" hidden>
+  <form id="gate-form" class="gate-card stack" aria-labelledby="gate-heading">
+    <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>
+    <h1 id="gate-heading" tabindex="-1">Sign in to continue</h1>
+    <p id="gate-hint" class="muted small"></p>
+    <label for="gate-name">Device name</label>
+    <input id="gate-name" value="Web browser" required autocomplete="off">
+    <label for="gate-code" id="gate-code-label">Sign-in code</label>
+    <input id="gate-code" type="password" autocomplete="one-time-code" required>
+    <button type="submit" id="gate-submit" class="primary">Sign in</button>
+    <p id="gate-status" role="alert" class="small"></p>
+  </form>
+  <div id="gate-setup" class="gate-card stack" hidden>
+    <h1 id="gate-setup-heading" tabindex="-1">Server set up</h1>
+    <p id="gate-setup-text"></p>
+    <button type="button" id="gate-continue" class="primary">Continue</button>
+  </div>
+</div>
 <div id="app">
   <nav id="sidebar" class="sidebar" aria-label="Projects">
     <p class="brand"><span class="brand-mark" aria-hidden="true">OB</span>OpenBoard</p>

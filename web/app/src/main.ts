@@ -276,34 +276,87 @@ $("sync-rotate").onclick = async () => {
   finally { button.disabled = false; signoutButton.disabled = false; }
 };
 
-$<HTMLFormElement>("sync-form").onsubmit = async (event) => {
-  event.preventDefault();
-  if (!window.isSecureContext) { $("sync-status").textContent = "Sync requires HTTPS."; return; }
-  const mode = (event.submitter as HTMLButtonElement | null)?.value === "claim" ? "claim" : "login";
-  const code = $<HTMLInputElement>("sync-code");
+// Whether the server this page came from is already set up: undefined when there is none (a plain static host).
+let serverClaimed: boolean | undefined;
+let gateHold = false; // a fresh claim keeps the card up until the setup key has been seen
+async function probeServer() {
+  try {
+    const response = await fetch(api("v1/status"), { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const status = response.ok ? await response.json() : undefined;
+    serverClaimed = typeof status?.claimed === "boolean" ? status.claimed : undefined;
+  } catch { serverClaimed = undefined; }
+}
+// Shows the right button and wording (Set up server only while unclaimed) and puts the sign-in card in front of everything while signed out.
+function applyServerState() {
+  const known = serverClaimed !== undefined;
+  const form = $<HTMLFormElement>("sync-form");
+  form.querySelector<HTMLElement>('button[value="login"]')!.hidden = known && !serverClaimed;
+  form.querySelector<HTMLElement>('button[value="claim"]')!.hidden = known && !!serverClaimed;
+  const label = known ? (serverClaimed ? "Sign-in code (from your authenticator app)" : "Setup secret (from the server's host)") : "Setup secret or sign-in code";
+  form.querySelector("label[for=sync-code]")!.textContent = label;
+  const gated = gateHold || (known && !syncToken && !signoutStage && localStorage.getItem("openboard.gate") !== "off"); // "off": work without signing in (the checks that test local features use it)
+  const wasHidden = $("gate").hidden;
+  $("gate").hidden = !gated;
+  if (gated) $("app").dataset.gate = ""; else delete $("app").dataset.gate;
+  if (!gated) return;
+  $("gate-code-label").textContent = label;
+  $("gate-submit").textContent = serverClaimed ? "Sign in" : "Set up server";
+  $("gate-hint").textContent = serverClaimed ? "Enter the current code from your authenticator app." : "This server has not been set up yet. Enter the setup secret from its host.";
+  if (wasHidden && !gateHold) $("gate-code").focus();
+}
+
+// One sign-in or claim, for Settings and for the sign-in card. `report` shows the outcome where the person is looking.
+async function signIn(mode: "claim" | "login", name: string, secret: string, report: (text: string) => void): Promise<boolean> {
+  if (!window.isSecureContext) { report("Sync requires HTTPS."); return false; }
   try {
     const device = await call("sync_identity");
     const response = await fetch(api(`v1/${mode}`), {
       method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-      body: JSON.stringify({ device, name: $<HTMLInputElement>("sync-name").value, [mode === "claim" ? "secret" : "code"]: code.value }),
+      body: JSON.stringify({ device, name, [mode === "claim" ? "secret" : "code"]: secret }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message ?? "Could not sign in.");
     syncToken = result.token;
     localStorage.setItem("openboard.sync.token", syncToken);
-    code.value = "";
     if (result.totp) {
-      const secret = new URL(result.totp).searchParams.get("secret");
-      $("sync-setup").textContent = `Add this setup key to your authenticator app: ${secret}`;
+      const key = new URL(result.totp).searchParams.get("secret");
+      const text = `Add this setup key to your authenticator app: ${key}`;
+      $("sync-setup").textContent = text;
       $("sync-setup").hidden = false;
+      if (!$("gate").hidden) { // from the card: show the key before letting go of it
+        gateHold = true;
+        $("gate-form").hidden = true; $("gate-setup").hidden = false;
+        $("gate-setup-text").textContent = text;
+        $("gate-setup-heading").focus();
+      }
     }
+    serverClaimed = true;
     setSignedIn(true);
+    applyServerState();
     void syncNow();
     void connectNotices();
+    return true;
   } catch (error) {
-    $("sync-status").textContent = `Sign in failed: ${(error as Error).message}`;
+    report(`Sign in failed: ${(error as Error).message}`);
+    return false;
   }
+}
+$<HTMLFormElement>("sync-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const mode = (event.submitter as HTMLButtonElement | null)?.value === "claim" ? "claim" : "login";
+  const code = $<HTMLInputElement>("sync-code");
+  if (await signIn(mode, $<HTMLInputElement>("sync-name").value, code.value, (text) => { $("sync-status").textContent = text; })) code.value = "";
 };
+$<HTMLFormElement>("gate-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const code = $<HTMLInputElement>("gate-code");
+  $("gate-status").textContent = "";
+  if (await signIn(serverClaimed ? "login" : "claim", $<HTMLInputElement>("gate-name").value, code.value, (text) => { $("gate-status").textContent = text; })) {
+    code.value = "";
+    if (!gateHold) $("project-title").focus();
+  } else code.select();
+};
+$("gate-continue").onclick = () => { gateHold = false; applyServerState(); $("project-title").focus(); };
 
 $("sync-signout").onclick = async () => {
   const main = $("app");
@@ -363,6 +416,7 @@ const mirrorSync = () => {
 new MutationObserver(mirrorSync).observe($("sync-status"), { childList: true, characterData: true, subtree: true });
 setSignedIn(!!syncToken || !!signoutStage);
 mirrorSync();
+if (!syncToken && !signoutStage) { await probeServer(); applyServerState(); } // a static host has no /v1/status, and then nothing changes
 if (signoutStage) {
   $("app").dataset.signout = "";
   $("sync-status").textContent = signoutStage === "manual" ? "Clear this site's data in your browser to finish signing out." : "Sign out was interrupted. Retry to finish removing local data.";
