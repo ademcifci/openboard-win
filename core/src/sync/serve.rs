@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{
-    State, WebSocketUpgrade,
+    ConnectInfo, State, WebSocketUpgrade,
     ws::{Message, WebSocket},
 };
 use axum::http::{Request as HttpRequest, Response as HttpResponse, StatusCode, header};
@@ -37,6 +37,8 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
         return static_file(state.web_root.clone(), request).await;
     }
     let store = state.store;
+    // Wrong sign-in codes are counted per peer address (behind a reverse proxy that is the proxy's: one shared count).
+    let client = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_string());
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, MAX_BODY).await {
         Ok(bytes) => bytes,
@@ -60,7 +62,7 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
         let (scheme, token) = value.split_once(' ')?;
         scheme.eq_ignore_ascii_case("bearer").then(|| token.to_string())
     });
-    let request = Request { method: parts.method.to_string(), path: parts.uri.path().to_string(), bearer, body };
+    let request = Request { method: parts.method.to_string(), path: parts.uri.path().to_string(), bearer, body, client };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_secs());
     match tokio::task::spawn_blocking(move || http::handle(&store, now, &request)).await {
         Ok(response) => json_response(
@@ -73,6 +75,15 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
         ),
     }
 }
+
+/// Sent with every page and file. `web/shared-hosting/apache.htaccess.example` carries the same headers for a PHP
+/// host; a test keeps the two equal. Styles allow inline attributes (the page colours chips with them); scripts do not.
+pub(crate) const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const SECURITY_HEADERS: [(&str, &str); 3] = [
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+];
 
 async fn static_file(root: Option<PathBuf>, request: HttpRequest<Body>) -> HttpResponse<Body> {
     let not_found = || {
@@ -116,13 +127,18 @@ async fn static_file(root: Option<PathBuf>, request: HttpRequest<Body>) -> HttpR
     .ok()
     .flatten();
     match file {
-        Some(bytes) => HttpResponse::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header(header::CACHE_CONTROL, "no-cache")
-            .body(Body::from(bytes))
-            .expect("fixed headers"),
+        Some(bytes) => {
+            let mut response = HttpResponse::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(header::CONTENT_SECURITY_POLICY, CSP)
+                .header(header::CACHE_CONTROL, "no-cache");
+            for (name, value) in SECURITY_HEADERS {
+                response = response.header(name, value);
+            }
+            response.body(Body::from(bytes)).expect("fixed headers")
+        }
         None => not_found(),
     }
 }
@@ -145,7 +161,7 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<String> {
 
 fn authorized(store: &ProjectStore, token: &str) -> bool {
     let request =
-        Request { method: "GET".into(), path: "/v1/devices".into(), bearer: Some(token.into()), body: String::new() };
+        Request { method: "GET".into(), path: "/v1/devices".into(), bearer: Some(token.into()), body: String::new(), client: None };
     http::handle(store, now(), &request).status == 200
 }
 
@@ -244,7 +260,7 @@ async fn run(store: Arc<ProjectStore>, bind: SocketAddr, web_root: Option<PathBu
     let address =
         listener.local_addr().map_err(|e| CoreError::invalid(format!("Could not read the listening address: {e}")))?;
     eprintln!("openboard: sync server listening on http://{address}");
-    axum::serve(listener, router(store, web_root))
+    axum::serve(listener, router(store, web_root).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -334,6 +350,12 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn request(addr: SocketAddr, method: &str, path: &str, bearer: Option<&str>, body: &str) -> (u16, String) {
+        let response = raw_request(addr, method, path, bearer, body).await;
+        let status = response.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, response.split_once("\r\n\r\n").unwrap().1.to_string())
+    }
+
+    async fn raw_request(addr: SocketAddr, method: &str, path: &str, bearer: Option<&str>, body: &str) -> String {
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let authorization = bearer.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n"));
         let request = format!(
@@ -343,10 +365,7 @@ mod tests {
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = Vec::new();
         stream.read_to_end(&mut response).await.unwrap();
-        let response = String::from_utf8(response).unwrap();
-        let status = response.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
-        let body = response.split_once("\r\n\r\n").unwrap().1.to_string();
-        (status, body)
+        String::from_utf8(response).unwrap()
     }
 
     #[tokio::test]
@@ -415,11 +434,24 @@ mod tests {
         let task = tokio::spawn(async move { axum::serve(listener, router(store, Some(root))).await.unwrap() });
         let (status, body) = request(address, "GET", "/", None, "").await;
         assert_eq!((status, body.as_str()), (200, "<h1>OpenBoard</h1>"));
+        let page = raw_request(address, "GET", "/", None, "").await.to_lowercase();
+        for header in [format!("content-security-policy: {}", CSP.to_lowercase()), "x-frame-options: deny".into(), "referrer-policy: no-referrer".into(), "x-content-type-options: nosniff".into()] {
+            assert!(page.contains(&header), "missing {header}");
+        }
         assert_eq!(request(address, "GET", "/private.sqlite", None, "").await.0, 404);
         assert_eq!(request(address, "GET", "/../private.sqlite", None, "").await.0, 404);
         assert_eq!(request(address, "GET", "/v1/devices", None, "").await.0, 401);
         task.abort();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_php_host_headers_match_the_native_ones() {
+        let example = include_str!("../../../web/shared-hosting/apache.htaccess.example");
+        assert!(example.contains(&format!("Content-Security-Policy \"{CSP}\"")), "the example's CSP differs from serve.rs");
+        for (name, value) in SECURITY_HEADERS {
+            assert!(example.contains(&format!("{name} \"{value}\"")), "the example lacks {name}");
+        }
     }
 
     #[test]
@@ -454,7 +486,7 @@ mod tests {
         let peer = SyncService::start_with(desktop.path(), options("Desktop")).unwrap();
         peer.pair(&host.pair_code()).unwrap();
         let claim = Request { method: "POST".into(), path: "/v1/claim".into(), bearer: None,
-            body: serde_json::json!({"secret":"a sufficiently long setup secret", "device":browser.sync_device().unwrap().unwrap(), "name":"Browser"}).to_string() };
+            body: serde_json::json!({"secret":"a sufficiently long setup secret", "device":browser.sync_device().unwrap().unwrap(), "name":"Browser"}).to_string(), client: None };
         let response = http::handle(&server, now(), &claim);
         assert_eq!(response.status, 200);
         let token =

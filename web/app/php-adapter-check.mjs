@@ -55,6 +55,16 @@ try {
   assert.equal((await fetch(`${origin}/v1/devices/test-device`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })).status, 200);
   assert.equal((await fetch(`${origin}/v1/devices`, { headers: { Authorization: `Bearer ${token}` } })).status, 401);
   await stop();
+  // After the claim the setup secret can be removed: the server still answers, and no one can claim it again.
+  origin = await start({ OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1", OPENBOARD_SETUP_SECRET: "" });
+  assert.equal((await fetch(`${origin}/v1/devices`)).status, 401);
+  const noSecret = await fetch(`${origin}/v1/claim`, { method: "POST", body: JSON.stringify({ secret, device: "another", name: "Other" }) });
+  assert.equal(noSecret.status, 403);
+  await stop();
+  // A secret that is set but too short is still a configuration error.
+  origin = await start({ OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1", OPENBOARD_SETUP_SECRET: "short" });
+  assert.equal((await fetch(`${origin}/v1/devices`)).status, 503);
+  await stop();
   const publicStore = join(webroot, "unsafe.sqlite");
   origin = await start({ OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1", OPENBOARD_STORE: publicStore });
   assert.equal((await fetch(`${origin}/v1/devices`)).status, 503);

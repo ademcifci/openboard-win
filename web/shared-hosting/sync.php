@@ -50,7 +50,7 @@ $privateMode = $storeParent ? fileperms($storeParent) : false;
 if (!$root || !$binaryPath || !is_file($binaryPath) || !is_executable($binaryPath) || !$storeParent || !$storePath
     || $privateMode === false || within($binaryPath, $root) || within($storeParent, $root) || within($storePath, $root)
     || !within($storePath, $storeParent) || (DIRECTORY_SEPARATOR !== '\\' && ($privateMode & 0077) !== 0)
-    || (DIRECTORY_SEPARATOR === '\\' && !$localTest && getenv('OPENBOARD_WINDOWS_ACL_CHECKED') !== '1') || strlen($secret) < 20) {
+    || (DIRECTORY_SEPARATOR === '\\' && !$localTest && getenv('OPENBOARD_WINDOWS_ACL_CHECKED') !== '1') || ($secret !== '' && strlen($secret) < 20)) { // no secret is allowed: a claimed server no longer needs one
     fail(503, 'configuration', 'The server configuration is incomplete or unsafe.');
 }
 $declared = $_SERVER['CONTENT_LENGTH'] ?? null;
@@ -62,11 +62,13 @@ $body = $input === false ? false : stream_get_contents($input, MAX_REQUEST + 1);
 if ($input !== false) fclose($input);
 if ($body === false) fail(400, 'bad_request', 'Could not read the request body.');
 if (strlen($body) > MAX_REQUEST) fail(413, 'too_large', 'Request body is too large.');
+// With no setup secret nobody can claim the server; delete setup-secret once it is claimed.
+if ($secret === '' && $path === '/v1/claim') fail(403, 'refused', 'Setting up is turned off on this server: it has no setup secret.');
 $bearer = null;
 $authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
 if (preg_match('/^Bearer ([^\s]+)$/iD', $authorization, $matches)) $bearer = $matches[1];
 try {
-    $request = json_encode(['method' => $_SERVER['REQUEST_METHOD'] ?? '', 'path' => $path, 'bearer' => $bearer, 'body' => $body], JSON_THROW_ON_ERROR);
+    $request = json_encode(['method' => $_SERVER['REQUEST_METHOD'] ?? '', 'path' => $path, 'bearer' => $bearer, 'body' => $body, 'client' => $_SERVER['REMOTE_ADDR'] ?? ''], JSON_THROW_ON_ERROR);
 } catch (JsonException $error) {
     fail(400, 'bad_request', 'Request body must be UTF-8.');
 }

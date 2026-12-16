@@ -30,6 +30,9 @@ const addTask = async (p, title) => { // New task dialog; Enter in its title cre
   await dialog.getByLabel("Title", { exact: true }).press("Enter");
   await dialog.waitFor({ state: "hidden" });
 };
+const watchCsp = (context) => context.on("page", (page) => page.on("console", (message) => {
+  if (/content.security.policy|refused to (load|execute|apply|connect|create)/i.test(message.text())) { console.error("CSP violation:", message.text()); process.exitCode = 1; }
+}));
 let browser;
 let a, b;
 function totp(base32, offsetSteps = 0) {
@@ -91,6 +94,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
     : await chromium.launch({ channel: target, headless: true });
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => { const context = await newContext(options); watchCsp(context); return context; };
   a = await (await browser.newContext()).newPage();
   b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));

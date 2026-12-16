@@ -21,6 +21,9 @@ const addTask = async (p, title) => { // New task dialog; Enter in its title cre
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 // The details panel is a modal dialog at every width, so the board, sidebar and toolbar are inert until it is closed.
 const closePanel = async (p) => { const d = p.locator("#task-detail"); if (await d.isVisible()) { await d.getByRole("button", { name: "Close", exact: true }).click(); await d.waitFor({ state: "hidden" }); } };
+const watchCsp = (context) => context.on("page", (page) => page.on("console", (message) => {
+  if (/content.security.policy|refused to (load|execute|apply|connect|create)/i.test(message.text())) { console.error("CSP violation:", message.text()); process.exitCode = 1; }
+}));
 let browser;
 try {
   const origin = `http://127.0.0.1:${port}`;
@@ -28,7 +31,7 @@ try {
   const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox" ? await firefox.launch({ headless: true }) : await chromium.launch({ channel: target, headless: true });
   const newContext = browser.newContext.bind(browser); // these checks test local features: skip the sign-in card
-  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); return context; };
+  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); watchCsp(context); return context; };
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (e) => { throw e; });
   await page.goto(origin);

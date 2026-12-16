@@ -24,7 +24,7 @@ use crate::{CoreError, ProjectStore};
 
 const HTTP_SQL: &str = "
 CREATE TABLE IF NOT EXISTS obsync_http_state (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, issued INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS obsync_http_server (server TEXT PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID;
 ";
 
@@ -33,9 +33,25 @@ const MIN_SECRET: usize = 20;
 const WRONG_BEFORE_LOCK: u64 = 5;
 const FIRST_LOCK: u64 = 15 * 60;
 const MAX_LOCK: u64 = 24 * 60 * 60;
+/// Wrong codes in a row, from anyone, before everyone is locked out. A backstop against guessing from many addresses;
+/// each address is locked after `WRONG_BEFORE_LOCK` of its own, so one address cannot lock out the others.
+const WRONG_BEFORE_GLOBAL_LOCK: u64 = 50;
+/// A sign-in lasts this long, then the device signs in again with a code.
+const TOKEN_LIFETIME: u64 = 90 * 24 * 60 * 60;
 
 pub(crate) fn ensure(conn: &Connection) -> Result<(), CoreError> {
-    Ok(conn.execute_batch(HTTP_SQL)?)
+    conn.execute_batch(HTTP_SQL)?;
+    // Stores from before expiry have no `issued`: count their tokens from when they were last used.
+    let has_issued: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('obsync_http_token') WHERE name = 'issued'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_issued {
+        conn.execute_batch("ALTER TABLE obsync_http_token ADD COLUMN issued INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    conn.execute("UPDATE obsync_http_token SET issued = last_seen WHERE issued = 0", [])?;
+    Ok(())
 }
 
 fn get(conn: &Connection, k: &str) -> Result<Option<String>, CoreError> {
@@ -125,26 +141,59 @@ fn seed(conn: &Connection) -> Result<Vec<u8>, CoreError> {
     BASE32_NOPAD.decode(text.as_bytes()).map_err(|e| CoreError::invalid(e.to_string()))
 }
 
-/// Until when sign-in is locked, if it is at `now`.
-pub(crate) fn locked_until(conn: &Connection, now: u64) -> Result<Option<u64>, CoreError> {
-    Ok(Some(get_u64(conn, "locked_until")?).filter(|until| *until > now))
+/// The key a request's lockout is counted under: its address (an IPv6 one by its /64), as the transport gave it.
+/// No address is one shared bucket, which locks like the old single counter did.
+pub(crate) fn client_key(raw: Option<&str>) -> String {
+    let raw: String = raw.unwrap_or_default().chars().filter(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':')).take(45).collect();
+    if raw.contains(':') { raw.split(':').take(4).collect::<Vec<_>>().join(":") } else { raw }
 }
 
-/// Counts a wrong code or secret. The 5th wrong in a row locks for 15 minutes, each further lock doubles, up to 24 h.
-pub(crate) fn wrong(conn: &Connection, now: u64) -> Result<(), CoreError> {
-    let fails = get_u64(conn, "fails")? + 1;
-    if fails < WRONG_BEFORE_LOCK {
-        return put(conn, "fails", fails);
+fn locked_in(conn: &Connection, now: u64, sfx: &str) -> Result<Option<u64>, CoreError> {
+    Ok(Some(get_u64(conn, &format!("locked_until{sfx}"))?).filter(|until| *until > now))
+}
+
+/// Until when sign-in is locked for this client (or for everyone), if it is at `now`.
+pub(crate) fn locked_until(conn: &Connection, now: u64, client: &str) -> Result<Option<u64>, CoreError> {
+    Ok(locked_in(conn, now, &format!("@{client}"))?.max(locked_in(conn, now, "")?))
+}
+
+fn wrong_in(conn: &Connection, now: u64, sfx: &str, limit: u64) -> Result<(), CoreError> {
+    let fails = get_u64(conn, &format!("fails{sfx}"))? + 1;
+    if fails < limit {
+        return put(conn, &format!("fails{sfx}"), fails);
     }
-    let level = get_u64(conn, "level")? + 1;
-    put(conn, "fails", 0)?;
-    put(conn, "level", level)?;
-    put(conn, "locked_until", now + (FIRST_LOCK << (level - 1).min(7)).min(MAX_LOCK))
+    let level = get_u64(conn, &format!("level{sfx}"))? + 1;
+    put(conn, &format!("fails{sfx}"), 0)?;
+    put(conn, &format!("level{sfx}"), level)?;
+    put(conn, &format!("locked_until{sfx}"), now + (FIRST_LOCK << (level - 1).min(7)).min(MAX_LOCK))
 }
 
-pub(crate) fn right(conn: &Connection) -> Result<(), CoreError> {
-    put(conn, "fails", 0)?;
-    put(conn, "level", 0)
+/// Counts a wrong code or secret. A client's 5th wrong in a row locks that client for 15 minutes, each further lock
+/// doubles, up to 24 h; the 50th wrong in a row from anyone does the same to everyone.
+pub(crate) fn wrong(conn: &Connection, now: u64, client: &str) -> Result<(), CoreError> {
+    wrong_in(conn, now, &format!("@{client}"), WRONG_BEFORE_LOCK)?;
+    wrong_in(conn, now, "", WRONG_BEFORE_GLOBAL_LOCK)?;
+    put(conn, &format!("seen@{client}"), now)?;
+    // Forget clients not seen for a day, so a flood of addresses cannot grow the table without end.
+    let stale: Vec<String> = conn
+        .prepare("SELECT k FROM obsync_http_state WHERE k LIKE 'seen@%' AND CAST(v AS INTEGER) < ?1 LIMIT 100")?
+        .query_map([now.saturating_sub(MAX_LOCK).cast_signed()], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for key in stale {
+        let who = &key["seen".len()..];
+        for name in ["seen", "fails", "level", "locked_until"] {
+            conn.execute("DELETE FROM obsync_http_state WHERE k = ?1", [format!("{name}{who}")])?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn right(conn: &Connection, client: &str) -> Result<(), CoreError> {
+    for sfx in [format!("@{client}"), String::new()] {
+        put(conn, &format!("fails{sfx}"), 0)?;
+        put(conn, &format!("level{sfx}"), 0)?;
+    }
+    Ok(())
 }
 
 /// A new token for `device` (replacing its old ones). 32 random bytes, base64url; only the hash is stored.
@@ -152,7 +201,7 @@ pub(crate) fn issue(conn: &Connection, device: &str, name: &str, now: u64) -> Re
     let token = BASE64URL_NOPAD.encode(&random(32));
     conn.execute("DELETE FROM obsync_http_token WHERE device = ?1", [device])?;
     conn.execute(
-        "INSERT INTO obsync_http_token (hash, device, name, last_seen) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO obsync_http_token (hash, device, name, last_seen, issued) VALUES (?1, ?2, ?3, ?4, ?4)",
         params![sha256_hex(&token), device, name, now.cast_signed()],
     )?;
     Ok(token)
@@ -167,6 +216,9 @@ pub struct Request {
     pub bearer: Option<String>,
     #[serde(default)]
     pub body: String,
+    /// Who is asking (the transport's view of the address), only to count wrong codes per client.
+    #[serde(default)]
+    pub client: Option<String>,
 }
 
 /// What to send back: the status and the JSON body.
@@ -248,8 +300,8 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
     match (method, path) {
         // Lets a page show "Sign in" or "Set up server" without guessing; nothing secret, and it counts as no attempt.
         ("GET", "/v1/status") => return Ok(json!({ "claimed": get(&conn, "claimed")?.is_some() }).to_string()),
-        ("POST", "/v1/claim") => return claim(&conn, now, &req.body),
-        ("POST", "/v1/login") => return login(&conn, now, &req.body),
+        ("POST", "/v1/claim") => return claim(&conn, now, &client_key(req.client.as_deref()), &req.body),
+        ("POST", "/v1/login") => return login(&conn, now, &client_key(req.client.as_deref()), &req.body),
         ("GET", "/v1/devices") | ("POST", "/v1/totp/rotate" | "/v1/sync") => {}
         ("DELETE", p) if p.starts_with("/v1/devices/") => {}
         _ => return Err(fail(404, "not_found", "There is nothing at that address.")),
@@ -290,15 +342,18 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
 
 fn auth(conn: &Connection, bearer: Option<&str>, now: u64) -> Result<String, Fail> {
     let hash = sha256_hex(bearer.unwrap_or_default());
-    let row: Option<(String, bool)> = conn
-        .query_row("SELECT device, revoked FROM obsync_http_token WHERE hash = ?1", [&hash], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+    let row: Option<(String, bool, i64)> = conn
+        .query_row("SELECT device, revoked, issued FROM obsync_http_token WHERE hash = ?1", [&hash], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .optional()?;
     match row {
         None => Err(fail(401, "unauthorized", "Sign in again.")),
-        Some((_, true)) => Err(fail(401, "unpaired", "The other device has unpaired this one.")),
-        Some((device, false)) => {
+        Some((_, true, _)) => Err(fail(401, "unpaired", "The other device has unpaired this one.")),
+        Some((_, false, issued)) if now > issued.cast_unsigned().saturating_add(TOKEN_LIFETIME) => {
+            Err(fail(401, "expired", "Your sign-in has expired. Sign in again."))
+        }
+        Some((device, false, _)) => {
             conn.execute(
                 "UPDATE obsync_http_token SET last_seen = ?2 WHERE hash = ?1",
                 params![hash, now.cast_signed()],
@@ -334,21 +389,21 @@ fn decide(
     in_tx(conn, |tx| f(tx))?
 }
 
-fn claim(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+fn claim(conn: &Connection, now: u64, client: &str, body: &str) -> Result<String, Fail> {
     let b = sign_in(body)?;
     decide(conn, |tx| {
         if get(tx, "claimed")?.is_some() {
             return Ok(Err(fail(403, "refused", "This server is already set up.")));
         }
-        if let Some(until) = locked_until(tx, now)? {
+        if let Some(until) = locked_until(tx, now, client)? {
             return Ok(Err(locked(now, until)));
         }
         let want = get(tx, "setup")?.unwrap_or_default();
         if want.is_empty() || !bool::from(want.as_bytes().ct_eq(sha256_hex(&b.secret).as_bytes())) {
-            wrong(tx, now)?;
+            wrong(tx, now, client)?;
             return Ok(Err(fail(403, "refused", "That setup secret is not right.")));
         }
-        right(tx)?;
+        right(tx, client)?;
         let seed = random(20);
         put(tx, "seed", BASE32_NOPAD.encode(&seed))?;
         put(tx, "used_step", 0)?;
@@ -360,20 +415,20 @@ fn claim(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
     })
 }
 
-fn login(conn: &Connection, now: u64, body: &str) -> Result<String, Fail> {
+fn login(conn: &Connection, now: u64, client: &str, body: &str) -> Result<String, Fail> {
     let b = sign_in(body)?;
     decide(conn, |tx| {
         if get(tx, "claimed")?.is_none() {
             return Ok(Err(fail(403, "refused", "This server has not been set up yet.")));
         }
-        if let Some(until) = locked_until(tx, now)? {
+        if let Some(until) = locked_until(tx, now, client)? {
             return Ok(Err(locked(now, until)));
         }
         let Some(step) = check_code(&seed(tx)?, &b.code, now, get_u64(tx, "used_step")?) else {
-            wrong(tx, now)?;
+            wrong(tx, now, client)?;
             return Ok(Err(fail(403, "refused", "That code is not right.")));
         };
-        right(tx)?;
+        right(tx, client)?;
         put(tx, "used_step", step)?;
         let token = issue(tx, &b.device, &b.name, now)?;
         Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)? }).to_string()))
@@ -577,7 +632,7 @@ impl ClientSync {
         };
         self.rounds += 1;
         self.pending = Some((more, sent_clock));
-        Ok(Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(self.token.clone()), body })
+        Ok(Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(self.token.clone()), body, client: None })
     }
 
     /// Applies a response and returns true when both sides are caught up.

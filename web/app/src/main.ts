@@ -188,8 +188,18 @@ async function syncNow() {
   syncing ??= call("sync_once", { token: syncToken, base: appBase }).then(async () => {
     $("sync-status").textContent = "Synced";
     await refresh();
-  }).catch((error) => {
+  }).catch(async (error) => {
     $("sync-status").textContent = `Sync failed: ${error.message}`;
+    // The sign-in ran out (90 days) or another device removed this one: back to the sign-in card. Local changes stay and sync after signing in.
+    if (/sign in again|unpaired this one/i.test(String(error.message)) && syncToken) {
+      syncToken = ""; localStorage.removeItem("openboard.sync.token");
+      if (retry) clearTimeout(retry);
+      socket?.close();
+      setSignedIn(false);
+      await probeServer();
+      applyServerState();
+      $("gate-status").textContent = "Your sign-in ended. Sign in again with a code from your authenticator app.";
+    }
   }).finally(() => {
     syncing = undefined;
     if (syncAgain) { syncAgain = false; void syncNow(); }
