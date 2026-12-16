@@ -2848,7 +2848,7 @@ public sealed partial class MainWindow
         var suffix = Guid.NewGuid().ToString("N")[..6];
         var created = new List<string>();
         var previousDialog = AppPreferences.OpenTaskInDialog;
-        var previousCompact = AppPreferences.CompactCardDensity;
+        var previousCompact = AppPreferences.Board(project.Id).Compact;
         var previousList = Session.BoardListView;
         AppPreferences.OpenTaskInDialog = false;
         Session.SelectTask(null);
@@ -2877,7 +2877,7 @@ public sealed partial class MainWindow
             {
                 foreach (var compact in new[] { false, true })
                 {
-                    AppPreferences.CompactCardDensity = compact;
+                    AppPreferences.UpdateBoard(project.Id, display => display with { Compact = compact });
                     Session.SetBoardListView(list);
                     await Task.Delay(500);
                     var layout = $"{(list ? "list" : "Kanban")}{(compact ? " compact" : string.Empty)}";
@@ -2896,7 +2896,7 @@ public sealed partial class MainWindow
                 }
             }
 
-            AppPreferences.CompactCardDensity = previousCompact;
+            AppPreferences.UpdateBoard(project.Id, display => display with { Compact = previousCompact });
             Session.SetBoardListView(previousList);
             await Task.Delay(300);
 
@@ -2988,7 +2988,7 @@ public sealed partial class MainWindow
         finally
         {
             AppPreferences.OpenTaskInDialog = previousDialog;
-            AppPreferences.CompactCardDensity = previousCompact;
+            AppPreferences.UpdateBoard(project.Id, display => display with { Compact = previousCompact });
             ResetInspectorDirty();
             Session.SelectTask(null);
             page.ClearTaskSelection();

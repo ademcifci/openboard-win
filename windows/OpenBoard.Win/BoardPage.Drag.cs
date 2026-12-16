@@ -359,9 +359,9 @@ public sealed partial class BoardPage
             ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
         var laneStatus = _board?.Lanes.FirstOrDefault(l => l.Id == task.LaneId)?.Status ?? string.Empty;
         var done = laneStatus.Equals("done", StringComparison.OrdinalIgnoreCase);
-        var panel = new StackPanel { Spacing = AppPreferences.CompactCardDensity ? 5 : 8 };
+        var panel = new StackPanel { Spacing = Display.Compact ? 5 : 8 };
 
-        if (AppPreferences.ShowTaskIdOnCards)
+        if (Display.ShowTaskId)
         {
             var idRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             idRow.Children.Add(TaskChrome.KindIcon(task.Kind));
@@ -396,18 +396,18 @@ public sealed partial class BoardPage
             chips.Children.Add(TaskChrome.CreateBlockedChip(blockers)); // first, so it is the last chip to be clipped
         }
 
-        var priority = AppPreferences.ShowPriorityOnCards ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
+        var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
             chips.Children.Add(TaskChrome.CreateTextChip(priority));
         }
 
-        if (AppPreferences.ShowDueDateOnCards && !string.IsNullOrEmpty(task.DueDate))
+        if (Display.ShowDueDate && !string.IsNullOrEmpty(task.DueDate))
         {
             chips.Children.Add(TaskChrome.CreateDueChip(task.DueDate, done));
         }
 
-        if (AppPreferences.ShowModuleOnCards)
+        if (Display.ShowModule)
         {
             var moduleName = ModuleNameForTask(task);
             if (!string.IsNullOrEmpty(moduleName))
@@ -416,7 +416,7 @@ public sealed partial class BoardPage
             }
         }
 
-        var labelNames = AppPreferences.ShowLabelsOnCards ? LabelNamesForTask(task) : [];
+        var labelNames = Display.ShowLabels ? LabelNamesForTask(task) : [];
         foreach (var name in labelNames.Take(2))
         {
             chips.Children.Add(TaskChrome.CreateLabelChip(name));
@@ -472,7 +472,7 @@ public sealed partial class BoardPage
 
     private BoardFocusItem CreateTaskCard(TaskSummary task)
     {
-        var pad = AppPreferences.CompactCardDensity ? 10 : 14;
+        var pad = Display.Compact ? 10 : 14;
         var border = new Border
         {
             Tag = task,

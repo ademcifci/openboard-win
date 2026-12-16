@@ -15,6 +15,24 @@ namespace OpenBoard_Win;
 public sealed partial class BoardPage : Page, IContentPage
 {
     private ProjectNavigationArgs? _args;
+    private BoardDisplay? _displayCache;
+    private string? _displayCacheFor;
+
+    /// <summary>This project's display options, read once until a preference changes (cards ask per card).</summary>
+    private BoardDisplay Display
+    {
+        get
+        {
+            var id = _args!.Project.Id;
+            if (_displayCache is null || _displayCacheFor != id)
+            {
+                _displayCache = AppPreferences.Board(id);
+                _displayCacheFor = id;
+            }
+
+            return _displayCache;
+        }
+    }
     private BoardSnapshot? _board;
     private ProjectContext? _projectContext;
     private TaskSummary? _selectedTask;
@@ -277,6 +295,7 @@ public sealed partial class BoardPage : Page, IContentPage
 
     private void OnBoardPreferencesChanged()
     {
+        _displayCache = null;
         if (_board is null)
         {
             return;
@@ -1131,10 +1150,10 @@ public sealed partial class BoardPage : Page, IContentPage
             _filters.Matches(task, doneLanes, today) && PassesDoneWindow(board, task));
     }
 
-    private static IEnumerable<LaneSummary> BoardLanes(BoardSnapshot board)
+    private IEnumerable<LaneSummary> BoardLanes(BoardSnapshot board)
     {
         var lanes = board.Lanes.OrderBy(lane => lane.SortOrder);
-        if (AppPreferences.ShowBacklogColumn)
+        if (Display.ShowBacklog)
         {
             return lanes;
         }
@@ -1142,14 +1161,14 @@ public sealed partial class BoardPage : Page, IContentPage
         return lanes.Where(lane => !lane.Status.Equals("backlog", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static int HiddenDoneTaskCount(BoardSnapshot board, LaneSummary lane)
+    private int HiddenDoneTaskCount(BoardSnapshot board, LaneSummary lane)
     {
         if (!lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase))
         {
             return 0;
         }
 
-        var cutoff = AppPreferences.DoneCutoffUtcMillis();
+        var cutoff = Display.DoneCutoffUtcMillis(DateTimeOffset.UtcNow);
         if (cutoff is null)
         {
             return 0;
@@ -1161,7 +1180,7 @@ public sealed partial class BoardPage : Page, IContentPage
             && task.CompletedAt < cutoff);
     }
 
-    private static bool PassesDoneWindow(BoardSnapshot board, TaskSummary task)
+    private bool PassesDoneWindow(BoardSnapshot board, TaskSummary task)
     {
         var lane = board.Lanes.FirstOrDefault(lane => lane.Id == task.LaneId);
         if (lane is null || !lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase))
@@ -1169,7 +1188,7 @@ public sealed partial class BoardPage : Page, IContentPage
             return true;
         }
 
-        var cutoff = AppPreferences.DoneCutoffUtcMillis();
+        var cutoff = Display.DoneCutoffUtcMillis(DateTimeOffset.UtcNow);
         if (cutoff is null)
         {
             return true;
