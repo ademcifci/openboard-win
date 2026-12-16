@@ -212,6 +212,14 @@ public sealed partial class BoardPage
     {
         if (Shell is not { } shell || shell.Session.DragActive || ShellDialogs.IsDialogOpen) return false;
         if (!TryFocusedPos(out var at, out var onInner)) return false;
+        // A collapsed Done lane is a button: Enter or Space opens it, where on a header they would step into the lane.
+        if (!ctrl && !alt && !shift && !onInner && key is VirtualKey.Enter or VirtualKey.Space
+            && _navItems.TryGetValue(at, out var stop) && stop.Item is BoardFocusItem { IsRail: true } rail)
+        {
+            rail.InvokeAction?.Invoke();
+            return true;
+        }
+
         var counts = _navLanes.Select(l => l.TaskIds.Count).ToList();
         var (action, to) = _listView
             ? BoardNav.RouteList(counts, at, onInner, (int)key, ctrl, alt, shift)

@@ -122,6 +122,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_APP_THEME") != "dark"
                         ? await CheckBoardFocusAfterCommandsAsync() : "Board focus after commands: skipped.";
                     var linksResult = await CheckLinksAsync();
+                    var doneLaneResult = await CheckDoneLaneAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -137,7 +138,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -2996,6 +2997,68 @@ public sealed partial class MainWindow
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
+                catch { }
+            }
+
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(400);
+        }
+    }
+
+    // The Done lane as a rail: collapse, name and count, open by invoking, hide, and another project is left alone.
+    private async Task<string> CheckDoneLaneAsync()
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the Done lane check.");
+        var previous = AppPreferences.Board(project.Id).DoneLane;
+        var previousList = Session.BoardListView;
+        string? created = null;
+        try
+        {
+            Session.SetBoardListView(false);
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var done = board.Lanes.First(lane => lane.Status.Equals("done", StringComparison.OrdinalIgnoreCase));
+            var title = $"DL {Guid.NewGuid():N}"[..9];
+            var made = await Task.Run(() => StoreClient.CreateTask(_storePath, done.Id, title));
+            created = made.Tasks.Single(t => t.Title == title).Id;
+            Session.SetBoard(made);
+            static string Name(object? o) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(o as DependencyObject);
+            List<BoardFocusItem> Items() => Descendants(RootFrame).OfType<BoardFocusItem>().ToList();
+            async Task Until(Func<bool> done)
+            {
+                for (var i = 0; i < 30 && !done(); i++) await Task.Delay(100);
+            }
+
+            AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Collapsed });
+            await Until(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
+            var rail = Items().SingleOrDefault(item => item.IsRail) ?? throw new InvalidOperationException("Collapsed: no rail.");
+            if (!Name(rail).StartsWith($"{done.Name}, ", StringComparison.Ordinal) || !Name(rail).Contains("collapsed", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Collapsed: rail name is '{Name(rail)}'.");
+            if (Items().Any(item => item.TaskId == created)) throw new InvalidOperationException("Collapsed: a Done card is still shown.");
+            if (rail.ActualWidth < 20) throw new InvalidOperationException("Collapsed: the rail has no width.");
+
+            Invoke(rail);
+            await Until(() => !Items().Any(item => item.IsRail) && Items().Any(item => item.TaskId == created));
+            if (Items().Any(item => item.IsRail) || !Items().Any(item => item.TaskId == created))
+                throw new InvalidOperationException("Invoking the rail did not open the lane.");
+            if (AppPreferences.Board(project.Id).DoneLane != DoneLaneState.Expanded) throw new InvalidOperationException("Invoking the rail did not save Expanded.");
+
+            AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Hidden });
+            await Until(() => !Items().Any(item => item.IsRail || item.TaskId == created || item.LaneId == done.Id));
+            if (Items().Any(item => item.IsRail || item.TaskId == created || item.LaneId == done.Id))
+                throw new InvalidOperationException("Hidden: the Done lane is still on the board.");
+            if (AppPreferences.Board("no-such-project").DoneLane != DoneLaneState.Expanded)
+                throw new InvalidOperationException("Another project's Done lane changed.");
+            return $"Done lane: collapse to a named rail, open by invoke, hide, per project verified ({clock.Elapsed.TotalSeconds:0} s).";
+        }
+        finally
+        {
+            AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = previous });
+            Session.SetBoardListView(previousList);
+            if (created is not null)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, created)); }
                 catch { }
             }
 

@@ -36,6 +36,21 @@ public class BoardDisplayTests
     }
 
     [Fact]
+    public void The_done_lane_is_open_by_default_and_a_change_is_custom()
+    {
+        Assert.Equal(DoneLaneState.Expanded, new BoardDisplay().DoneLane);
+        Assert.True((new BoardDisplay() with { DoneLane = DoneLaneState.Collapsed }).IsCustom);
+        Assert.True((new BoardDisplay() with { DoneLane = DoneLaneState.Hidden }).IsCustom);
+    }
+
+    [Theory]
+    [InlineData(DoneLaneState.Expanded, DoneLaneState.Collapsed)]
+    [InlineData(DoneLaneState.Collapsed, DoneLaneState.Expanded)]
+    [InlineData(DoneLaneState.Hidden, DoneLaneState.Collapsed)]
+    public void The_shortcut_toggles_between_open_and_collapsed(DoneLaneState from, DoneLaneState to) =>
+        Assert.Equal(to, BoardDisplay.Toggled(from));
+
+    [Fact]
     public void A_done_window_other_than_the_default_is_custom()
     {
         Assert.True((new BoardDisplay() with { DoneWindow = BoardDisplay.DoneWeek }).IsCustom);
@@ -54,9 +69,10 @@ public class BoardDisplayTests
     [Fact]
     public void It_survives_a_round_trip_through_the_preferences_file()
     {
-        var display = new BoardDisplay { ShowModule = true, Compact = true, DoneWindow = BoardDisplay.DoneAll };
+        var display = new BoardDisplay { ShowModule = true, Compact = true, DoneWindow = BoardDisplay.DoneAll, DoneLane = DoneLaneState.Hidden };
         var back = JsonSerializer.Deserialize<BoardDisplay>(JsonSerializer.Serialize(display));
         Assert.Equal(display, back);
+        Assert.Contains("\"Hidden\"", JsonSerializer.Serialize(display));
         Assert.Equal(new BoardDisplay(), JsonSerializer.Deserialize<BoardDisplay>("{}"));
     }
 }

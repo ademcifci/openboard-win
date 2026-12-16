@@ -30,6 +30,17 @@ internal static class BoardDisplayMenu
             },
         });
 
+        flyout.Items.Add(new MenuFlyoutSubItem
+        {
+            Text = "Done lane",
+            Items =
+            {
+                DoneLaneItem(projectId, "Expanded", DoneLaneState.Expanded),
+                DoneLaneItem(projectId, "Collapsed to a rail", DoneLaneState.Collapsed),
+                DoneLaneItem(projectId, "Hidden", DoneLaneState.Hidden),
+            },
+        });
+
         flyout.Items.Add(new MenuFlyoutSeparator());
 
         flyout.Items.Add(CardToggle("Task ID", () => AppPreferences.Board(projectId).ShowTaskId, value =>
@@ -57,6 +68,19 @@ internal static class BoardDisplayMenu
 
     private static void Change(string projectId, Func<BoardDisplay, BoardDisplay> change) =>
         AppPreferences.UpdateBoard(projectId, change);
+
+    private static MenuFlyoutItem DoneLaneItem(string projectId, string label, DoneLaneState state)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = label,
+            Icon = AppPreferences.Board(projectId).DoneLane == state
+                ? new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue460" }
+                : null,
+        };
+        item.Click += (_, _) => Change(projectId, display => display with { DoneLane = state });
+        return item;
+    }
 
     private static MenuFlyoutItem DoneWindowItem(string projectId, string label, string value)
     {
