@@ -144,6 +144,20 @@ fn login_from(s: &ProjectStore, now: u64, code: &str, client: &str) -> (u16, Val
 }
 
 #[test]
+fn addresses_are_keyed_by_ip_with_ipv6_by_its_64() {
+    use super::http::client_key;
+    assert_eq!(client_key(Some("203.0.113.9")), "203.0.113.9");
+    assert_eq!(client_key(Some("::ffff:203.0.113.9")), "203.0.113.9");
+    // Compressed and spelled-out forms of one /64 are one key, whatever the interface id or letter case.
+    let keys = ["2001:db8::a:b:c:d", "2001:DB8:0:0:1:2:3:4", "2001:db8:0:0:ffff::1"].map(|ip| client_key(Some(ip)));
+    assert!(keys.iter().all(|key| key == "2001:db8:0:0"), "{keys:?}");
+    assert_ne!(client_key(Some("2001:db8:0:1::1")), "2001:db8:0:0");
+    for odd in [None, Some(""), Some("not an address"), Some("1.2.3.4, 5.6.7.8")] {
+        assert_eq!(client_key(odd), "");
+    }
+}
+
+#[test]
 fn one_address_locking_itself_does_not_lock_the_others() {
     let (s, _f) = server();
     claimed(&s, "a");

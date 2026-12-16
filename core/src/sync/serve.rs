@@ -37,8 +37,22 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
         return static_file(state.web_root.clone(), request).await;
     }
     let store = state.store;
-    // Wrong sign-in codes are counted per peer address (behind a reverse proxy that is the proxy's: one shared count).
-    let client = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_string());
+    // Wrong sign-in codes are counted per client address. This server only listens on loopback, so in practice a reverse
+    // proxy is the peer: then its own X-Forwarded-For entry (the last one, added by the proxy we trust) names the client.
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
+    let forwarded = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .map(|value| value.trim().to_string());
+    let client = match (peer, forwarded) {
+        (Some(peer), Some(forwarded)) if peer.is_loopback() => Some(forwarded),
+        (Some(peer), _) => Some(peer.to_string()),
+        _ => None,
+    };
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, MAX_BODY).await {
         Ok(bytes) => bytes,
@@ -443,6 +457,38 @@ mod tests {
         assert_eq!(request(address, "GET", "/v1/devices", None, "").await.0, 401);
         task.abort();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn behind_a_proxy_the_forwarded_address_is_the_one_that_gets_locked() {
+        let (store, _files) = super::super::tests::peer("forwarded");
+        http::set_setup_secret(&store, "a sufficiently long setup secret").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router(store, None).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap()
+        });
+        let claim = r#"{"secret":"a sufficiently long setup secret","device":"pc","name":"Test PC"}"#;
+        assert_eq!(request(address, "POST", "/v1/claim", None, claim).await.0, 200);
+        let login = |client: &'static str| async move {
+            let body = r#"{"code":"000000","device":"x","name":"x"}"#;
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let text = format!(
+                "POST /v1/login HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Forwarded-For: {client}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(text.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.unwrap();
+            String::from_utf8(response).unwrap().lines().next().unwrap().split_whitespace().nth(1).unwrap().to_string()
+        };
+        // The last entry is the proxy's own; what a client put in front of it does not choose its bucket.
+        for _ in 0..5 {
+            assert_eq!(login("6.6.6.6, 203.0.113.9").await, "403");
+        }
+        assert_eq!(login("7.7.7.7, 203.0.113.9").await, "429", "the guesser stays locked whatever it prepends");
+        assert_eq!(login("198.51.100.4").await, "403", "another client is counted on its own");
+        task.abort();
     }
 
     #[test]

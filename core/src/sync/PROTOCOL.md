@@ -220,7 +220,7 @@ The browser web app is served by the server, so it needs no address; a PC enters
 was last used. Every other call sends `Authorization: Bearer <token>`; an unknown token is `401 unauthorized`.
 
 **Devices.** With a token: `GET /v1/devices` lists `{device, name, last_seen}`; `DELETE /v1/devices/<device>` signs one
-out (its next call gets `401 unpaired`). `POST /v1/totp/rotate` issues a new seed (returned as `totp`) and invalidates
+out (its next call gets `401 unpaired`). A token stops working 90 days after it was issued (`401 expired`, "Your sign-in has expired. Sign in again."); the device signs in again with a code and gets a new one. `POST /v1/totp/rotate` issues a new seed (returned as `totp`) and invalidates
 the old one, for when a phone or code was lost; devices already signed in keep their tokens.
 
 *Built:* `GET /v1/devices` replies `{"devices": [{device, name, last_seen}]}` (`last_seen` is unix seconds, the

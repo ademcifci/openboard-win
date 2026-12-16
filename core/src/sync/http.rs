@@ -48,9 +48,10 @@ pub(crate) fn ensure(conn: &Connection) -> Result<(), CoreError> {
         |r| r.get(0),
     )?;
     if !has_issued {
-        conn.execute_batch("ALTER TABLE obsync_http_token ADD COLUMN issued INTEGER NOT NULL DEFAULT 0;")?;
+        // Another process may add it first (two PHP requests right after an upgrade): then it is there, which is all we need.
+        let _ = conn.execute_batch("ALTER TABLE obsync_http_token ADD COLUMN issued INTEGER NOT NULL DEFAULT 0;");
+        conn.execute("UPDATE obsync_http_token SET issued = last_seen WHERE issued = 0", [])?;
     }
-    conn.execute("UPDATE obsync_http_token SET issued = last_seen WHERE issued = 0", [])?;
     Ok(())
 }
 
@@ -141,11 +142,20 @@ fn seed(conn: &Connection) -> Result<Vec<u8>, CoreError> {
     BASE32_NOPAD.decode(text.as_bytes()).map_err(|e| CoreError::invalid(e.to_string()))
 }
 
-/// The key a request's lockout is counted under: its address (an IPv6 one by its /64), as the transport gave it.
-/// No address is one shared bucket, which locks like the old single counter did.
+/// The key a request's lockout is counted under: its address, an IPv6 one by its /64 (an IPv4-mapped one as IPv4).
+/// Anything that is not an address, or no address, is one shared bucket, which locks like the old single counter did.
 pub(crate) fn client_key(raw: Option<&str>) -> String {
-    let raw: String = raw.unwrap_or_default().chars().filter(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':')).take(45).collect();
-    if raw.contains(':') { raw.split(':').take(4).collect::<Vec<_>>().join(":") } else { raw }
+    match raw.and_then(|text| text.trim().parse::<std::net::IpAddr>().ok()) {
+        Some(std::net::IpAddr::V4(ip)) => ip.to_string(),
+        Some(std::net::IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = ip.segments();
+                format!("{:x}:{:x}:{:x}:{:x}", s[0], s[1], s[2], s[3])
+            }
+        },
+        None => String::new(),
+    }
 }
 
 fn locked_in(conn: &Connection, now: u64, sfx: &str) -> Result<Option<u64>, CoreError> {
@@ -310,10 +320,10 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
     match (method, path) {
         ("GET", _) => {
             let mut statement = conn.prepare(
-                "SELECT device, name, last_seen FROM obsync_http_token WHERE revoked = 0 ORDER BY name, device",
+                "SELECT device, name, last_seen FROM obsync_http_token WHERE revoked = 0 AND issued + ?1 >= ?2 ORDER BY name, device",
             )?;
             let devices = statement
-                .query_map([], |r| {
+                .query_map(params![TOKEN_LIFETIME.cast_signed(), now.cast_signed()], |r| {
                     Ok(json!({ "device": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)? }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

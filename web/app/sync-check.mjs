@@ -134,9 +134,10 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     await d.getByRole("button", { name: "Sign out Temporary test device" }).click();
     await d.getByText("Temporary test device signed out.").waitFor();
   });
-  await syncNow(temporaryDevice);
-  await withSettings(temporaryDevice, "Sync", (d) => d.locator("#sync-status").filter({ hasText: "Sync failed" }).waitFor());
-  if (!(await temporaryDevice.locator("#sync-line-text").textContent()).includes("needs attention")) throw new Error("The sidebar status line should flag the failure");
+  // Signed out from another device: its next sync ends the sign-in and the sign-in card comes back (its local changes stay).
+  await temporaryDevice.evaluate(() => document.getElementById("sync-now").click());
+  await temporaryDevice.locator("#gate").waitFor({ timeout: 30000 });
+  await temporaryDevice.locator("#gate-status").getByText("sign-in ended", { exact: false }).waitFor();
   await temporaryContext.close();
   await withSettings(a, "Sync", async (d) => {
     a.once("dialog", (dialog) => dialog.accept());

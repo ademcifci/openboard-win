@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
 // Relative asset URLs: the app works at a site root and in a subfolder alike.
@@ -9,7 +10,7 @@ export default defineConfig({
     generateBundle(_options, bundle) {
       const files = Object.keys(bundle).filter((name) => name.startsWith("assets/")).sort().map((name) => `./${name}`);
       const index = bundle["index.html"];
-      const fingerprint = createHash("sha256").update(files.join("\n")).update(index?.type === "asset" ? index.source : "").digest("hex").slice(0, 16);
+      const fingerprint = createHash("sha256").update(files.join("\n")).update(index?.type === "asset" ? index.source : "").update(readFileSync("public/assets/theme.js")).digest("hex").slice(0, 16);
       const source = `
 const cacheName = ${JSON.stringify(`openboard-static-${fingerprint}`)};
 const files = ${JSON.stringify(["./", "./assets/theme.js", ...files])};

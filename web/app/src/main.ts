@@ -185,13 +185,14 @@ if (signoutStage === "erase" || signoutStage === "manual") {
 async function syncNow() {
   if (!syncToken || signoutStage || !window.isSecureContext) return;
   if (syncing) { syncAgain = true; await syncing; return; }
-  syncing ??= call("sync_once", { token: syncToken, base: appBase }).then(async () => {
+  const token = syncToken;
+  syncing ??= call("sync_once", { token, base: appBase }).then(async () => {
     $("sync-status").textContent = "Synced";
     await refresh();
   }).catch(async (error) => {
     $("sync-status").textContent = `Sync failed: ${error.message}`;
     // The sign-in ran out (90 days) or another device removed this one: back to the sign-in card. Local changes stay and sync after signing in.
-    if (/sign in again|unpaired this one/i.test(String(error.message)) && syncToken) {
+    if (/sign-in has expired|unpaired this one/i.test(String(error.message)) && syncToken === token) { // not "Sign in again." alone: a host that drops the Authorization header says that on every call
       syncToken = ""; localStorage.removeItem("openboard.sync.token");
       if (retry) clearTimeout(retry);
       socket?.close();
