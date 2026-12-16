@@ -3040,6 +3040,19 @@ public sealed partial class MainWindow
             if (Items().Any(item => item.TaskId == created)) throw new InvalidOperationException("Collapsed: a Done card is still shown.");
             if (rail.ActualWidth < 20) throw new InvalidOperationException("Collapsed: the rail has no width.");
 
+            // Keyboard: the rail takes focus as a tab stop, and Enter opens it.
+            page.FocusLaneForTest(done.Id);
+            await Task.Delay(200);
+            if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not BoardFocusItem { IsRail: true, IsTabStop: true })
+                throw new InvalidOperationException($"Collapsed: the rail did not take keyboard focus (focused: {FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}).");
+            if (!page.HandleBoardKey(global::Windows.System.VirtualKey.Enter, false, false, false))
+                throw new InvalidOperationException("Collapsed: Enter on the rail was not handled.");
+            await Until(() => !Items().Any(item => item.IsRail));
+            if (Items().Any(item => item.IsRail)) throw new InvalidOperationException("Collapsed: Enter did not open the lane.");
+            AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Collapsed });
+            await Until(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
+            rail = Items().Single(item => item.IsRail);
+
             Invoke(rail);
             await Until(() => !Items().Any(item => item.IsRail) && Items().Any(item => item.TaskId == created));
             if (Items().Any(item => item.IsRail) || !Items().Any(item => item.TaskId == created))

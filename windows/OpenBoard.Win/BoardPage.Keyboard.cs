@@ -171,9 +171,11 @@ public sealed partial class BoardPage
     private void SetRoving(BoardPos pos)
     {
         _roving = pos;
+        // A collapsed Done rail is registered at two positions; the other one must not switch its tab stop off.
+        var current = _navItems.TryGetValue(pos, out var at) ? at.Item : null;
         foreach (var (key, (item, inner)) in _navItems)
         {
-            item.IsTabStop = key == pos;
+            item.IsTabStop = key == pos || ReferenceEquals(item, current);
             if (inner is not null) inner.IsTabStop = key == pos;
         }
     }
@@ -184,6 +186,12 @@ public sealed partial class BoardPage
         SetRoving(pos);
         target.Item.Focus(state);
         target.Item.StartBringIntoView();
+    }
+
+    internal void FocusLaneForTest(string laneId)
+    {
+        var lane = _navLanes.FindIndex(l => l.LaneId == laneId);
+        if (lane >= 0) FocusPos(new(lane, 0), FocusState.Keyboard);
     }
 
     internal void FocusTaskForReturn(string taskId)
