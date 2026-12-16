@@ -3457,6 +3457,42 @@ mod tests {
     }
 
     #[test]
+    fn a_store_that_reached_the_current_schema_without_agent_columns_still_gets_them() {
+        let dir = std::env::temp_dir().join(format!("openboard-agent-migrate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite").to_string_lossy().into_owned();
+        {
+            let store = ProjectStore::open(path.clone()).unwrap();
+            store.create_project("Main".into()).unwrap();
+        }
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("ALTER TABLE task DROP COLUMN agent; ALTER TABLE task DROP COLUMN agent_session;")
+                .unwrap();
+            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 1) as i64).unwrap();
+        }
+
+        let store = ProjectStore::open(path).unwrap();
+        let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, db::MIGRATIONS.len() as i64);
+        let columns: Vec<String> = store
+            .connection()
+            .prepare("SELECT name FROM pragma_table_info('task')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(columns.iter().any(|name| name == "agent"));
+        assert!(columns.iter().any(|name| name == "agent_session"));
+        assert!(columns.iter().any(|name| name == "agent_claim"));
+        let project = store.projects(false).unwrap().remove(0);
+        assert!(store.tasks(project.id).unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_store_is_one_device_and_stamps_each_edit_with_a_growing_clock() {
         let dir = std::env::temp_dir().join(format!("openboard-device-{}", uuid::Uuid::new_v4()));
         let path = dir.join("store.sqlite").to_string_lossy().into_owned();

@@ -37,6 +37,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ensure_item_links,
     add_outside_links,
     add_connector_state,
+    ensure_task_agent,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -381,19 +382,13 @@ fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
 
 /// The agent that holds a task, and what it's doing with it.
 fn add_task_agent(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute_batch(
-        r"
-        ALTER TABLE task ADD COLUMN agent TEXT NOT NULL DEFAULT '';
-        ALTER TABLE task ADD COLUMN agent_session TEXT NOT NULL DEFAULT '';
-        ",
-    )?;
-    Ok(())
+    add_column(conn, "task", "agent", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "task", "agent_session", "TEXT NOT NULL DEFAULT ''")
 }
 
 /// The key of the claim that holds a task, so two sessions of one agent don't share a claim.
 fn add_task_agent_claim(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute_batch("ALTER TABLE task ADD COLUMN agent_claim TEXT NOT NULL DEFAULT '';")?;
-    Ok(())
+    add_column(conn, "task", "agent_claim", "TEXT NOT NULL DEFAULT ''")
 }
 
 /// Work item links: `blocks` and `relates` point at another task, `evidence` points at a URL or path.
@@ -744,6 +739,13 @@ fn add_column(conn: &Connection, table: &str, column: &str, declaration: &str) -
 /// `add_item_links` once more, for stores that builds of the sync work moved past its place.
 pub(crate) fn ensure_item_links(conn: &Connection) -> Result<(), CoreError> {
     add_item_links(conn)
+}
+
+/// Agent columns once more, for stores that reached this schema without them. A store can already
+/// have `agent_claim` from an older layout and still be missing `agent` and `agent_session`.
+fn ensure_task_agent(conn: &Connection) -> Result<(), CoreError> {
+    add_task_agent(conn)?;
+    add_task_agent_claim(conn)
 }
 
 /// What device sync and connectors need to keep every incoming change: the newest clock of each
