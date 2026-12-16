@@ -12,7 +12,7 @@ fn call(s: &ProjectStore, now: u64, method: &str, path: &str, bearer: Option<&st
     let r = handle(
         s,
         now,
-        &Request { method: method.into(), path: path.into(), bearer: bearer.map(Into::into), body: body.to_string() },
+        &Request { method: method.into(), path: path.into(), bearer: bearer.map(Into::into), body: body.to_string(), client: None },
     );
     (r.status, serde_json::from_str(&r.body).unwrap())
 }
@@ -128,6 +128,88 @@ fn five_wrong_codes_lock_for_15_minutes_then_30_and_a_right_code_resets() {
     assert_eq!(until, now + 86_400);
 }
 
+fn login_from(s: &ProjectStore, now: u64, code: &str, client: &str) -> (u16, Value) {
+    let r = handle(
+        s,
+        now,
+        &Request {
+            method: "POST".into(),
+            path: "/v1/login".into(),
+            bearer: None,
+            body: json!({ "code": code, "name": "x", "device": "x" }).to_string(),
+            client: Some(client.into()),
+        },
+    );
+    (r.status, serde_json::from_str(&r.body).unwrap())
+}
+
+#[test]
+fn addresses_are_keyed_by_ip_with_ipv6_by_its_64() {
+    use super::http::client_key;
+    assert_eq!(client_key(Some("203.0.113.9")), "203.0.113.9");
+    assert_eq!(client_key(Some("::ffff:203.0.113.9")), "203.0.113.9");
+    // Compressed and spelled-out forms of one /64 are one key, whatever the interface id or letter case.
+    let keys = ["2001:db8::a:b:c:d", "2001:DB8:0:0:1:2:3:4", "2001:db8:0:0:ffff::1"].map(|ip| client_key(Some(ip)));
+    assert!(keys.iter().all(|key| key == "2001:db8:0:0"), "{keys:?}");
+    assert_ne!(client_key(Some("2001:db8:0:1::1")), "2001:db8:0:0");
+    for odd in [None, Some(""), Some("not an address"), Some("1.2.3.4, 5.6.7.8")] {
+        assert_eq!(client_key(odd), "");
+    }
+}
+
+#[test]
+fn one_address_locking_itself_does_not_lock_the_others() {
+    let (s, _f) = server();
+    claimed(&s, "a");
+    let now = NOW + 60;
+    for _ in 0..5 {
+        assert_eq!(login_from(&s, now, "000000", "10.0.0.1").0, 403);
+    }
+    assert_eq!(login_from(&s, now, &code(&s, now), "10.0.0.1").0, 429, "the guesser is locked");
+    assert_eq!(login_from(&s, now, &code(&s, now), "10.0.0.2").0, 200, "someone else still signs in");
+}
+
+#[test]
+fn fifty_wrong_codes_from_many_addresses_lock_everyone() {
+    let (s, _f) = server();
+    claimed(&s, "a");
+    let now = NOW + 60;
+    for n in 0..50 {
+        assert_eq!(login_from(&s, now, "000000", &format!("10.0.1.{n}")).0, 403);
+    }
+    assert_eq!(login_from(&s, now, &code(&s, now), "10.0.9.9").0, 429);
+    // A day later the table has forgotten the addresses it counted.
+    let later = now + 2 * 86_400;
+    assert_eq!(login_from(&s, later, "000000", "10.0.9.9").0, 403);
+    let kept: i64 = s.connection().query_row("SELECT COUNT(*) FROM obsync_http_state WHERE k LIKE 'seen@%'", [], |r| r.get(0)).unwrap();
+    assert!(kept <= 51, "{kept} addresses kept");
+}
+
+#[test]
+fn a_sign_in_expires_after_90_days_and_signing_in_again_works() {
+    let (s, _f) = server();
+    let token = claimed(&s, "a");
+    let day = 86_400;
+    assert_eq!(call(&s, NOW + 89 * day, "GET", "/v1/devices", Some(&token), Value::Null).0, 200);
+    let (status, v) = call(&s, NOW + 90 * day + 1, "GET", "/v1/devices", Some(&token), Value::Null);
+    assert_eq!((status, v["error"]["code"].as_str()), (401, Some("expired")));
+    let now = NOW + 90 * day + 60;
+    let (status, v) = login(&s, now, &code(&s, now), "a");
+    assert_eq!(status, 200, "{v}");
+    let fresh = v["token"].as_str().unwrap();
+    assert_eq!(call(&s, now, "GET", "/v1/devices", Some(fresh), Value::Null).0, 200);
+}
+
+#[test]
+fn tokens_from_before_expiry_count_from_their_last_use() {
+    let (s, _f) = server();
+    let conn = s.connection();
+    conn.execute_batch("DROP TABLE IF EXISTS obsync_http_token; CREATE TABLE obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID; INSERT INTO obsync_http_token VALUES ('h', 'd', 'n', 1234, 0);").unwrap();
+    super::http::ensure(&conn).unwrap();
+    let issued: i64 = conn.query_row("SELECT issued FROM obsync_http_token WHERE hash = 'h'", [], |r| r.get(0)).unwrap();
+    assert_eq!(issued, 1234);
+}
+
 #[test]
 fn signing_out_a_device_gives_unpaired_and_the_others_carry_on() {
     let (s, _f) = server();
@@ -184,7 +266,7 @@ fn errors_use_the_documented_statuses() {
     assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
     assert_eq!(call(&s, NOW, "POST", "/v1/claim", None, json!("not an object")).0, 400);
     let big =
-        Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20) };
+        Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20), client: None };
     assert_eq!(handle(&s, NOW, &big).status, 413);
 }
 

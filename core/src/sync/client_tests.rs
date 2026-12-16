@@ -100,7 +100,7 @@ fn answer(stream: TcpStream, store: &ProjectStore, prefix: &str) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let reply = match path.strip_prefix(prefix) {
-        Some(path) => handle(store, unix(), &Request { method, path: path.into(), bearer, body: String::from_utf8(body).unwrap() }),
+        Some(path) => handle(store, unix(), &Request { method, path: path.into(), bearer, body: String::from_utf8(body).unwrap(), client: None }),
         None => super::http::Response { status: 404, body: "{}".into() },
     };
     let mut stream = stream;

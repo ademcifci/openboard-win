@@ -51,6 +51,7 @@ fn main() {
         path: "/v1/claim".into(),
         bearer: None,
         body: serde_json::json!({"secret":secret,"device":"scale-client","name":"Scale check"}).to_string(),
+        client: None,
     });
     assert_eq!(claim.status, 200, "claim failed");
     let value: serde_json::Value = serde_json::from_str(&claim.body).unwrap();

@@ -93,3 +93,15 @@ It fills `web\host-upload\` (git-ignored) and prints what to do: copy `public\` 
 private path (outside the web root), create `data\`, set the permissions, and claim the server with the printed setup secret.
 The `.htaccess` it writes carries `OPENBOARD_BINARY` and `OPENBOARD_STORE`; `sync.php` reads the secret from `setup-secret`
 next to the binary, so it never sits in the web root. Re-running keeps the secret. Nothing here has run on a real cPanel host.
+
+## Hardening notes
+
+- **Headers.** The `.htaccess` sets a Content-Security-Policy (no inline scripts), clickjacking and referrer headers and, on HTTPS, HSTS. They need
+  `mod_headers`; without it the lines are skipped silently. Check with your browser's developer tools (Network, any response).
+- **Sign-ins last 90 days.** After that a device signs in again with a code (the web app returns to its sign-in card, local changes stay and sync
+  afterwards). The Windows app shows "Your sign-in has expired" and needs Forget server, then signing in again.
+- **Lockout is per address.** Five wrong codes lock that address for 15 minutes (doubling to 24 h); 50 wrong in a row from anyone locks everyone.
+  `sync.php` uses `REMOTE_ADDR`: behind Cloudflare or another proxy that is the proxy's address unless the host restores the real one.
+- **The setup secret can go once the server is claimed.** Delete `setup-secret` in the private folder; the server keeps working and nobody can
+  claim it (without a secret, `/v1/claim` is refused). To set up again, put a 20+ character secret back.
+- **Data is not encrypted on the host.** The store is a plain SQLite file in the private folder; protect the account and encrypt backups.

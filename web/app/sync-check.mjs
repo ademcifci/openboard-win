@@ -30,6 +30,9 @@ const addTask = async (p, title) => { // New task dialog; Enter in its title cre
   await dialog.getByLabel("Title", { exact: true }).press("Enter");
   await dialog.waitFor({ state: "hidden" });
 };
+const watchCsp = (context) => context.on("page", (page) => page.on("console", (message) => {
+  if (/content.security.policy|refused to (load|execute|apply|connect|create)/i.test(message.text())) { console.error("CSP violation:", message.text()); process.exitCode = 1; }
+}));
 let browser;
 let a, b;
 function totp(base32, offsetSteps = 0) {
@@ -91,6 +94,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox"
     ? await firefox.launch({ headless: true })
     : await chromium.launch({ channel: target, headless: true });
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => { const context = await newContext(options); watchCsp(context); return context; };
   a = await (await browser.newContext()).newPage();
   b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
@@ -129,9 +134,10 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
     await d.getByRole("button", { name: "Sign out Temporary test device" }).click();
     await d.getByText("Temporary test device signed out.").waitFor();
   });
-  await syncNow(temporaryDevice);
-  await withSettings(temporaryDevice, "Sync", (d) => d.locator("#sync-status").filter({ hasText: "Sync failed" }).waitFor());
-  if (!(await temporaryDevice.locator("#sync-line-text").textContent()).includes("needs attention")) throw new Error("The sidebar status line should flag the failure");
+  // Signed out from another device: its next sync ends the sign-in and the sign-in card comes back (its local changes stay).
+  await temporaryDevice.evaluate(() => document.getElementById("sync-now").click());
+  await temporaryDevice.locator("#gate").waitFor({ timeout: 30000 });
+  await temporaryDevice.locator("#gate-status").getByText("sign-in ended", { exact: false }).waitFor();
   await temporaryContext.close();
   await withSettings(a, "Sync", async (d) => {
     a.once("dialog", (dialog) => dialog.accept());

@@ -38,6 +38,9 @@ const withSettings = async (page, section, work) => {
   await dialog.getByRole("tab", { name: section }).click();
   try { return await work(dialog); } finally { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" }); }
 };
+const watchCsp = (context) => context.on("page", (page) => page.on("console", (message) => {
+  if (/content.security.policy|refused to (load|execute|apply|connect|create)/i.test(message.text())) { console.error("CSP violation:", message.text()); process.exitCode = 1; }
+}));
 let browser;
 try {
   const origin = `http://127.0.0.1:${port}`;
@@ -45,7 +48,7 @@ try {
   const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox" ? await firefox.launch({ headless: true }) : await chromium.launch({ channel: target, headless: true });
   const newContext = browser.newContext.bind(browser); // this check tests local features: skip the sign-in card
-  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); return context; };
+  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); watchCsp(context); return context; };
   const a = await (await browser.newContext({ acceptDownloads: true })).newPage();
   const b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => { throw e; });

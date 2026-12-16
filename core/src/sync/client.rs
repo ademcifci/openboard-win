@@ -139,6 +139,7 @@ fn call(url: &str, token: Option<&str>, method: &str, path: &str, body: Value) -
         method: method.into(),
         path: path.into(),
         bearer: token.map(Into::into),
+        client: None,
         body: if body.is_null() { String::new() } else { body.to_string() },
     };
     let reply = transport(url)(sent)?;
