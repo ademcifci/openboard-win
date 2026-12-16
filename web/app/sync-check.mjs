@@ -71,12 +71,16 @@ const quietExport = async (page) => {
   await page.waitForFunction(() => document.querySelector("#export-out").value.length > 0);
   return page.locator("#export-out").inputValue();
 };
-const signIn = (page, code, button, name) => withSettings(page, "Sync", async (d) => {
-  if (name) await d.getByLabel("Device name").fill(name);
-  await d.getByLabel("Setup secret or sign-in code").fill(code);
-  await d.getByRole("button", { name: button, exact: true }).click();
-  await d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 }); // the sign-in form is replaced once signed in
-});
+// A browser that is not signed in sees only the sign-in card, on a page served by a sync server.
+const signIn = async (page, code, button, name) => {
+  const gate = page.locator("#gate");
+  await gate.waitFor({ timeout: 20000 });
+  if (name) await gate.getByLabel("Device name").fill(name);
+  await gate.getByLabel(/code/i).fill(code);
+  await gate.getByRole("button", { name: button, exact: true }).click();
+  await gate.waitFor({ state: "hidden", timeout: 30000 });
+  await withSettings(page, "Sync", (d) => d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 }));
+};
 const tab = async (page, name) => { await closePanel(page); await page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name, exact: true }).click(); };
 const projectMenu = async (page, item) => { await closePanel(page); await page.locator("#project-menu").click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
 const moreMenu = async (page, item) => { await page.locator("#task-detail").getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
@@ -91,17 +95,25 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => console.error("Page error:", e));
   await a.goto(appUrl);
-  await withSettings(a, "Sync", async (d) => {
-    await d.getByLabel("Setup secret or sign-in code").fill(secret);
-    await d.getByRole("button", { name: "Set up server" }).click();
-    await d.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
-  });
+  // Not signed in and the server is not set up yet: only the card shows, offering Set up server and nothing else.
+  const gateA = a.locator("#gate");
+  await gateA.waitFor({ timeout: 20000 });
+  if (await a.locator("#app").isVisible()) throw new Error("The board should be hidden behind the sign-in card");
+  if (await gateA.getByRole("button", { name: "Sign in", exact: true }).count()) throw new Error("An unset-up server should not offer Sign in");
+  await gateA.getByLabel(/setup secret/i).fill(secret);
+  await gateA.getByRole("button", { name: "Set up server", exact: true }).click();
+  await gateA.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
+  await gateA.getByRole("button", { name: "Continue" }).click(); // the key stays up until it has been seen
+  await gateA.waitFor({ state: "hidden" });
   const setup = (await a.locator("#sync-setup").textContent()).split(": ").at(-1);
   await a.getByRole("button", { name: "New project…" }).click();
   await a.getByLabel("Project name").fill("Synced project");
   await a.getByRole("button", { name: "Create project" }).click();
   await a.getByRole("button", { name: "Synced project", exact: true }).waitFor();
   await b.goto(appUrl);
+  // The server is set up now: the card offers Sign in only, never Set up server.
+  await b.locator("#gate").waitFor({ timeout: 20000 });
+  if (await b.locator("#gate").getByRole("button", { name: "Set up server" }).count()) throw new Error("A set-up server should not offer Set up server");
   await signIn(b, totp(setup), "Sign in");
   await b.getByRole("button", { name: "Synced project", exact: true }).waitFor({ timeout: 30000 });
   await b.getByRole("button", { name: "Synced project", exact: true }).click(); // a browser with nothing remembered starts on Home
@@ -601,8 +613,8 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await syncStatus("Sign out was interrupted").waitFor();
   await b.unroute("**/v1/devices/*");
   await finish.getByRole("button", { name: "Retry sign out" }).click();
-  await b.locator("#sync-line-text").filter({ hasText: /^Not signed in$/ }).waitFor({ timeout: 30000 });
-  await b.getByText(/0 projects/).waitFor({ timeout: 30000 });
+  await b.locator("#gate").waitFor({ timeout: 30000 }); // signed out: only the sign-in card shows
+  await b.waitForFunction(() => /\b0 projects/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 30000 }); // the local data is gone
   await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ }).waitFor();
   console.log(`PASS ${target}${phpHost ? " via PHP" : ""}: two browser stores sign in, sync in both directions and survive reload`);
 } catch (error) {

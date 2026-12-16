@@ -43,11 +43,13 @@ try {
   origin = await start({ OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" });
   assert.equal((await fetch(`${origin}/v1/ticket`, { method: "POST" })).status, 404);
   assert.equal((await fetch(`${origin}/v1/devices`)).status, 401);
+  assert.deepEqual(await (await fetch(`${origin}/v1/status`)).json(), { claimed: false }); // open to anyone: the page uses it to choose Sign in or Set up server
   assert.equal((await fetch(`${origin}/sync.php`)).status, 404);
   const claim = await fetch(`${origin}/v1/claim`, { method: "POST", body: JSON.stringify({ secret, device: "test-device", name: "Test" }) });
   assert.equal(claim.status, 200);
   const { token } = await claim.json();
   assert.equal((await fetch(`${origin}/v1/devices`, { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+  assert.deepEqual(await (await fetch(`${origin}/v1/status`)).json(), { claimed: true });
   assert.equal((await fetch(`${origin}/v1/sync`, { method: "POST", body: new Uint8Array([0xff]) })).status, 400);
   assert.equal((await fetch(`${origin}/v1/sync`, { method: "POST", body: "x".repeat(8 * 1024 * 1024 + 1) })).status, 413);
   assert.equal((await fetch(`${origin}/v1/devices/test-device`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })).status, 200);

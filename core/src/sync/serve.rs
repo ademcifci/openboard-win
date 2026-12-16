@@ -357,10 +357,12 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, router(store, None)).await.unwrap() });
         let body = r#"{"secret":"a sufficiently long setup secret","device":"pc","name":"Test PC"}"#;
+        assert_eq!(request(address, "GET", "/v1/status", None, "").await, (200, r#"{"claimed":false}"#.to_string()));
         let (status, response) = request(address, "POST", "/v1/claim", None, body).await;
         assert_eq!(status, 200, "{response}");
         let token =
             serde_json::from_str::<serde_json::Value>(&response).unwrap()["token"].as_str().unwrap().to_string();
+        assert_eq!(request(address, "GET", "/v1/status", None, "").await, (200, r#"{"claimed":true}"#.to_string()));
         assert_eq!(request(address, "GET", "/v1/devices", None, "").await.0, 401);
         assert_eq!(request(address, "GET", "/v1/devices", Some(&token), "").await.0, 200);
         assert_eq!(request(address, "POST", "/v1/claim", None, body).await.0, 403);

@@ -33,7 +33,7 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 // Hosted in a subfolder (https://host/openboard/): drop that folder, the directory of this script, before matching.
 $folder = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
 if (is_string($path) && $folder !== '' && str_starts_with($path, $folder . '/')) $path = substr($path, strlen($folder));
-if (!is_string($path) || !preg_match('~^/v1/(?:claim|login|sync|devices(?:/[A-Za-z0-9-]+)?|totp/rotate)$~D', $path)) {
+if (!is_string($path) || !preg_match('~^/v1/(?:claim|login|sync|devices(?:/[A-Za-z0-9-]+)?|totp/rotate|status)$~D', $path)) {
     fail(404, 'not_found', 'There is nothing at that address.');
 }
 if (!function_exists('proc_open')) fail(503, 'unavailable', 'The server cannot start the sync process.');

@@ -44,12 +44,14 @@ try {
   for (let i = 0; i < 100; i++) { try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox" ? await firefox.launch({ headless: true }) : await chromium.launch({ channel: target, headless: true });
+  const newContext = browser.newContext.bind(browser); // this check tests local features: skip the sign-in card
+  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); return context; };
   const a = await (await browser.newContext({ acceptDownloads: true })).newPage();
   const b = await (await browser.newContext()).newPage();
   for (const page of [a, b]) page.on("pageerror", (e) => { throw e; });
   await a.goto(origin);
   await withSettings(a, "Sync", async (d) => {
-    await d.getByLabel("Setup secret or sign-in code").fill(secret);
+    await d.getByLabel(/setup secret/i).fill(secret);
     await d.getByRole("button", { name: "Set up server" }).click();
     await d.getByText("Add this setup key", { exact: false }).waitFor({ timeout: 20000 });
   });
@@ -64,7 +66,7 @@ try {
   }
   await b.goto(origin);
   await withSettings(b, "Sync", async (d) => {
-    await d.getByLabel("Setup secret or sign-in code").fill(totp(setup));
+    await d.getByLabel(/sign-in code/i).fill(totp(setup));
     await d.getByRole("button", { name: "Sign in", exact: true }).click();
     await d.getByRole("button", { name: "Sync now" }).waitFor({ timeout: 30000 });
   });
