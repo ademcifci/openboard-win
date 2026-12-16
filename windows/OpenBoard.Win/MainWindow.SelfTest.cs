@@ -3024,7 +3024,9 @@ public sealed partial class MainWindow
             created = made.Tasks.Single(t => t.Title == title).Id;
             Session.SetBoard(made);
             static string Name(object? o) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(o as DependencyObject);
-            List<BoardFocusItem> Items() => Descendants(RootFrame).OfType<BoardFocusItem>().ToList();
+            // Only the Kanban host: the list host can still hold the rows of an earlier list-view step.
+            List<BoardFocusItem> Items() => Descendants(Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost"))
+                .OfType<BoardFocusItem>().ToList();
             async Task Until(Func<bool> done)
             {
                 for (var i = 0; i < 30 && !done(); i++) await Task.Delay(100);
