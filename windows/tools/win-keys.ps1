@@ -1127,6 +1127,7 @@ try {
         if (-not (Find-TextContains "forgets its paired devices" 3000)) { throw "Turn off did not ask first." }
         Invoke-ConfirmButton "Cancel"
         if (-not (Find-ByNameAndType "Turn off sync" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Cancel turned sync off." }
+        Start-Sleep -Milliseconds 1000      # let the flyout finish closing; asking again during its close animation is ignored
         Invoke-ConfirmButton "Turn off sync"
         Invoke-ConfirmButton "Yes, turn off sync"
         if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button) 8000)) { throw "Sync did not turn off." }
@@ -1299,6 +1300,26 @@ try {
         if ((Get-FocusedInfo).Name -ne "Add link$([char]0x2026)") { throw "Focus after removing the last link is '$((Get-FocusedInfo).Name)', expected Add link..." }
         # Only "links": history still names the other item after a remove.
         if (((& $cli --store $store show $script:linkBlocked.id | ConvertFrom-Json).links | ConvertTo-Json -Depth 5) -match [regex]::Escape($script:linkBlocker.id)) { throw "The link is still stored." }
+    }
+
+    Step "Ctrl+Shift+D collapses the Done lane to a rail and Enter opens it" {
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        Click-Card "Done via keys"         # a card in the Done lane, so the board has focus and the lane has a task
+        Wait-ForBoardFocus
+        try {
+            Send "^+d"                     # SendKeys; the raw SendInput Ctrl+Shift chord never reached the app
+            if (-not (Find-NameContains "collapsed. Press Enter to expand" 4000)) { throw "Ctrl+Shift+D did not collapse the Done lane to a rail." }
+            if (Find-CardTitleElement "Done via keys") { throw "The Done card is still on the board after collapsing." }
+            if ((Get-FocusedInfo).Name -notlike "*collapsed*") { throw "Focus after collapsing is '$((Get-FocusedInfo).Name)', expected the rail." }
+            Send "{ENTER}"
+            Start-Sleep -Milliseconds 800
+            if (Find-NameContains "collapsed. Press Enter to expand" 1500) { throw "Enter on the rail did not open the Done lane." }
+            if (-not (Find-CardTitleElement "Done via keys")) { throw "The Done card did not come back after opening the lane." }
+        }
+        finally {
+            if (Find-NameContains "collapsed. Press Enter to expand" 800) { Send "{ENTER}" }
+        }
     }
 
     Step "The command palette can archive a task" {
