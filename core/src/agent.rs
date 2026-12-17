@@ -398,6 +398,17 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         // them read-only in `get_task`.
         "connect_task" => connect_task(store, &args),
         "connector_state" => connector_state(store, &args),
+        // For sync connectors, on the command only: see `discard`.
+        "discard_changes" => {
+            let after = match args.0.get("after") {
+                Some(Value::String(text)) => text.trim().parse::<i64>().ok(),
+                Some(other) => other.as_i64(),
+                None => None,
+            }
+            .filter(|after| *after >= 0)
+            .ok_or_else(|| CoreError::invalid("--after takes a change number (`seq`), 0 or more."))?;
+            Ok(serde_json::to_value(store.discard_changes(after)?).unwrap_or_default())
+        }
         // Projects, lanes, and edits of labels and modules: for connectors and people, on the
         // command and in batches; not MCP tools yet.
         "create_project" => create_project(store, &args),
@@ -1797,6 +1808,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 )));
             }
             return Ok(Command::Apply);
+        }
+        "discard-changes" => {
+            exactly(0, "discard-changes --after SEQ")?;
+            "discard_changes"
         }
         "connector-state" => {
             exactly(1, "connector-state <CONNECTOR> [--position SEQ] [--set KEY=VALUE]… [--unset KEY]… [--clear]")?;

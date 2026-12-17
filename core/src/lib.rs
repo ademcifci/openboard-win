@@ -10,6 +10,7 @@ mod clock;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod connector;
 mod db;
+mod discard;
 mod error;
 mod feed;
 mod ffi;
