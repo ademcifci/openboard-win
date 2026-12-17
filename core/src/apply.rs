@@ -21,6 +21,27 @@ use crate::model::{
     TaskStatus, normalize_agent,
 };
 
+thread_local! {
+    /// While `discard` undoes and rebuilds, the writes it borrows from here keep no History of their own.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keeps History quiet until it's dropped, error or not.
+pub(crate) struct Quiet;
+
+impl Quiet {
+    pub(crate) fn start() -> Self {
+        QUIET.with(|quiet| quiet.set(true));
+        Self
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        QUIET.with(|quiet| quiet.set(false));
+    }
+}
+
 /// One change line, read from JSON.
 #[derive(Debug, Clone)]
 pub(crate) struct Line {
@@ -99,7 +120,7 @@ pub struct Refusal {
     pub reason: String,
 }
 
-enum Outcome {
+pub(crate) enum Outcome {
     Applied,
     Older,
     Refused(String),
@@ -157,7 +178,7 @@ pub(crate) fn apply(conn: &Connection, lines: &[Value]) -> Result<Summary, CoreE
     })
 }
 
-fn apply_line(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<Outcome, CoreError> {
+pub(crate) fn apply_line(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<Outcome, CoreError> {
     let seen = Clock::parse(&line.clock).ok_or_else(|| CoreError::invalid("The change has no clock."))?;
     db::see_clock(conn, &seen)?;
     let key = feed::clock_key(&line.op, &line.field);
@@ -219,12 +240,12 @@ fn older(conn: &Connection, line: &Line) -> Result<Outcome, CoreError> {
     Ok(Outcome::Older)
 }
 
-fn exists(conn: &Connection, entity: &str, id: &str) -> Result<bool, CoreError> {
+pub(crate) fn exists(conn: &Connection, entity: &str, id: &str) -> Result<bool, CoreError> {
     let sql = format!("SELECT 1 FROM {} WHERE id = ?1", table(entity)?);
     Ok(conn.query_row(&sql, [id], |_| Ok(())).optional()?.is_some())
 }
 
-fn table(entity: &str) -> Result<&'static str, CoreError> {
+pub(crate) fn table(entity: &str) -> Result<&'static str, CoreError> {
     Ok(match entity {
         "project" => "project",
         "lane" => "lane",
@@ -435,7 +456,7 @@ fn settle_number(conn: &Connection, task: &TaskItem, clock: &str, summary: &mut 
 
 // MARK: Set
 
-fn set(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(), CoreError> {
+pub(crate) fn set(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(), CoreError> {
     let shown = shown(conn, line)?;
     match line.entity.as_str() {
         "task" => set_task(conn, line, summary)?,
@@ -547,7 +568,7 @@ fn set_task(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(),
 
 // MARK: Archive, delete, order
 
-fn archive(conn: &Connection, line: &Line, archived: bool) -> Result<(), CoreError> {
+pub(crate) fn archive(conn: &Connection, line: &Line, archived: bool) -> Result<(), CoreError> {
     let field = if archived { "archived" } else { "restored" };
     match line.entity.as_str() {
         "task" => {
@@ -594,7 +615,7 @@ type OrderWriter = fn(&Connection, &[String]) -> Result<(), CoreError>;
 
 /// A new order of projects, a project's lanes or pins, or a lane's tasks. Items the line doesn't know
 /// (made here since) keep their place after the ones it lists.
-fn order(conn: &Connection, line: &Line) -> Result<(), CoreError> {
+pub(crate) fn order(conn: &Connection, line: &Line) -> Result<(), CoreError> {
     let wanted: Vec<String> = from_value(line.new.clone(), "order")?;
     let (sql, write): (&str, OrderWriter) = match (line.entity.as_str(), line.field.as_str()) {
         ("project", "projects") => {
@@ -622,7 +643,7 @@ fn order(conn: &Connection, line: &Line) -> Result<(), CoreError> {
 
 /// What History shows for a change: its field name there and both values as people read them, with
 /// the raw values kept beside them for restoring.
-struct Shown {
+pub(crate) struct Shown {
     field: String,
     old: String,
     new: String,
@@ -631,11 +652,11 @@ struct Shown {
 }
 
 impl Shown {
-    fn text(field: &str, old: &str, new: &str) -> Self {
+    pub(crate) fn text(field: &str, old: &str, new: &str) -> Self {
         Self { field: field.into(), old: old.into(), new: new.into(), old_raw: String::new(), new_raw: String::new() }
     }
 
-    fn raw(line: &Line) -> Self {
+    pub(crate) fn raw(line: &Line) -> Self {
         let show = |value: &Value| match value {
             Value::Null => String::new(),
             Value::String(text) => text.clone(),
@@ -653,7 +674,7 @@ impl Shown {
 }
 
 /// How History shows `line`'s change on this device, before it's applied.
-fn shown(conn: &Connection, line: &Line) -> Result<Shown, CoreError> {
+pub(crate) fn shown(conn: &Connection, line: &Line) -> Result<Shown, CoreError> {
     if line.entity != "task" || line.op != "set" {
         let mut shown = Shown::raw(line);
         if line.op == "set" {
@@ -734,7 +755,16 @@ fn row_map(conn: &Connection, entity: &str, id: &str) -> Result<Map<String, Valu
 
 /// Keeps a History entry for an incoming change: on the task when it's a task here, otherwise in
 /// `entity_change`. Field changes a task's History doesn't show (status, order, times) are left out.
-fn record(conn: &Connection, line: &Line, outcome: &str, shown: Shown, reason: &str) -> Result<(), CoreError> {
+pub(crate) fn record(
+    conn: &Connection,
+    line: &Line,
+    outcome: &str,
+    shown: Shown,
+    reason: &str,
+) -> Result<(), CoreError> {
+    if QUIET.with(std::cell::Cell::get) {
+        return Ok(());
+    }
     if line.entity == "task" && line.op == "set" && ["status", "completed_at"].contains(&line.field.as_str()) {
         return Ok(());
     }
@@ -858,6 +888,26 @@ mod tests {
         let again = sync(&a, &b);
         assert_eq!((again.applied, again.skipped), (0, first.applied), "{again:?}");
         assert_eq!(sync(&b, &a), Summary::default());
+    }
+
+    // openboard-win: our built-in sync and a connector's `apply` share one store; changes applied by a connector are
+    // captured by sync once, relayed to a third PC, and a repeat apply adds nothing.
+    #[test]
+    fn changes_applied_by_a_connector_reach_a_synced_pc_once() {
+        let (a, b, c) = (store(), store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        b.sync_enable("b".into()).unwrap();
+        c.sync_enable("c".into()).unwrap();
+
+        sync(&a, &b);
+        let after_first = b.sync_vector().unwrap();
+        assert_eq!(sync(&a, &b).applied, 0);
+        assert_eq!(b.sync_vector().unwrap(), after_first, "a repeat apply must not make new sync changes");
+
+        let changes = b.sync_changes_since("{}".into()).unwrap();
+        c.sync_apply(changes).unwrap();
+        assert_eq!(c.tasks(project.id.clone()).unwrap(), a.tasks(project.id.clone()).unwrap());
     }
 
     #[test]

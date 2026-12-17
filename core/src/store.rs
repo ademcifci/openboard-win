@@ -9,7 +9,7 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, ItemLink, Lane, LinkKind, LinkView, Module, NewProject, OutsideLink, PROJECT_COLORS, Pin,
-    PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+    PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
     normalize_claim_key, normalized_key, normalized_reference, normalized_theme_colors, required_text, suggested_key,
     validate_cycle_dates, validate_date,
 };
@@ -374,38 +374,7 @@ impl ProjectStore {
     pub fn set_task_labels(&self, task_id: String, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = db::write(&mut connection)?;
-        let task = db::task(&transaction, &task_id)?;
-        for label_id in &label_ids {
-            if db::label(&transaction, label_id)?.project_id != task.project_id {
-                return Err(CoreError::invalid("A task can only use labels from its own project."));
-            }
-        }
-        db::set_task_labels(&transaction, &task_id, &label_ids)?;
-        let updated = db::task(&transaction, &task_id)?;
-        let names = |ids: &[String]| -> Result<String, CoreError> {
-            let mut names = ids
-                .iter()
-                .map(|id| db::label(&transaction, id).map(|label| label.name))
-                .collect::<Result<Vec<_>, _>>()?;
-            names.sort();
-            Ok(names.join(", "))
-        };
-        let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
-        if before != after {
-            let ids = |ids: &[String]| {
-                let mut ids = ids.to_vec();
-                ids.sort();
-                serde_json::json!(ids)
-            };
-            record_raw(
-                &transaction,
-                &task_id,
-                "labels",
-                (&before, ids(&task.label_ids)),
-                (&after, ids(&updated.label_ids)),
-                &self.current_actor(),
-            )?;
-        }
+        let updated = set_task_labels_in_tx(&transaction, &task_id, &label_ids, &self.current_actor())?;
         transaction.commit()?;
         Ok(updated)
     }
@@ -542,6 +511,15 @@ impl ProjectStore {
     /// Every task in the project, ordered within its lane.
     pub fn tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
         db::tasks_in_project(&self.connection(), &project_id)
+    }
+
+    /// Returns a work item by id, active or archived, or `None` when absent.
+    pub fn task(&self, id: String) -> Result<Option<TaskItem>, CoreError> {
+        match db::task(&self.connection(), &id) {
+            Ok(task) => Ok(Some(task)),
+            Err(CoreError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Repository paths belong to this machine and are deliberately excluded from exports.
@@ -765,6 +743,58 @@ impl ProjectStore {
         let moved = move_task(&transaction, &id, &lane_id, index, &self.current_actor())?;
         transaction.commit()?;
         Ok(moved)
+    }
+
+    /// Atomically moves `id` to `lane_id` at `index` and applies an optional swimlane attribute change.
+    pub fn move_task_to_swimlane(
+        &self,
+        id: String,
+        lane_id: String,
+        index: u32,
+        swimlane: Option<SwimlaneMove>,
+    ) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let actor = self.current_actor();
+        let mut current = move_task(&transaction, &id, &lane_id, index, &actor)?;
+        if let Some(swimlane) = swimlane {
+            match swimlane {
+                SwimlaneMove::Module { module_id } => {
+                    if current.module_id != module_id {
+                        let patch = TaskItem { module_id, ..current.clone() };
+                        current = write_task_edit(&transaction, &current, patch, true, &actor)?;
+                    }
+                }
+                SwimlaneMove::Priority { priority } => {
+                    if current.priority != priority {
+                        let patch = TaskItem { priority, ..current.clone() };
+                        current = write_task_edit(&transaction, &current, patch, true, &actor)?;
+                    }
+                }
+                SwimlaneMove::Label { from_label_id, to_label_id } => {
+                    let next_labels = match to_label_id {
+                        Some(to_id) => {
+                            let mut ids: Vec<String> = current
+                                .label_ids
+                                .iter()
+                                .filter(|existing| from_label_id.as_deref() != Some(existing.as_str()))
+                                .cloned()
+                                .collect();
+                            if !ids.contains(&to_id) {
+                                ids.push(to_id);
+                            }
+                            ids
+                        }
+                        None => Vec::new(),
+                    };
+                    if next_labels != current.label_ids {
+                        current = set_task_labels_in_tx(&transaction, &id, &next_labels, &actor)?;
+                    }
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(current)
     }
 
     /// Moves the task to the top of the first lane with `status` in its project.
@@ -1417,6 +1447,11 @@ impl ProjectStore {
         crate::apply::apply(&self.connection(), lines)
     }
 
+    /// Takes back this device's own changes after `after` that were never sent (see `discard`).
+    pub(crate) fn discard_changes(&self, after: i64) -> Result<crate::discard::Discarded, CoreError> {
+        crate::discard::discard(&self.connection(), after)
+    }
+
     #[cfg(test)]
     pub(crate) fn tests_connection(&self) -> MutexGuard<'_, Connection> {
         self.connection()
@@ -1788,6 +1823,45 @@ fn task_name(connection: &Connection, task: &TaskItem) -> String {
     }
 }
 
+fn set_task_labels_in_tx(
+    connection: &Connection,
+    task_id: &str,
+    label_ids: &[String],
+    actor: &str,
+) -> Result<TaskItem, CoreError> {
+    let task = db::task(connection, task_id)?;
+    for label_id in label_ids {
+        if db::label(connection, label_id)?.project_id != task.project_id {
+            return Err(CoreError::invalid("A task can only use labels from its own project."));
+        }
+    }
+    db::set_task_labels(connection, task_id, label_ids)?;
+    let updated = db::task(connection, task_id)?;
+    let names = |ids: &[String]| -> Result<String, CoreError> {
+        let mut names =
+            ids.iter().map(|id| db::label(connection, id).map(|label| label.name)).collect::<Result<Vec<_>, _>>()?;
+        names.sort();
+        Ok(names.join(", "))
+    };
+    let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
+    if before != after {
+        let ids = |ids: &[String]| {
+            let mut ids = ids.to_vec();
+            ids.sort();
+            serde_json::json!(ids)
+        };
+        record_raw(
+            connection,
+            task_id,
+            "labels",
+            (&before, ids(&task.label_ids)),
+            (&after, ids(&updated.label_ids)),
+            actor,
+        )?;
+    }
+    Ok(updated)
+}
+
 fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32, actor: &str) -> Result<TaskItem, CoreError> {
     let task = db::task(connection, id)?;
     let lane = db::lane(connection, lane_id)?;
@@ -2106,11 +2180,96 @@ mod tests {
         assert_eq!(moved.status, TaskStatus::Done);
         assert!(moved.completed_at.is_some());
         assert_eq!(titles_in(&store, &done), ["Shipped", "A"]);
+        assert_eq!(store.task(a.id.clone()).unwrap().map(|task| task.id), Some(a.id.clone()));
+        assert_eq!(store.task("missing".into()).unwrap(), None);
 
-        let back = store.move_task(a.id, todo.id.clone(), 0).unwrap();
+        let back = store.move_task(a.id.clone(), todo.id.clone(), 0).unwrap();
         assert_eq!(back.status, TaskStatus::Todo);
         assert_eq!(back.completed_at, None);
         assert_eq!(titles_in(&store, &todo), ["A"]);
+
+        store.archive_task(a.id.clone()).unwrap();
+        assert!(store.task(a.id).unwrap().and_then(|task| task.archived_at).is_some());
+    }
+
+    #[test]
+    fn move_task_to_swimlane_is_atomic() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let other_project = store.create_project("Other".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let doing = lane(&store, &project, TaskStatus::Doing);
+        let module_a = store.create_module(project.id.clone(), "Core".into(), String::new()).unwrap();
+        let module_b = store.create_module(project.id.clone(), "API".into(), String::new()).unwrap();
+        let foreign_module = store.create_module(other_project.id.clone(), "Foreign".into(), String::new()).unwrap();
+        let label_a = store.create_label(project.id.clone(), "Bug".into(), "red".into()).unwrap();
+        let label_b = store.create_label(project.id.clone(), "UI".into(), "blue".into()).unwrap();
+        let foreign_label = store.create_label(other_project.id.clone(), "Alien".into(), "gray".into()).unwrap();
+
+        let mut task = store.create_task(todo.id.clone(), "Task".into(), true).unwrap();
+        task.module_id = Some(module_a.id.clone());
+        task = store.update_task(task).unwrap();
+        task = store.set_task_labels(task.id.clone(), vec![label_a.id.clone()]).unwrap();
+
+        // Failing module update rolls back the lane move too.
+        let err = store.move_task_to_swimlane(
+            task.id.clone(),
+            doing.id.clone(),
+            0,
+            Some(SwimlaneMove::Module { module_id: Some(foreign_module.id) }),
+        );
+        assert!(err.is_err());
+        let unchanged = store.tasks(project.id.clone()).unwrap().into_iter().find(|t| t.id == task.id).unwrap();
+        assert_eq!(unchanged.lane_id, todo.id);
+        assert_eq!(unchanged.module_id.as_deref(), Some(module_a.id.as_str()));
+
+        // Failing label update rolls back the lane move too.
+        let err = store.move_task_to_swimlane(
+            task.id.clone(),
+            doing.id.clone(),
+            0,
+            Some(SwimlaneMove::Label { from_label_id: Some(label_a.id.clone()), to_label_id: Some(foreign_label.id) }),
+        );
+        assert!(err.is_err());
+        let unchanged = store.tasks(project.id.clone()).unwrap().into_iter().find(|t| t.id == task.id).unwrap();
+        assert_eq!(unchanged.lane_id, todo.id);
+        assert_eq!(unchanged.label_ids, vec![label_a.id.clone()]);
+
+        // Valid module move updates lane and module atomically.
+        let moved = store
+            .move_task_to_swimlane(
+                task.id.clone(),
+                doing.id.clone(),
+                0,
+                Some(SwimlaneMove::Module { module_id: Some(module_b.id.clone()) }),
+            )
+            .unwrap();
+        assert_eq!(moved.lane_id, doing.id);
+        assert_eq!(moved.module_id.as_deref(), Some(module_b.id.as_str()));
+
+        // Valid priority move updates lane and priority atomically.
+        let moved = store
+            .move_task_to_swimlane(
+                task.id.clone(),
+                todo.id.clone(),
+                0,
+                Some(SwimlaneMove::Priority { priority: Priority::High }),
+            )
+            .unwrap();
+        assert_eq!(moved.lane_id, todo.id);
+        assert_eq!(moved.priority, Priority::High);
+
+        // Valid label move updates lane and labels atomically.
+        let moved = store
+            .move_task_to_swimlane(
+                task.id.clone(),
+                doing.id.clone(),
+                0,
+                Some(SwimlaneMove::Label { from_label_id: Some(label_a.id), to_label_id: Some(label_b.id.clone()) }),
+            )
+            .unwrap();
+        assert_eq!(moved.lane_id, doing.id);
+        assert_eq!(moved.label_ids, vec![label_b.id]);
     }
 
     #[test]

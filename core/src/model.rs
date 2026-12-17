@@ -199,6 +199,13 @@ pub enum AgentSession {
     Idle,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SwimlaneMove {
+    Module { module_id: Option<String> },
+    Priority { priority: Priority },
+    Label { from_label_id: Option<String>, to_label_id: Option<String> },
+}
+
 /// The longest agent name, in characters.
 pub const MAX_AGENT_NAME: usize = 32;
 
