@@ -16,8 +16,23 @@ public sealed partial class MainWindow
     internal void ApplyWindowAppearance(ElementTheme elementTheme)
     {
         RootGrid.RequestedTheme = elementTheme;
+        ApplyCaptionButtonColors();
         ApplyProjectTheme(ShellNav.ActiveProject);
         RefreshNavigationChrome();
+    }
+
+    // The system draws caption glyphs for the OS theme; the app theme can differ, so colour them from the app theme.
+    private void ApplyCaptionButtonColors()
+    {
+        var dark = RootGrid.ActualTheme == ElementTheme.Dark;
+        var fg = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+        var hover = Color.FromArgb(dark ? (byte)0x33 : (byte)0x1A, fg.R, fg.G, fg.B);
+        var bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = fg;
+        bar.ButtonInactiveForegroundColor = Color.FromArgb(0x99, fg.R, fg.G, fg.B);
+        bar.ButtonHoverBackgroundColor = hover;
+        bar.ButtonPressedBackgroundColor = Color.FromArgb((byte)(hover.A + 0x1A), fg.R, fg.G, fg.B);
     }
 
     private bool _refreshingNavigationChrome;

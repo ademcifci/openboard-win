@@ -222,6 +222,7 @@ public sealed partial class MainWindow : Window
         UpdateMenuAvailability();
         RootGrid.ActualThemeChanged += (_, _) =>
         {
+            ApplyCaptionButtonColors();
             ApplyProjectTheme(ShellNav.ActiveProject);
             RebuildSidebarNav();
             RefreshSidebarProjects();
@@ -232,7 +233,11 @@ public sealed partial class MainWindow : Window
             UpdateResponsiveSidebar();
             UpdateTaskPanelWidth();
         };
-        RootGrid.Loaded += async (_, _) => await StartShellAsync();
+        RootGrid.Loaded += async (_, _) =>
+        {
+            ApplyCaptionButtonColors();
+            await StartShellAsync();
+        };
 
         _storePollTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _storePollTimer.Tick += OnStorePollTick;
