@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
     <Grid Padding="14,14,14,16" RowDefinitions="Auto,*">
+        <!-- Document order is tab order: Pin, Open editor, Close, matching the left-to-right layout. -->
         <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
             <StackPanel Orientation="Horizontal" Spacing="4">
                 <ToggleButton
@@ -21,20 +22,6 @@
                     Style="{StaticResource InspectorTabStyle}"
                     Tag="history" />
             </StackPanel>
-            <Button
-                x:Name="CloseButton"
-                Grid.Column="3"
-                Width="32"
-                Height="32"
-                HorizontalAlignment="Center"
-                HorizontalContentAlignment="Center"
-                Padding="0"
-                Click="OnCloseClick"
-                AutomationProperties.Name="Close task panel"
-                ToolTipService.ToolTip="Close task panel"
-                Style="{StaticResource ObSubtleButtonStyle}">
-                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe6d3;" FontSize="12" />
-            </Button>
             <Button
                 x:Name="PinButton"
                 Grid.Column="1"
@@ -62,6 +49,20 @@
                 ToolTipService.ToolTip="Open task editor"
                 Style="{StaticResource ObSubtleButtonStyle}">
                 <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe951;" FontSize="14" />
+            </Button>
+            <Button
+                x:Name="CloseButton"
+                Grid.Column="3"
+                Width="32"
+                Height="32"
+                HorizontalAlignment="Center"
+                HorizontalContentAlignment="Center"
+                Padding="0"
+                Click="OnCloseClick"
+                AutomationProperties.Name="Close task panel"
+                ToolTipService.ToolTip="Close task panel"
+                Style="{StaticResource ObSubtleButtonStyle}">
+                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe6d3;" FontSize="12" />
             </Button>
         </Grid>
 

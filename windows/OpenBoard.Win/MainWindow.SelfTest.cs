@@ -933,6 +933,10 @@ public sealed partial class MainWindow
         if (Session.SelectedTask?.Id != task.Id || title.Text != "Panel unsaved draft"
             || TaskPanelHost.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Closing the selection lost the conflicted task panel draft.");
+        // Tab order is document order; the columns put these left to right as Pin, Open editor, Close.
+        if (string.Join(",", Descendants(panel).OfType<Button>().Select(element => element.Name)
+                .Where(name => name is "PinButton" or "OpenButton" or "CloseButton")) != "PinButton,OpenButton,CloseButton")
+            throw new InvalidOperationException("Task panel header buttons are not in left-to-right tab order.");
         var close = Descendants(panel).OfType<Button>().First(element => element.Name == "CloseButton");
         var closePeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(close);
         (closePeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
