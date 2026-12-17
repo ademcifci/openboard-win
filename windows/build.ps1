@@ -58,14 +58,15 @@ Copy-Item -Force $dllSource (Join-Path $runtimeDir $dllName)
 Write-Host "Copied $dllName to $runtimeDir"
 
 Write-Host ".NET ($dotnetConfig, $platform)"
+# Ship framework-dependent builds even if a local Visual Studio publish profile (ignored by git, selected by the csproj) says SelfContained.
 $winProj = Join-Path $here "OpenBoard.Win\OpenBoard.Win.csproj"
 Push-Location $here
 try {
     if ($arm) {
         # The solution only lists x64, so build the app project directly (it builds the core project it references).
-        & dotnet build $winProj -c $dotnetConfig -p:Platform=ARM64 -p:RuntimeIdentifier=$rid -p:OpenBoardNativeRid=$rid
+        & dotnet build $winProj -c $dotnetConfig -p:Platform=ARM64 -p:RuntimeIdentifier=$rid -p:OpenBoardNativeRid=$rid -p:SelfContained=false
     } else {
-        & dotnet build OpenBoard.sln -c $dotnetConfig -p:Platform=$platform
+        & dotnet build OpenBoard.sln -c $dotnetConfig -p:Platform=$platform -p:SelfContained=false
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $cliExe = Join-Path $rustOutDir "openboard.exe"
