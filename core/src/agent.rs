@@ -63,6 +63,7 @@ pub const TOOLS: &[Tool] = &[
                     "session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Only items in this agent session (agent_session works too)" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" },
+                    // openboard-win: `blocked` can be false too (--unblocked); upstream only has true
                     "blocked": { "type": "boolean", "description": "true: only open items blocked by an unfinished item; false: only open items with none" }
                 },
                 "required": ["project"]
@@ -71,6 +72,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "get_task",
+        // openboard-win: the guide mentions our links
         description: "Get one work item by id (WEB-12), with its notes, links, and change history.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
@@ -842,6 +844,7 @@ fn update_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> 
     Ok(json!({ "id": saved.id, "project": context.project.key, "name": saved.name, "description": saved.description }))
 }
 
+// openboard-win: `blocked` filters both ways (blocked or unblocked), for --unblocked
 fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let context = Context::load(store, project_by_key(store, &args.required("project")?)?)?;
     let lanes = args.text("status").filter(|s| !s.is_empty()).map(|s| context.lanes_matching(&s)).transpose()?;
@@ -1508,6 +1511,7 @@ fn looks_like_option(value: &str) -> bool {
 
 /// Turns `openboard edit WEB-12 --title X --add-label Bug` into a tool and its arguments. `--store`
 /// is taken out before this.
+// openboard-win: `--blocked` and `--unblocked` flags (a flag that takes a value, not a bare switch)
 pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
     let Some((command, rest)) = args.split_first() else { return Ok(Command::Help) };
     if command == "connector" {
@@ -2480,6 +2484,7 @@ mod tests {
             parse_command(&argv("export|backup.json|--project|WEB")).unwrap(),
             Command::Tool("export_data", json!({ "file": "backup.json", "project": "WEB" }))
         );
+        // openboard-win: tests for `--blocked` / `--unblocked`
         assert_eq!(
             parse_command(&argv("tasks|WEB|--blocked|--module|Launch")).unwrap(),
             Command::Tool("list_tasks", json!({ "project": "WEB", "blocked": true, "module": "Launch" }))
@@ -2677,6 +2682,7 @@ mod tests {
         assert!(blocked_after.as_array().unwrap().is_empty());
     }
 
+    // openboard-win: tests for `--unblocked` and the guide text
     #[test]
     fn unblocked_lists_open_items_nothing_holds_up() {
         let store = store();

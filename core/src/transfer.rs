@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db;
 use crate::error::CoreError;
+// openboard-win: import `normalized_reference` for the link checks in `import`
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
     Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_reference,
@@ -155,6 +156,7 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
     Ok(())
 }
 
+// openboard-win: evidence links are checked with `normalized_reference`, and a duplicate link is skipped
 pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) -> Result<ImportSummary, CoreError> {
     let file: ExportFile = serde_json::from_str(json)
         .map_err(|error| CoreError::import(format!("This is not an OpenBoard export file ({error}).")))?;
@@ -643,6 +645,7 @@ mod tests {
         assert!(source.export_project_json("missing".into()).is_err());
     }
 
+    // openboard-win: our link import tests live in transfer/tests/links.rs
     mod links;
 
     #[test]

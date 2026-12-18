@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+// openboard-win: wasm has no std::time, use web_time
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
@@ -64,6 +65,7 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
     )?;
+    // openboard-win: our sync triggers step aside around the migrations; link column rename for older stores
     crate::sync::before_migrations(conn, MIGRATIONS.len())?;
     rename_item_link_source(conn)?;
     let migrated = migrate(conn, MIGRATIONS);
@@ -72,6 +74,7 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     feed::prepare_session(conn)
 }
 
+// openboard-win: one-off rename for stores made before we took upstream's link column name
 /// A store from before upstream's core named the column `source_id`; its sync cells follow. Runs while the sync
 /// triggers are out of the way (`before_migrations`), and does nothing once the column is renamed.
 fn rename_item_link_source(conn: &Connection) -> Result<(), CoreError> {
@@ -107,6 +110,7 @@ fn rename_item_link_source(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+// openboard-win: split out of `prepare` so tests can run a list of migrations; adds backup and dangling-row check
 pub(crate) fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(), CoreError> {
     let applied: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let applied = usize::try_from(applied).unwrap_or(usize::MAX);
@@ -140,6 +144,7 @@ pub(crate) fn migrate(conn: &Connection, migrations: &[Migration]) -> Result<(),
     result
 }
 
+// openboard-win: the migration loop, split out of `prepare` (see `migrate`)
 fn run_migrations(conn: &Connection, migrations: &[Migration], applied: usize) -> Result<(), CoreError> {
     let dangling = |conn: &Connection| -> Result<usize, CoreError> {
         Ok(conn.prepare("PRAGMA foreign_key_check")?.query_map([], |_| Ok(()))?.count())
@@ -1513,6 +1518,7 @@ pub(crate) fn write_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreE
     Ok(())
 }
 
+// openboard-win: our link queries live in db/links.rs
 mod links;
 pub(crate) use links::{blocked_counts, links_of};
 
@@ -1816,5 +1822,6 @@ pub(crate) fn tests_connection(store: &crate::store::ProjectStore) -> std::sync:
 pub(crate) fn tests_task(store: &crate::store::ProjectStore, id: &str) -> TaskItem {
     task(&store.tests_connection(), id).unwrap()
 }
+// openboard-win: our db tests live in db/tests.rs
 #[cfg(test)]
 mod tests;

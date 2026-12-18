@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::ProjectStore;
 use crate::agent::{self, Command};
+// openboard-win: our cli/windows.rs holds sync, serve and backup
 use crate::paths;
 
 mod windows;
@@ -19,6 +20,7 @@ pub fn run(mut args: Vec<String>) -> i32 {
         .or_else(|| std::env::var("OPENBOARD_STORE").ok().filter(|path| !path.is_empty()))
         .unwrap_or_else(default_store);
 
+    // openboard-win: our `sync`, `serve` and `backup` subcommands
     if args.first().map(String::as_str) == Some("sync") {
         return sync(&store_path, args.split_off(1));
     }
@@ -270,6 +272,7 @@ fn take_store_option(args: &mut Vec<String>) -> Option<String> {
     (index < args.len()).then(|| args.remove(index))
 }
 
+// openboard-win: store path comes from our paths.rs and adopts data kept under the previous app name
 /// The store the app and the command share when no other path is given.
 pub fn default_store() -> String {
     let path = paths::default_store_path();

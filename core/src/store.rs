@@ -21,11 +21,13 @@ pub const IN_MEMORY: &str = ":memory:";
 #[derive(uniffi::Object)]
 pub struct ProjectStore {
     connection: Mutex<Connection>,
+    // openboard-win: the file path, for sync and backup
     path: String,
     search_index: Mutex<SearchIndex>,
     actor: Mutex<String>,
 }
 
+// openboard-win: our store additions live in store/windows.rs
 mod windows;
 pub(crate) use windows::{NewTaskFields, TaskBaseline};
 
@@ -1159,6 +1161,7 @@ impl ProjectStore {
     }
 }
 
+// openboard-win: dead code in the browser build; `path()` is ours
 #[cfg_attr(all(target_family = "wasm", target_os = "unknown"), allow(dead_code))] // the connectors and `openboard` read it, not the browser
 impl ProjectStore {
     /// The database file this store was opened on, or `:memory:`.
