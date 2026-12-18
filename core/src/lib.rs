@@ -13,7 +13,7 @@ mod db;
 mod discard;
 mod error;
 mod feed;
-mod ffi;
+mod ffi_windows;
 mod git;
 mod model;
 pub mod paths;
