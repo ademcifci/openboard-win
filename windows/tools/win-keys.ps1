@@ -631,6 +631,7 @@ function Click-Card([string] $titleFragment, [switch] $Right) {
 
 $script:stepTasks = @()
 $script:retried = @()
+$script:stepsRun = 0
 $script:shots = 0
 function Save-FailShot() {
     $script:shots++
@@ -661,6 +662,7 @@ function Remove-StepTasks() {
 function Step([string] $name, [scriptblock] $body, [switch] $Retry) {
     if ($script:Only -and -not (@($script:Only -split "\|") | Where-Object { $name -like "*$_*" })) { return } # -Only "a|b" runs several
     $script:stepTasks = @()
+    $script:stepsRun++
     try { & $body; Write-Host "PASS $name"; return }
     catch {
         $msg = $_.Exception.Message
@@ -1043,6 +1045,7 @@ try {
         }
 
         if ($app.HasExited) { $failures += "app exited during the run" }
+        if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
         Write-Host "Keyboard checks passed (narrow)."
         return
@@ -2159,5 +2162,6 @@ finally {
 }
 
 if ($script:retried.Count -gt 0) { Write-Host "Retried (flaky): $($script:retried -join '; ')" }
+if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
 if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
 Write-Host "Keyboard checks passed."
