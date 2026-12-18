@@ -18,6 +18,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($Debug) { throw "Debug builds are too slow for the VM UI tests (smoke self-test times out, keys says 'Board not shown'). Build Release with .\build.ps1 and run without -Debug." }
 if ($Only -and ($Tests | Where-Object { $_ -notin "keys", "narrow", "seedtwo" })) { throw "-Only works with -Tests keys, narrow and seedtwo only." }
 if ($Only -and $Only.Contains('"')) { throw "-Only cannot contain a double quote." }
 $windows = Split-Path $PSScriptRoot -Parent
