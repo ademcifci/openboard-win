@@ -14,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($Debug) { throw "Debug builds are too slow for the VM UI tests (smoke self-test times out, keys says 'Board not shown'). Build Release with .\build.ps1 and run without -Debug." }
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
 $ui = Join-Path $windows "OpenBoard.Win\bin\x64\$configuration\net10.0-windows10.0.26100.0\win-x64\OpenBoard.Win.exe"

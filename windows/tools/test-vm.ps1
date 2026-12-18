@@ -1,6 +1,6 @@
 # Runs the app tests in the Hyper-V VM "Win 11 Dev VM": a fixed 1920x1080 screen, a clean Windows, and your desktop stays free.
 #
-#   .\tools\test-vm.ps1 [-Tests smoke,keys,narrow,seedtwo,corrupt,mcp,installers] [-Debug] [-NoRestore] [-VmName name]
+#   .\tools\test-vm.ps1 [-Tests smoke,keys,narrow,seedtwo,corrupt,mcp,installers] [-Only "step|step"] [-Debug] [-NoRestore] [-VmName name]
 #
 # Build first (.\build.ps1, or -Debug); `installers` also needs .\package.ps1 -Version x.y.z -Installer -Msi.
 # Needs: Hyper-V Administrators membership, a signed-in desktop in the VM, and the account saved with
@@ -11,12 +11,16 @@ param(
     [ValidateSet("smoke", "keys", "narrow", "seedtwo", "corrupt", "mcp", "installers")]
     [string[]]$Tests = @("smoke", "keys", "narrow", "seedtwo", "corrupt", "mcp"),
     [switch]$Debug,
+    [string]$Only,  # run only the keys steps whose name contains this (a|b for several)
     [switch]$NoRestore,
     [string]$VmName = "Win 11 Dev VM",
     [string]$Checkpoint = "clean"
 )
 
 $ErrorActionPreference = "Stop"
+if ($Debug) { throw "Debug builds are too slow for the VM UI tests (smoke self-test times out, keys says 'Board not shown'). Build Release with .\build.ps1 and run without -Debug." }
+if ($Only -and ($Tests | Where-Object { $_ -notin "keys", "narrow", "seedtwo" })) { throw "-Only works with -Tests keys, narrow and seedtwo only." }
+if ($Only -and $Only.Contains('"')) { throw "-Only cannot contain a double quote." }
 $windows = Split-Path $PSScriptRoot -Parent
 $configuration = if ($Debug) { "Debug" } else { "Release" }
 $buildRel = "OpenBoard.Win\bin\x64\$configuration"
@@ -107,6 +111,7 @@ try {
     # A remote session has no desktop to type into. A task set to run in the signed-in user's session has one.
     function Invoke-OnDesktop([string]$arguments) {
         $debugArg = if ($Debug) { " -Debug" } else { "" }
+        if ($Only) { $debugArg += " -Only `"$Only`"" }
         Invoke-Command -Session $session -ScriptBlock {
             param($arguments)
             $user = (whoami)
@@ -127,7 +132,7 @@ try {
         $code = Invoke-OnDesktop "-Test $test"
         Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
         $log = Join-Path $results "$test.log"
-        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
+        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP|RETRY|Retried|No step)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
         if ($code -eq 0) { Write-Host "PASS $test" } else { Write-Host "FAIL $test (exit $code)"; $failed += $test }
     }
 } finally {

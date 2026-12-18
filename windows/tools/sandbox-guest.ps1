@@ -1,7 +1,7 @@
 # Runs inside Windows Sandbox; started by test-sandbox.ps1, not by hand.
 #   -Setup      copies the shared, read-only windows\ folder to C:\ob\windows (source and one build only)
 #   -Test name  runs one test script there, with its log in C:\ob-results\<name>.log
-param([switch]$Setup, [string]$Test, [switch]$Debug, [switch]$Ping)
+param([switch]$Setup, [string]$Test, [switch]$Debug, [switch]$Ping, [string]$Only)
 if ($Ping) { exit 0 }  # the host waits for this to succeed: the desktop is signed in
 
 $src = "C:\ob\src"
@@ -51,9 +51,9 @@ Start-Transcript (Join-Path $results "$Test.log") | Out-Null
 try {
     switch ($Test) {
         "smoke" { & "$tools\win-smoke.ps1" -NoBuild -Debug:$Debug }
-        "keys" { & "$tools\win-keys.ps1" -Debug:$Debug }
-        "narrow" { & "$tools\win-keys.ps1" -Narrow -Debug:$Debug }
-        "seedtwo" { & "$tools\win-keys.ps1" -SeedTwo -Debug:$Debug }
+        "keys" { & "$tools\win-keys.ps1" -Debug:$Debug -Only $Only }
+        "narrow" { & "$tools\win-keys.ps1" -Narrow -Debug:$Debug -Only $Only }
+        "seedtwo" { & "$tools\win-keys.ps1" -SeedTwo -Debug:$Debug -Only $Only }
         "corrupt" { & "$tools\win-corrupt-store.ps1" -Debug:$Debug }
         "mcp" { & "$tools\win-mcp-smoke.ps1" -Debug:$Debug }
         "installers" { & "$tools\win-installers.ps1" }

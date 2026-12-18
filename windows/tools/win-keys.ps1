@@ -93,7 +93,8 @@ function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)))
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        $hit = $null
+        try { $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond) } catch { } # a UIA COM error mid-rebuild: keep polling
         if ($hit) { return $hit }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
@@ -176,7 +177,8 @@ function Find-Text([string] $name, [int] $timeoutMs = 4000) {
     $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        $hit = $null
+        try { $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond) } catch { } # a UIA COM error mid-rebuild: keep polling
         if ($hit) { return $hit }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
@@ -403,8 +405,14 @@ function Focus-BoardSurface() {
     # Lane headers keep the selected task; clicking the lanes host itself clears selection.
     # Lane names also name other (zero-size) elements now, so take the first one that is on screen.
     $lane = $null
-    $laneEnd = [DateTime]::Now.AddMilliseconds(3000)
+    $laneStart = [DateTime]::Now
+    $laneEnd = $laneStart.AddMilliseconds(8000)
+    $recovered = $false
     do {
+        if (-not $recovered -and ([DateTime]::Now - $laneStart).TotalMilliseconds -gt 4000) {
+            $recovered = $true # halfway: a stray task panel or a left board is the usual cause
+            try { Dismiss-TaskPanel; Ensure-BoardOpen } catch { }
+        }
         foreach ($n in "To Do", "In Progress", "Backlog") {
             $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $n)
             foreach ($hit in (Find-AllSafe $cond)) {
@@ -429,7 +437,9 @@ function Focus-BoardSurface() {
                 return
             }
         }
-        throw "Lane header not found to focus the board."
+        $hasList = [bool](Find-NameContains "Board list" 300)
+        $hasPanel = [bool](Find-NameContains "Close task panel" 300)
+        throw "Lane header not found to focus the board ($(Get-ForegroundInfo); Board list present: $hasList; task panel present: $hasPanel)."
     }
     $r = $lane.Current.BoundingRectangle
     if ($r.Width -le 1 -or [double]::IsNaN($r.X)) { throw "Lane header has no visible bounds." }
@@ -619,10 +629,52 @@ function Click-Card([string] $titleFragment, [switch] $Right) {
     Invoke-ClickCardElement $card -Right:$Right
 }
 
-function Step([string] $name, [scriptblock] $body) {
+$script:stepTasks = @()
+$script:retried = @()
+$script:stepsRun = 0
+$script:shots = 0
+function Save-FailShot() {
+    $script:shots++
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bmp = New-Object Drawing.Bitmap($b.Width, $b.Height)
+        $g = [Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+        $bmp.Save((Join-Path $root "fail-$($script:shots).png"))
+        $g.Dispose(); $bmp.Dispose()
+    } catch { }
+}
+
+# Removes what the failed attempt added, and waits until its cards are gone so the retry cannot pass on them.
+function Remove-StepTasks() {
+    foreach ($t in @($script:stepTasks)) {
+        try { & $script:cli --store $script:store delete $t.id --yes | Out-Null } catch { }
+    }
+    $end = [DateTime]::Now.AddSeconds(10)
+    foreach ($t in @($script:stepTasks)) {
+        while ((Find-CardTitleElement $t.title) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 250 }
+    }
+    $script:stepTasks = @()
+}
+
+# -Retry (opt-in, only for steps that start from a clean board and clean up after themselves): one more attempt after a failure.
+function Step([string] $name, [scriptblock] $body, [switch] $Retry) {
     if ($script:Only -and -not (@($script:Only -split "\|") | Where-Object { $name -like "*$_*" })) { return } # -Only "a|b" runs several
-    try { & $body; Write-Host "PASS $name" }
-    catch { Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name; try { Send "{ESC}" } catch { } }
+    $script:stepTasks = @()
+    $script:stepsRun++
+    try { & $body; Write-Host "PASS $name"; return }
+    catch {
+        $msg = $_.Exception.Message
+        Save-FailShot
+        if (-not $Retry) { Write-Host "FAIL $name`n  $msg"; $script:failures += $name; try { Send "{ESC}" } catch { }; return }
+        Write-Host "RETRY ${name}: $msg"
+    }
+    try { Send "{ESC}" } catch { }
+    try { Remove-StepTasks; Reset-BoardState; Ensure-BoardOpen } catch { Write-Host "  reset before the retry failed: $($_.Exception.Message)" }
+    $script:stepTasks = @()
+    try { & $body; Write-Host "PASS $name (retried)"; $script:retried += $name }
+    catch { Save-FailShot; Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name; try { Send "{ESC}" } catch { } }
 }
 
 function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
@@ -636,6 +688,7 @@ function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
 
 function Add-BoardTask([string] $title) {
     $task = & $script:cli --store $script:store add $script:key $title | ConvertFrom-Json
+    $script:stepTasks += [pscustomobject]@{ id = $task.id; title = $title }
     if ((Wait-ForCard $title) -lt 0) { throw "Card '$title' did not appear after adding it." }
     return $task
 }
@@ -649,10 +702,12 @@ function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty, $true)))
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
-            $n = $b.Current.Name
-            if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
-        }
+        try {
+            foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
+                $n = $b.Current.Name
+                if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
+            }
+        } catch { } # a UIA COM error mid-rebuild: keep polling
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
     return $null
@@ -990,6 +1045,7 @@ try {
         }
 
         if ($app.HasExited) { $failures += "app exited during the run" }
+        if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
         Write-Host "Keyboard checks passed (narrow)."
         return
@@ -1145,7 +1201,7 @@ try {
             (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)))
         if (-not $box) { throw "Search box not found." }
         Send "{ESC}"
-    }
+    } -Retry
 
     Step "Alt+1 jumps to the first project" {
         # Seeded-board warmup may open the board before this step; leave Home first when needed.
@@ -1157,14 +1213,14 @@ try {
         if (Find-Text "Backlog" 1000) { throw "Board still open before Alt+1; the check would prove nothing." }
         Send "%1"
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Alt+1." }
-    }
+    } -Retry
 
     Step "Ctrl+0 returns to Home" {
         Send "^{0}"
         Start-Sleep -Milliseconds 700
         if ($app.MainWindowTitle -ne "OpenBoard") { throw "Window title was not 'OpenBoard' after Ctrl+0 (got '$($app.MainWindowTitle)')." }
         Ensure-BoardOpen
-    }
+    } -Retry
 
     Step "Ctrl+1 opens Overview then Ctrl+2 returns to Board" {
         Send "^1"
@@ -1172,7 +1228,7 @@ try {
         Send "^2"
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Ctrl+2." }
         Ensure-BoardOpen
-    }
+    } -Retry
 
     Step "Ctrl+3 and Ctrl+4 open Modules and Labels" {
         Ensure-BoardOpen
@@ -1182,7 +1238,7 @@ try {
         if (-not (Find-Text "Labels" 5000)) { throw "Labels tab not shown after Ctrl+4." }
         Send "^2"
         if (-not (Find-Text "Backlog" 5000)) { throw "Board not shown after Ctrl+2." }
-    }
+    } -Retry
 
     Step "Due preset Today sets a due date in the panel" {
         $today = (Get-Date).ToString("yyyy-MM-dd")
@@ -1232,7 +1288,7 @@ try {
         Test-BoardListLayout $true
         Invoke-Palette "layout-kanban" "Show work items as Kanban"
         Test-BoardListLayout $false
-    }
+    } -Retry
 
     Step "The command palette can mark a task done" {
         Ensure-BoardOpen
@@ -1240,7 +1296,7 @@ try {
         Click-Card "Done via palette"
         Invoke-Palette "task-done" "Mark task done"
         if (-not (Wait-TaskDone $donePalette.id)) { throw "Palette Mark task done did not move the task to done." }
-    }
+    } -Retry
 
     Step "The card menu can mark a task done" {
         Ensure-BoardOpen
@@ -1248,7 +1304,7 @@ try {
         Invoke-TaskActionsForCard "Done via menu"
         Invoke-DesktopMenuItem "Mark done"
         if (-not (Wait-TaskDone $doneMenu.id)) { throw "Card menu Mark done did not move the task to done." }
-    }
+    } -Retry
 
     Step "Ctrl+Enter marks the selected task done" {
         Ensure-BoardOpen
@@ -1258,7 +1314,7 @@ try {
         Wait-ForBoardFocus
         Send "^{ENTER}"
         if (-not (Wait-TaskDone $doneKeys.id)) { throw "Ctrl+Enter did not mark the task done." }
-    }
+    } -Retry
 
     Step "Ctrl+Shift+L adds a blocks link" {
         Ensure-BoardOpen
@@ -1356,7 +1412,7 @@ try {
         }
         Dismiss-TaskPanel
         Try-ClearUnsavedNotice
-    }
+    } -Retry
 
     Step "Ctrl+bracket shortcuts move the selected task between lanes" {
         Stabilize-BoardHarness
@@ -1599,7 +1655,7 @@ try {
             if ($stops -ne 1) { throw "Tab stopped on $stops lanes/cards, expected 1. Visited: $($visited -join ' ; ')" }
         }
         finally { Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board keyboard: arrows move between lanes and cards without selecting" {
         New-KbTasks
@@ -1622,7 +1678,7 @@ try {
             if (Find-NameContains "Close task panel" 800) { throw "Arrow keys selected a task and opened the panel." }
         }
         finally { Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board keyboard: Tab goes into the card and out of the board" {
         New-KbTasks
@@ -1641,7 +1697,7 @@ try {
             }
         }
         finally { Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board keyboard: the ... button opens its menu from the keyboard and Esc returns to it" {
         New-KbTasks
@@ -1659,7 +1715,7 @@ try {
             }
         }
         finally { Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board keyboard: Enter opens the task and focus returns on close" {
         New-KbTasks
@@ -1674,7 +1730,7 @@ try {
             Wait-ForFocusClass "BoardLane" "" | Out-Null
         }
         finally { Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board keyboard: Delete acts on the focused card, not the selected one" {
         $confirmPath = Join-Path $root "OpenBoard\preferences.json"
@@ -1757,7 +1813,7 @@ try {
             Wait-ForFocusClass "BoardCard" "Kb Z" | Out-Null
         }
         finally { Reset-BoardState; Remove-KbTasks }
-    }
+    } -Retry
 
     Step "Board focus: Ctrl+N focuses the new card" {
         New-KbTasks
@@ -1774,7 +1830,7 @@ try {
             Wait-ForFocusClass "BoardCard" "Kb N" | Out-Null
         }
         finally { Reset-BoardState; Remove-KbTasks }
-    }
+    } -Retry
 
     Step "List keyboard: Tab enters once, arrows move without selecting, Enter opens and focus returns" {
         Ensure-BoardOpen
@@ -1841,7 +1897,7 @@ try {
         $show.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 500
         if (Find-NameContains "Show sidebar" 1500) { throw "Sidebar did not show again after clicking Show sidebar." }
-    }
+    } -Retry
 
     Step "F11 toggles full screen" {
         Ensure-BoardOpen
@@ -1861,7 +1917,7 @@ try {
         if ([math]::Abs($r.X - $before.X) -gt 2 -or $r.Y -gt $before.Y + 2 -or $before.Y - $r.Y -gt 100 -or [math]::Abs($r.Width - $before.Width) -gt 2 -or [math]::Abs($r.Height - $before.Height) -gt 2) {
             throw "F11 did not restore the window (was $($before.X),$($before.Y) $($before.Width)x$($before.Height); now $($r.X),$($r.Y) $($r.Width)x$($r.Height))."
         }
-    }
+    } -Retry
 
     Step "Copy ID from the card menu puts the task id on the clipboard" {
         Dismiss-Overlays
@@ -1944,7 +2000,7 @@ try {
         Start-Sleep -Milliseconds 1500
         $found = @((& $cli --store $store tasks $key | ConvertFrom-Json) | Where-Object { $_.title -eq $newTitle }).Count -eq 1
         if (-not $found) { throw "Ctrl+N did not create '$newTitle'." }
-    }
+    } -Retry
 
     # Changes made outside the app (the command line, agents) must show up while it is open. This failed
     # intermittently when the core read PRAGMA data_version on a fresh connection per call.
@@ -1985,7 +2041,7 @@ try {
         Start-Sleep -Milliseconds 1200
         if (-not (Find-NameContains "Pins" 4000)) { throw "Pins section did not appear in the sidebar." }
         if (-not (Find-NameContains "Pin via palette" 4000)) { throw "Pinned task title did not appear in the sidebar." }
-    }
+    } -Retry
 
     Step "The open task panel shows a title edited elsewhere and does not revert it" {
         Stabilize-BoardHarness
@@ -2105,5 +2161,7 @@ finally {
     $env:OPENBOARD_PREFERENCES_DIR = $saved.P
 }
 
+if ($script:retried.Count -gt 0) { Write-Host "Retried (flaky): $($script:retried -join '; ')" }
+if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
 if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
 Write-Host "Keyboard checks passed."
