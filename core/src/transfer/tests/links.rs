@@ -33,7 +33,7 @@ fn all_links_of(store: &ProjectStore) -> Vec<(LinkKind, String)> {
 fn export_round_trip_keeps_links_and_the_format_version() {
     let source = linked_store();
     let json = source.export_json().unwrap();
-    assert!(json.contains("\"version\": 13") && json.contains("\"links\""));
+    assert!(json.contains("\"version\": 14") && json.contains("\"links\""));
     let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
     target.import_json(json.clone(), ImportMode::Replace).unwrap();
     assert_eq!(all_links_of(&target), all_links_of(&source));

@@ -582,6 +582,10 @@ pub(crate) fn archive(conn: &Connection, line: &Line, archived: bool) -> Result<
             let saved = db::project(conn, &line.entity_id)?;
             db::write_project(conn, &Project { archived, ..saved })?;
         }
+        "module" => {
+            let saved = db::module(conn, &line.entity_id)?;
+            db::write_module(conn, &Module { archived, ..saved })?;
+        }
         other => return Err(CoreError::invalid(format!("A {other} can't be archived."))),
     }
     record(conn, line, "applied", Shown::text(field, "", ""), "")
@@ -853,6 +857,31 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    #[test]
+    fn module_archive_changes_sync_and_can_be_restored() {
+        let (source, copy) = (store(), store());
+        let project = source.create_project("Website".into()).unwrap();
+        let module = source.create_module(project.id.clone(), "Launch".into(), String::new()).unwrap();
+        sync(&source, &copy);
+
+        source.set_module_archived(module.id.clone(), true).unwrap();
+        sync(&source, &copy);
+        assert!(copy.modules(project.id.clone()).unwrap()[0].archived);
+        let archived: i64 = copy
+            .connection()
+            .query_row("SELECT seq FROM entity_change WHERE entity = 'module' AND field = 'archived'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+
+        source.set_module_archived(module.id, false).unwrap();
+        sync(&source, &copy);
+        assert!(!copy.modules(project.id.clone()).unwrap()[0].archived);
+
+        copy.restore_change(format!("e{archived}")).unwrap();
+        assert!(copy.modules(project.id).unwrap()[0].archived);
     }
 
     #[test]
