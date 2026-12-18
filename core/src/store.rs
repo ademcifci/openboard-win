@@ -538,6 +538,7 @@ impl ProjectStore {
             project_id,
             name,
             description: description.trim().to_string(),
+            archived: false,
         };
         db::upsert_module(&connection, &module)?;
         Ok(module)
@@ -546,11 +547,26 @@ impl ProjectStore {
     /// Saves a module's name and description.
     pub fn update_module(&self, module: Module) -> Result<Module, CoreError> {
         let name = required_text(&module.name, "Module name")?;
-        let connection = self.connection();
-        let updated =
-            Module { name, description: module.description.trim().to_string(), ..db::module(&connection, &module.id)? };
-        db::upsert_module(&connection, &updated)?;
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let updated = Module {
+            name,
+            description: module.description.trim().to_string(),
+            ..db::module(&transaction, &module.id)?
+        };
+        db::upsert_module(&transaction, &updated)?;
+        transaction.commit()?;
         Ok(updated)
+    }
+
+    /// Archives or unarchives the module without changing its task assignments or pins.
+    pub fn set_module_archived(&self, id: String, archived: bool) -> Result<Module, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let module = Module { archived, ..db::module(&transaction, &id)? };
+        db::upsert_module(&transaction, &module)?;
+        transaction.commit()?;
+        Ok(module)
     }
 
     /// Deletes the module; its tasks stay and leave the module.
@@ -1158,6 +1174,10 @@ impl ProjectStore {
 
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
+    }
+
+    pub fn import_external(&self, project_id: String, content: String) -> Result<i64, CoreError> {
+        crate::external_import::import_external(self, &project_id, &content)
     }
 }
 
@@ -2283,6 +2303,24 @@ mod tests {
     }
 
     #[test]
+    fn archiving_a_module_keeps_its_tasks_and_pin() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let module = store.create_module(project.id.clone(), "Launch".into(), String::new()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Ship".into(), true).unwrap();
+        store.update_task(TaskItem { module_id: Some(module.id.clone()), ..task }).unwrap();
+        let pin = store.pin_item(PinKind::Module, module.id.clone()).unwrap();
+
+        assert!(!module.archived);
+        assert!(store.set_module_archived(module.id.clone(), true).unwrap().archived);
+        let renamed = store.update_module(Module { name: "Release".into(), ..module.clone() }).unwrap();
+        assert!(renamed.archived);
+        assert!(!store.set_module_archived(module.id.clone(), false).unwrap().archived);
+        assert_eq!(store.tasks(project.id.clone()).unwrap()[0].module_id, Some(module.id));
+        assert_eq!(store.pins(project.id).unwrap(), vec![pin]);
+    }
+
+    #[test]
     fn cycles_need_a_name_and_ordered_dates() {
         let store = store();
         let project = store.create_project("Website".into()).unwrap();
@@ -3105,6 +3143,45 @@ mod tests {
         assert!(columns.iter().any(|name| name == "agent_claim"));
         let project = store.projects(false).unwrap().remove(0);
         assert!(store.tasks(project.id).unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_missing_skipped_added_columns_including_actor_gets_repaired() {
+        let dir = std::env::temp_dir().join(format!("openboard-ensure-cols-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite").to_string_lossy().into_owned();
+        {
+            let store = ProjectStore::open(path.clone()).unwrap();
+            store.create_project("Main".into()).unwrap();
+        }
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE task_change DROP COLUMN actor;
+                 ALTER TABLE task DROP COLUMN commit_id;
+                 ALTER TABLE task DROP COLUMN commit_date;
+                 ALTER TABLE project DROP COLUMN theme_grain;",
+            )
+            .unwrap();
+            // Start just before the repair, however many migrations come after it.
+            let same = |a: db::Migration, b: db::Migration| a as usize == b as usize;
+            let before = db::MIGRATIONS.iter().position(|m| same(*m, db::ensure_added_columns)).unwrap();
+            conn.pragma_update(None, "user_version", before as i64).unwrap();
+        }
+
+        let store = ProjectStore::open(path).unwrap();
+        let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, db::MIGRATIONS.len() as i64);
+
+        let project = store.projects(false).unwrap().remove(0);
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let task = store.create_task(todo.id, "Check actor".into(), false).unwrap();
+        let history = store.task_history(task.id).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].actor, "");
+
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

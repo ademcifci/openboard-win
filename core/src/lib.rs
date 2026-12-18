@@ -15,6 +15,7 @@ pub mod connector;
 mod db;
 mod discard;
 mod error;
+mod external_import;
 mod feed;
 // openboard-win: our C ABI replaces upstream's `pub mod ffi;` (see ffi_windows.rs)
 mod ffi_windows;

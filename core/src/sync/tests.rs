@@ -1128,7 +1128,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order,archived);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -1143,7 +1143,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (4, EXPECTED.to_string()),
+        (5, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1180,7 +1180,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 4);
+    assert_eq!(v["protocol"], 5);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1189,7 +1189,7 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
     let e = x::check_hello(br#"{"protocol":3,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(3), this one speaks 4"), "{e}");
+    assert!(e.contains("speaks sync protocol Some(3), this one speaks 5"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");

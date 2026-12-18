@@ -176,7 +176,7 @@ fn fields<T: Serialize>(row: &T) -> Result<Map<String, Value>, CoreError> {
 
 /// Records a row as written: `create` with the whole row when there was none `before`, otherwise
 /// one `set` per field that changed. Fields in `apart` are recorded another way (order, labels).
-/// Archiving and restoring are their own ops (`archived_at` on tasks, `archived` on projects).
+/// Archiving and restoring are their own ops (`archived_at` on tasks, `archived` on projects and modules).
 pub(crate) fn record_row<T: Serialize>(
     conn: &Connection,
     target: &Target,

@@ -939,6 +939,7 @@ pub unsafe extern "C" fn openboard_update_module(
                 description,
                 project_id: existing.project_id,
                 sort_order: existing.sort_order,
+                archived: existing.archived, // openboard-win: keep upstream archive flag
             })?;
             let context =
                 ProjectContextJson { labels: store.labels(project_id.clone())?, modules: store.modules(project_id)? };
