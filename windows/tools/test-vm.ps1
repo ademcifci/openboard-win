@@ -132,7 +132,7 @@ try {
         $code = Invoke-OnDesktop "-Test $test"
         Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
         $log = Join-Path $results "$test.log"
-        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP|RETRY|Retried)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
+        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP|RETRY|Retried|No step)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
         if ($code -eq 0) { Write-Host "PASS $test" } else { Write-Host "FAIL $test (exit $code)"; $failed += $test }
     }
 } finally {
