@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::Connection;
+// openboard-win: plain serde names in the derive below
 use serde::{Deserialize, Serialize};
 
 use crate::db;

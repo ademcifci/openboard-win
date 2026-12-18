@@ -188,6 +188,7 @@ pub struct OutsideLink {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct ItemLink {
     pub id: String,
+    // openboard-win: accept the old column name in older exports
     /// Files from before version 13 called this `source_id`.
     #[serde(alias = "source_id")]
     pub source_item: String,
@@ -368,6 +369,7 @@ pub struct TaskChange {
     pub seq: i64,
 }
 
+// openboard-win: our link views live in model/links.rs
 mod links;
 pub(crate) use links::normalized_reference;
 pub use links::{LinkDirection, LinkView};
@@ -389,6 +391,7 @@ pub struct NewProject {
 }
 
 impl NewProject {
+    // openboard-win: `pub(crate)` to `pub`, for the Windows app
     pub fn named(name: String) -> Self {
         NewProject {
             name,
