@@ -68,10 +68,10 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
     )?;
     // openboard-win: our sync triggers step aside around the migrations; link column rename for older stores
-    crate::sync::before_migrations(conn, MIGRATIONS.len())?;
+    crate::hooks::before_migrations(conn, MIGRATIONS.len())?;
     rename_item_link_source(conn)?;
     let migrated = migrate(conn, MIGRATIONS);
-    crate::sync::after_migrations(conn)?;
+    crate::hooks::after_migrations(conn)?;
     migrated?;
     feed::prepare_session(conn)
 }

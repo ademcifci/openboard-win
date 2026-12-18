@@ -20,6 +20,8 @@ mod feed;
 // openboard-win: our C ABI replaces upstream's `pub mod ffi;` (see ffi_windows.rs)
 mod ffi_windows;
 mod git;
+// openboard-win: extension points for our sync (docs/SYNC-PLUGIN-PLAN.md)
+pub mod hooks;
 mod model;
 // openboard-win: our modules: platform paths, data from the previous app name, built-in sync
 pub mod paths;

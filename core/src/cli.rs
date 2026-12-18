@@ -21,11 +21,13 @@ pub fn run(mut args: Vec<String>) -> i32 {
         .unwrap_or_else(default_store);
 
     // openboard-win: our `sync`, `serve` and `backup` subcommands
-    if args.first().map(String::as_str) == Some("sync") {
-        return sync(&store_path, args.split_off(1));
-    }
-    if args.first().map(String::as_str) == Some("serve") {
-        return serve(&store_path, args.split_off(1));
+    let built_in: Option<crate::hooks::Command> = match args.first().map(String::as_str) {
+        Some("sync") => Some(sync),
+        Some("serve") => Some(serve),
+        _ => None,
+    };
+    if let Some(run) = args.first().and_then(|name| crate::hooks::command(name)).or(built_in) {
+        return run(&store_path, args.split_off(1));
     }
     if args.first().map(String::as_str) == Some("backup") {
         return match args.as_slice() {
