@@ -93,7 +93,8 @@ function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)))
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        $hit = $null
+        try { $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond) } catch { } # a UIA COM error mid-rebuild: keep polling
         if ($hit) { return $hit }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
@@ -176,7 +177,8 @@ function Find-Text([string] $name, [int] $timeoutMs = 4000) {
     $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        $hit = $null
+        try { $hit = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond) } catch { } # a UIA COM error mid-rebuild: keep polling
         if ($hit) { return $hit }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
@@ -403,8 +405,14 @@ function Focus-BoardSurface() {
     # Lane headers keep the selected task; clicking the lanes host itself clears selection.
     # Lane names also name other (zero-size) elements now, so take the first one that is on screen.
     $lane = $null
-    $laneEnd = [DateTime]::Now.AddMilliseconds(3000)
+    $laneStart = [DateTime]::Now
+    $laneEnd = $laneStart.AddMilliseconds(8000)
+    $recovered = $false
     do {
+        if (-not $recovered -and ([DateTime]::Now - $laneStart).TotalMilliseconds -gt 4000) {
+            $recovered = $true # halfway: a stray task panel or a left board is the usual cause
+            try { Dismiss-TaskPanel; Ensure-BoardOpen } catch { }
+        }
         foreach ($n in "To Do", "In Progress", "Backlog") {
             $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $n)
             foreach ($hit in (Find-AllSafe $cond)) {
@@ -429,7 +437,9 @@ function Focus-BoardSurface() {
                 return
             }
         }
-        throw "Lane header not found to focus the board."
+        $hasList = [bool](Find-NameContains "Board list" 300)
+        $hasPanel = [bool](Find-NameContains "Close task panel" 300)
+        throw "Lane header not found to focus the board ($(Get-ForegroundInfo); Board list present: $hasList; task panel present: $hasPanel)."
     }
     $r = $lane.Current.BoundingRectangle
     if ($r.Width -le 1 -or [double]::IsNaN($r.X)) { throw "Lane header has no visible bounds." }
@@ -649,10 +659,12 @@ function Find-ToolbarButton([string] $name, [int] $timeoutMs = 4000) {
         (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty, $true)))
     $end = [DateTime]::Now.AddMilliseconds($timeoutMs)
     do {
-        foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
-            $n = $b.Current.Name
-            if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
-        }
+        try {
+            foreach ($b in $script:main.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
+                $n = $b.Current.Name
+                if ($n -eq $name -or $n.StartsWith("${name}:") -or $n.StartsWith("$name (")) { return $b }
+            }
+        } catch { } # a UIA COM error mid-rebuild: keep polling
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::Now -lt $end)
     return $null
