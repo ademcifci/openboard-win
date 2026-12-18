@@ -1148,6 +1148,42 @@ fn synced_schema_is_pinned_to_the_protocol() {
     );
 }
 
+/// Tables that stay on each device, with why.
+const NOT_SYNCED: [(&str, &str); 7] = [
+    ("change_feed", "upstream's own sync feed (S3 Sync, connectors); per device by design"),
+    ("device", "upstream's feed device registry; per device"),
+    ("field_clock", "upstream's per-field clocks for its feed; per device"),
+    ("connector_state", "a connector's cursors on this device"),
+    ("project_repository", "a folder path on this PC"),
+    // Open questions, not decisions: both are content a second PC would want. Syncing either is a PROTOCOL bump.
+    (
+        "entity_change",
+        "OPEN: History of modules and other non-task items (module archiving); task History syncs as task_change",
+    ),
+    ("outside_link", "OPEN: a task's link to an outside issue (connector imports); a second PC would import it again"),
+];
+
+#[test]
+fn every_table_is_synced_or_says_why_not() {
+    let p = pair();
+    let c = p.a.connection();
+    let mut statement = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
+        .unwrap();
+    let found: Vec<String> = statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    let unknown: Vec<&String> = found
+        .iter()
+        .filter(|t| {
+            !TABLES.contains(&t.as_str()) && !t.starts_with("obsync_") && !NOT_SYNCED.iter().any(|(n, _)| n == t)
+        })
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "A table is neither synced nor listed as local: {unknown:?}. Add it to TABLES in core/src/sync/mod.rs \
+         (parents first) and bump PROTOCOL in core/src/sync/exchange.rs, or add it to NOT_SYNCED with a reason."
+    );
+}
+
 // MARK: exchange (the conversation without a network)
 
 /// One whole session between two stores, each side's frames handed straight to the other.
