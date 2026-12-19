@@ -1146,7 +1146,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
         (5, EXPECTED.to_string()),
-        "The synced tables or columns changed. Bump PROTOCOL in core/src/sync/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
+        "The synced tables or columns changed. Bump PROTOCOL in plugins/sync/src/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
 
@@ -1181,8 +1181,8 @@ fn every_table_is_synced_or_says_why_not() {
         .collect();
     assert!(
         unknown.is_empty(),
-        "A table is neither synced nor listed as local: {unknown:?}. Add it to TABLES in core/src/sync/mod.rs \
-         (parents first) and bump PROTOCOL in core/src/sync/exchange.rs, or add it to NOT_SYNCED with a reason."
+        "A table is neither synced nor listed as local: {unknown:?}. Add it to TABLES in plugins/sync/src/lib.rs \
+         (parents first) and bump PROTOCOL in plugins/sync/src/exchange.rs, or add it to NOT_SYNCED with a reason."
     );
 }
 

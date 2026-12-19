@@ -7,7 +7,7 @@ import { chromium, firefox } from "playwright";
 
 const dir = await mkdtemp(join(tmpdir(), "openboard-web-ui-"));
 const port = 18789;
-const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../full/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
 const server = spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: "a sufficiently long setup secret" }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
 server.stderr.on("data", (data) => { errors += data; });

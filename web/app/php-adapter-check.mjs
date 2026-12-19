@@ -10,7 +10,7 @@ const webroot = join(temp, "public");
 const privateDir = join(temp, "private");
 await mkdir(webroot); await mkdir(privateDir);
 await writeFile(join(webroot, "index.html"), "OpenBoard test");
-const binary = resolve(`../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const binary = resolve(`../../full/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
 const router = resolve("../shared-hosting/dev-router.php");
 const secret = "temporary adapter test secret";
 let server;

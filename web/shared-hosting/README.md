@@ -14,7 +14,7 @@ server's PHP environment and limits, and test recovery from a backup.
 - PHP 8.1 or newer with `proc_open` enabled. The supplied host check also needs the PHP SQLite3 extension to test
   cross-process file locking; a missing extension means that check is unverified, not that the Rust binary needs it.
 - A native OpenBoard executable for the host OS and architecture, built with `cargo build --release --features
-  sync-http`, and permission for PHP to execute it. The executable and database directory must be outside the web
+  sync-http` in `full/`, and permission for PHP to execute it. The executable and database directory must be outside the web
   root. The database directory must be writable by the PHP account and, on Unix, not accessible to group or others
   (for example, mode `0700`). The database and its backups must remain on one host; do not use shared/network storage.
 - PHP temporary files must be outside the web root and private to the PHP account: request and response files contain
@@ -59,7 +59,7 @@ manually syncs for targeted checks.
 Set `OPENBOARD_TEST_BROWSER` to `chrome`, `msedge` or `firefox`.
 
 For the slower 5,000-task local test, build the normal debug server and `cargo build --release --features sync-http
---example php_scale_check` in `core/`, then run `npm run php-scale-check`. A Windows local run completed in 183
+--example php_scale_check` in `plugins/sync/`, then run `npm run php-scale-check`. A Windows local run completed in 183
 requests, sending 331.4 MB and receiving 71.1 MB over 168 seconds. That high first-sync traffic is a known limitation;
 it does not establish that a provider's process, time, bandwidth or storage limits will allow the same workload.
 
@@ -83,7 +83,7 @@ only if the host maps the directory to its URL oddly (for example behind an `Ali
 ## Deploy to a Linux shared host (cPanel)
 
 You need the built app (`npm run wasm` and `npm run build` in `web\app`) and a Linux x86_64 `openboard` at `web\dist-linux\openboard`
-(`build-linux.ps1` makes it with Docker on this PC, or build it on any Linux machine with `cargo build --release --features sync-http --target x86_64-unknown-linux-musl`). Then:
+(`build-linux.ps1` makes it with Docker on this PC, or build it on any Linux machine with `cargo build --release --features sync-http --target x86_64-unknown-linux-musl` in `full/`). Then:
 
 ```powershell
 web\shared-hosting\prepare-host-files.ps1 -PrivateDir /home/me/openboard-private

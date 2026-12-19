@@ -10,7 +10,9 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-openboard-core = { path = "../../core", features = ["sync-http"] }
+openboard-core = { path = "../../core" }
+# Our sync, outside the core crate (docs/SYNC-PLUGIN-PLAN.md): the HTTP binding only, no network code of its own.
+openboard-sync = { path = "../../plugins/sync", features = ["sync-http"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }

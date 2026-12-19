@@ -14,7 +14,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
+          workspaces: |
+            core
+            plugins/sync
+            full
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
@@ -27,13 +30,16 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
         working-directory: core
-      - name: Rust library and CLI
-        run: cargo build --locked --release --lib --bin openboard
-        working-directory: core
+      - name: Sync plugin tests
+        run: cargo test --locked
+        working-directory: plugins/sync
+      - name: Rust library and CLI (core with the sync plugin)
+        run: cargo build --locked --release --lib --bin openboard --features sync-net,sync-http-client
+        working-directory: full
       - name: Copy DLL for WinUI
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path windows/runtimes/win-x64/native | Out-Null
-          Copy-Item core/target/release/openboard_core.dll windows/runtimes/win-x64/native/
+          Copy-Item full/target/release/openboard_full.dll windows/runtimes/win-x64/native/openboard_core.dll
       - name: Build WinUI solution
         run: dotnet build windows/OpenBoard.sln -c Release -p:Platform=x64

@@ -25,11 +25,11 @@ if (-not $SkipBuild) {
     $env:PATH = 'C:\Program Files\LLVM\bin;' + $env:PATH
     Run (Join-Path $repo 'web\app') 'npm.cmd' @('run', 'wasm')
     Run (Join-Path $repo 'web\app') 'npm.cmd' @('run', 'build')
-    Run (Join-Path $repo 'core') 'cargo' @('build', '--release', '--features', 'sync-http')
+    Run (Join-Path $repo 'full') 'cargo' @('build', '--release', '--features', 'sync-http')
 }
 
 $dist = Join-Path $repo 'web\app\dist'
-$exe = Join-Path $repo 'core\target\release\openboard.exe'
+$exe = Join-Path $repo 'full\target\release\openboard.exe'
 foreach ($p in $dist, $exe) { if (-not (Test-Path $p)) { throw "Missing $p (run without -SkipBuild)" } }
 
 # /MIR only touches PublicDir; sync.php and .htaccess are copied after it so they always survive.

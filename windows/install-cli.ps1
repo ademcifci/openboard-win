@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent
-$core = Join-Path $repo "core"
+$core = Join-Path $repo "full"
 $defaultExe = Join-Path $core "target\release\openboard.exe"
 
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {

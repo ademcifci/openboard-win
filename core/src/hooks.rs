@@ -44,6 +44,7 @@ pub fn register_command(name: &'static str, run: Command) {
     commands.push((name, run));
 }
 
+#[allow(dead_code)] // the command line is not built for wasm
 pub(crate) fn command(name: &str) -> Option<Command> {
     let commands = COMMANDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     commands.iter().find(|(known, _)| *known == name).map(|(_, run)| *run)

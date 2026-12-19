@@ -18,19 +18,19 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
+          workspaces: plugins/sync
       - name: Tests with sync-http
         run: cargo test --locked --features sync-http
-        working-directory: core
+        working-directory: plugins/sync
       - name: Tests with sync-net and sync-http
         run: cargo test --locked --features "sync-net sync-http"
-        working-directory: core
+        working-directory: plugins/sync
       - name: Tests with sync-net
         run: cargo test --locked --features sync-net
-        working-directory: core
+        working-directory: plugins/sync
       - name: Tests with sync-http-client (implies sync-net and sync-http)
         run: cargo test --locked --features sync-http-client
-        working-directory: core
+        working-directory: plugins/sync
 
   msrv:
     runs-on: ubuntu-latest
@@ -40,19 +40,22 @@ jobs:
         run: rustup toolchain install 1.91 --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
-      - name: Check, default features
+          workspaces: plugins/sync
+      - name: Check core
         run: cargo +1.91 check --locked
         working-directory: core
+      - name: Check, default features
+        run: cargo +1.91 check --locked
+        working-directory: plugins/sync
       - name: Check, sync-http
         run: cargo +1.91 check --locked --features sync-http
-        working-directory: core
+        working-directory: plugins/sync
       - name: Check, sync-net
         run: cargo +1.91 check --locked --features sync-net
-        working-directory: core
+        working-directory: plugins/sync
       - name: Check, sync-http-client
         run: cargo +1.91 check --locked --features sync-http-client
-        working-directory: core
+        working-directory: plugins/sync
 
   wasm:
     runs-on: ubuntu-latest # has clang, which sqlite-wasm-rs needs to compile SQLite

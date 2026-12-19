@@ -14,6 +14,10 @@ try {
     $ErrorActionPreference = "Continue"
     & cargo test
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # Our sync lives in plugins\sync; its tests include the ones that need the core's migrations.
+    Set-Location (Join-Path $repo "plugins\sync")
+    & cargo test
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & cargo test --features sync-net
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {

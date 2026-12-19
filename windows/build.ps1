@@ -1,4 +1,4 @@
-﻿# Builds the Rust core DLL and the WinUI app.
+﻿# Builds the Rust core DLL (core + our sync plugin, in full\) and the WinUI app.
 # Usage: .\build.ps1            Release build (x64)
 #        .\build.ps1 -Debug     Debug Rust + Debug .NET
 #        .\build.ps1 -Run       build, then launch the app
@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 $repo = Split-Path $here -Parent
-$core = Join-Path $repo "core"
+$core = Join-Path $repo "full"
 $env:CARGO_TARGET_DIR = Join-Path $core "target"
 $arm = $Arch -eq "arm64"
 $rid = if ($arm) { "win-arm64" } else { "win-x64" }
@@ -47,8 +47,9 @@ try {
     Pop-Location
 }
 
+# The package builds openboard_full.dll (a library named openboard_core would collide with the core crate's own output).
 $dllName = "openboard_core.dll"
-$dllSource = Join-Path $rustOutDir $dllName
+$dllSource = Join-Path $rustOutDir "openboard_full.dll"
 if (-not (Test-Path $dllSource)) {
     throw "Missing $dllSource — cargo build did not produce the DLL."
 }
@@ -56,6 +57,20 @@ if (-not (Test-Path $dllSource)) {
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 Copy-Item -Force $dllSource (Join-Path $runtimeDir $dllName)
 Write-Host "Copied $dllName to $runtimeDir"
+
+# A C function in a plugin crate reaches the DLL only if full\src\lib.rs refers to the crate; without it the build still
+# succeeds and the app fails at run time. Load the DLL and look the exports up (x64 build on an x64 PC only).
+if (-not $arm) {
+    Add-Type -Namespace OpenBoardBuild -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr LoadLibrary(string path);
+[System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Ansi)] public static extern System.IntPtr GetProcAddress(System.IntPtr module, string name);
+'@
+    $module = [OpenBoardBuild.Native]::LoadLibrary((Join-Path $runtimeDir $dllName))
+    if ($module -eq [System.IntPtr]::Zero) { throw "Could not load $dllName from $runtimeDir." }
+    foreach ($export in "openboard_projects_json", "openboard_string_free", "openboard_sync_status", "openboard_sync_server_claim") {
+        if ([OpenBoardBuild.Native]::GetProcAddress($module, $export) -eq [System.IntPtr]::Zero) { throw "$dllName does not export $export." }
+    }
+}
 
 Write-Host ".NET ($dotnetConfig, $platform)"
 # Ship framework-dependent builds even if a local Visual Studio publish profile (ignored by git, selected by the csproj) says SelfContained.
