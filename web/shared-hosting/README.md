@@ -105,3 +105,11 @@ next to the binary, so it never sits in the web root. Re-running keeps the secre
 - **The setup secret can go once the server is claimed.** Delete `setup-secret` in the private folder; the server keeps working and nobody can
   claim it (without a secret, `/v1/claim` is refused). To set up again, put a 20+ character secret back.
 - **Data is not encrypted on the host.** The store is a plain SQLite file in the private folder; protect the account and encrypt backups.
+
+## Real Apache check (two VMs)
+
+`web/app/two-vm-apache-check.ps1` runs this adapter on a real Apache 2.4 and PHP 8.2 (copied from a local XAMPP) in one Hyper-V VM and
+uses it from a second: `host-check.php`, the `.htaccess` rewrite and headers, HTTPS with a throwaway certificate, the web app claiming the
+server and syncing from headless Edge, and the CLI client syncing over loopback HTTP. It passed on 2026-12-19 with 0.9.7 on Windows
+(Apache Lounge 2.4.58, PHP 8.2.12). Not covered: a Linux host, FastCGI, suEXEC, and a public certificate (the CLI client trusts only public CAs, so
+it cannot use the self-signed HTTPS port). `host-check.php` reports `ready: false` on Windows until the ACLs are checked by hand; that is expected.
