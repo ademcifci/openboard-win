@@ -83,7 +83,7 @@ only if the host maps the directory to its URL oddly (for example behind an `Ali
 ## Deploy to a Linux shared host (cPanel)
 
 You need the built app (`npm run wasm` and `npm run build` in `web\app`) and a Linux x86_64 `openboard` at `web\dist-linux\openboard`
-(`build-linux.ps1` makes it with Docker on this PC, or build it on any Linux machine with `cargo build --release --features sync-http --target x86_64-unknown-linux-musl` in `full/`). Then:
+(`build-linux.ps1` makes it with Docker on this PC, or build it on any Linux machine with `cargo build --release --features sync-http --bin openboard --target x86_64-unknown-linux-musl` in `full/`). Then:
 
 ```powershell
 web\shared-hosting\prepare-host-files.ps1 -PrivateDir /home/me/openboard-private
