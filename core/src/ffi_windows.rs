@@ -1031,6 +1031,82 @@ pub unsafe extern "C" fn openboard_task_history_json(path: *const c_char, task_i
     }))
 }
 
+/// The local Git repository folder linked to a project on this PC, as a JSON string, or `null`.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_project_repository_json(path: *const c_char, project_id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store2(path, project_id, |store, project_id| json_string(&store.project_repository(project_id)?))
+    }))
+}
+
+/// Links a project to a local Git repository (any folder inside it; the root is stored), or unlinks it when
+/// `repository` is null or empty. Returns the stored root as a JSON string, or `null`.
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `repository` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_set_project_repository(
+    path: *const c_char,
+    project_id: *const c_char,
+    repository: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let id = string_from_raw(project_id).map_err(|_| CoreError::invalid("invalid project"))?;
+            store.set_project_repository(id.clone(), nullable(repository)?)?;
+            json_string(&store.project_repository(id)?)
+        })
+    }))
+}
+
+/// Links a task to a Git commit (a short or full ID, resolved in the project's repository), or unlinks it when
+/// `commit` is null or empty. Returns the task.
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `commit` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_set_task_commit(
+    path: *const c_char,
+    task_id: *const c_char,
+    commit: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let id = string_from_raw(task_id).map_err(|_| CoreError::invalid("invalid task"))?;
+            let task = store.task(id.clone())?.ok_or_else(|| CoreError::not_found(&id))?;
+            let commit_id = nullable(commit)?.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+            let commit_date = if commit_id.is_some() { task.commit_date.clone() } else { None };
+            json_string(&store.update_task(TaskItem { commit_id, commit_date, ..task })?)
+        })
+    }))
+}
+
+/// What a commit changed (`git show --stat`) and its GitHub address when the remote is GitHub:
+/// `{"id","repository","text","github_url"}`.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_commit_details_json(
+    path: *const c_char,
+    project_id: *const c_char,
+    commit: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let project = string_from_raw(project_id).map_err(|_| CoreError::invalid("invalid project"))?;
+            let commit = string_from_raw(commit).map_err(|_| CoreError::invalid("invalid commit"))?;
+            let d = store.commit_details(project, commit)?;
+            json_string(&serde_json::json!({
+                "id": d.id, "repository": d.repository, "text": d.text, "github_url": d.github_url
+            }))
+        })
+    }))
+}
+
 /// A task's links to items outside OpenBoard (made by connectors), oldest first.
 ///
 /// # Safety
@@ -1802,6 +1878,46 @@ mod tests {
         let released = call(unsafe { openboard_release_task(path.as_ptr(), id.as_ptr(), null, null) });
         assert_eq!((released["agent"].as_str(), released["agent_session"].as_str()), (Some("claude"), Some("idle")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn repository_and_commit_link_through_the_c_interface() {
+        let (repo, full) = crate::git::test_repository();
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("Git".to_string()).unwrap();
+        let lane_id = store.lanes(project.id.clone()).unwrap()[0].id.clone();
+        let task = store.create_task(lane_id, "Ship".to_string(), true).unwrap();
+        drop(store);
+        let text = |raw: *mut c_char| {
+            let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+            unsafe { openboard_string_free(raw) };
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        let (project_c, task_c) = (CString::new(project.id).unwrap(), CString::new(task.id).unwrap());
+        let short = CString::new(&full[..7]).unwrap();
+
+        // No repository yet: linking a commit explains what to do first.
+        assert_eq!(text(unsafe { openboard_project_repository_json(path.as_ptr(), project_c.as_ptr()) }), serde_json::Value::Null);
+        let refused = text(unsafe { openboard_set_task_commit(path.as_ptr(), task_c.as_ptr(), short.as_ptr()) });
+        assert!(refused["error"].as_str().unwrap().contains("Project Settings"), "{refused}");
+
+        let repo_c = CString::new(repo.clone()).unwrap();
+        let stored = text(unsafe { openboard_set_project_repository(path.as_ptr(), project_c.as_ptr(), repo_c.as_ptr()) });
+        assert!(stored.is_string());
+        let linked = text(unsafe { openboard_set_task_commit(path.as_ptr(), task_c.as_ptr(), short.as_ptr()) });
+        assert_eq!(linked["commit_id"], full.as_str());
+        assert_eq!(linked["commit_date"], "2026-12-06T12:34:56+05:30");
+        let details = text(unsafe { openboard_commit_details_json(path.as_ptr(), project_c.as_ptr(), short.as_ptr()) });
+        assert!(details["text"].as_str().unwrap().contains("Fixture"), "{details}");
+
+        let null = std::ptr::null();
+        let unlinked = text(unsafe { openboard_set_task_commit(path.as_ptr(), task_c.as_ptr(), null) });
+        assert!(unlinked["commit_id"].is_null() && unlinked["commit_date"].is_null(), "{unlinked}");
+        let relinked = text(unsafe { openboard_set_project_repository(path.as_ptr(), project_c.as_ptr(), null) });
+        assert!(relinked.is_null());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     #[test]

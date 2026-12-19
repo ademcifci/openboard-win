@@ -12,6 +12,7 @@ public sealed class ProjectSettingsDialog : ContentDialog
   private readonly TextBox _keyBox;
   private readonly TextBox _iconBox;
   private readonly TextBox _notesBox;
+  private readonly TextBox _repoBox;
 
   public ProjectSummary? SavedProject { get; private set; }
 
@@ -46,6 +47,21 @@ public sealed class ProjectSettingsDialog : ContentDialog
     };
     DialogChrome.StyleField(_notesBox);
     pickIcon.Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"];
+    _repoBox = new TextBox { Header = "Git repository folder", PlaceholderText = @"C:\code\my-project" };
+    DialogChrome.StyleField(_repoBox);
+    string? repoBefore = null;
+    try { repoBefore = StoreClient.LoadProjectRepository(storePath, project.Id); } catch { /* shown when saving */ }
+    _repoBox.Text = repoBefore ?? string.Empty;
+    var browse = new Button { Content = "Browse…", HorizontalAlignment = HorizontalAlignment.Left };
+    browse.Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"];
+    browse.Click += async (_, _) =>
+    {
+      if (App.MainWindowInstance is not { } window) return;
+      var picker = new Windows.Storage.Pickers.FolderPicker();
+      picker.FileTypeFilter.Add("*");
+      WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle.Get(window));
+      if (await picker.PickSingleFolderAsync() is { } folder) _repoBox.Text = folder.Path;
+    };
     var saveError = new InfoBar { Severity = InfoBarSeverity.Error, IsOpen = false, IsClosable = true };
 
     var body = new StackPanel
@@ -58,6 +74,9 @@ public sealed class ProjectSettingsDialog : ContentDialog
         DialogChrome.EnsureLabeled(_iconBox),
         pickIcon,
         DialogChrome.EnsureLabeled(_notesBox),
+        DialogChrome.EnsureLabeled(_repoBox),
+        browse,
+        DialogChrome.Hint("Lets tasks link to Git commits. This folder is stored on this PC only and is not synced or exported."),
         saveError,
         DialogChrome.Hint("Tasks show as KEY-12. Use Theme… in the sidebar for colors and grain."),
       },
@@ -78,6 +97,13 @@ public sealed class ProjectSettingsDialog : ContentDialog
           Icon = _iconBox.Text.Trim(),
           Notes = _notesBox.Text,
         };
+        var repo = _repoBox.Text.Trim();
+        if (repo != (repoBefore ?? string.Empty))
+        {
+          await Task.Run(() => StoreClient.SetProjectRepository(_storePath, project.Id, repo)); // checks it is a Git repository
+          repoBefore = repo;
+        }
+
         var projects = await Task.Run(() => StoreClient.UpdateProject(_storePath, request));
         SavedProject = projects.FirstOrDefault(item => item.Id == project.Id);
         if (SavedProject is null)

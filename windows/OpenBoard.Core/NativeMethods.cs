@@ -72,6 +72,18 @@ internal static class NativeMethods
     public static extern nint openboard_outside_links_json(nint pathUtf8, nint taskIdUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_project_repository_json(nint pathUtf8, nint projectIdUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_set_project_repository(nint pathUtf8, nint projectIdUtf8, nint repositoryUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_set_task_commit(nint pathUtf8, nint taskIdUtf8, nint commitUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_commit_details_json(nint pathUtf8, nint projectIdUtf8, nint commitUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_delete_task(nint pathUtf8, nint projectIdUtf8, nint taskIdUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

@@ -624,6 +624,52 @@ public static class StoreClient
         ThrowIfError(WithOne("t" + seq, changeUtf8 =>
             Invoke(storePath, path => NativeMethods.openboard_restore_change(path, changeUtf8))));
 
+    /// <summary>The local Git folder linked to the project on this PC, or null. It is per machine and never synced.</summary>
+    public static string? LoadProjectRepository(string storePath, string projectId) =>
+        WithOne(projectId, projectUtf8 =>
+            ParseText(InvokeRead(storePath, path => NativeMethods.openboard_project_repository_json(path, projectUtf8))));
+
+    /// <summary>Links the project to a Git repository (any folder inside it), or unlinks it for null or empty. Returns the stored root.</summary>
+    public static string? SetProjectRepository(string storePath, string projectId, string? repository) =>
+        WithOne(projectId, projectUtf8 => WithOptional(repository, repoUtf8 =>
+            ParseText(Invoke(storePath, path => NativeMethods.openboard_set_project_repository(path, projectUtf8, repoUtf8)))));
+
+    /// <summary>Links the task to a commit of the project's repository (a short or full ID), or unlinks it for null or empty. Returns the task.</summary>
+    public static TaskSummary SetTaskCommit(string storePath, string taskId, string? commit) =>
+        WithOne(taskId, taskUtf8 => WithOptional(commit, commitUtf8 =>
+        {
+            var json = Invoke(storePath, path => NativeMethods.openboard_set_task_commit(path, taskUtf8, commitUtf8));
+            ThrowIfError(json);
+            return JsonSerializer.Deserialize(json, StoreJsonContext.Default.TaskSummary)
+                ?? throw new InvalidOperationException("The task could not be read.");
+        }));
+
+    /// <summary>The commit's change summary from Git (runs git: call off the UI thread).</summary>
+    public static CommitDetails LoadCommitDetails(string storePath, string projectId, string commit) =>
+        WithOne(projectId, projectUtf8 => WithOne(commit, commitUtf8 =>
+        {
+            var json = InvokeRead(storePath, path => NativeMethods.openboard_commit_details_json(path, projectUtf8, commitUtf8));
+            ThrowIfError(json);
+            return JsonSerializer.Deserialize(json, StoreJsonContext.Default.CommitDetails)
+                ?? throw new InvalidOperationException("The commit could not be read.");
+        }));
+
+    private static string? ParseText(string json)
+    {
+        ThrowIfError(json);
+        return JsonSerializer.Deserialize(json, StoreJsonContext.Default.String);
+    }
+
+    private static T WithOptional<T>(string? text, Func<nint, T> run)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return run(0);
+        }
+
+        return WithOne(text, run);
+    }
+
     /// <summary>The task's links to items in other tools (connectors make them), oldest first.</summary>
     public static IReadOnlyList<OutsideLink> LoadOutsideLinks(string storePath, string taskId) =>
         WithOne(taskId, taskIdUtf8 =>

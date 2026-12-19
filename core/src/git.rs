@@ -16,6 +16,9 @@ fn run(path: &str, args: &[&str]) -> Result<String, CoreError> {
             command.env_remove(key);
         }
     }
+    // openboard-win: a GUI app must not flash a console window for every git call.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let output = command
         .args(["--no-pager", "--no-replace-objects", "-c", "log.showSignature=false", "-C", path])
         .args(args)
