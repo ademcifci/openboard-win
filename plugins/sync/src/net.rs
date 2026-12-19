@@ -12,6 +12,8 @@
 //! only by mDNS on the local network with no relay.
 
 use std::collections::{BTreeMap, HashSet};
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -28,7 +30,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::exchange::{self, Head, parse};
 use super::{NET_SQL, enabled, own_device};
-use crate::{CoreError, ProjectStore};
+use openboard_core::{CoreError, ProjectStore};
 
 pub const SYNC_ALPN: &[u8] = b"openboard/sync/1";
 pub const PAIR_ALPN: &[u8] = b"openboard/pair/1";
@@ -48,7 +50,7 @@ const POLL: Duration = Duration::from_secs(2);
 const FULL_ROUND: Duration = Duration::from_secs(60);
 
 pub(crate) fn net(e: impl Display) -> CoreError {
-    CoreError::invalid(e.to_string())
+    crate::invalid(e.to_string())
 }
 
 pub(crate) fn unix() -> u64 {

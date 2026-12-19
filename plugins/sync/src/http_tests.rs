@@ -1,8 +1,10 @@
 use serde_json::{Value, json};
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 
 use super::http::{Request, check_code, client_sync_with, handle, handle_with, run_one, set_setup_secret, totp};
 use super::tests::{Cleanup, dump, fresh_path, open, peer, tick};
-use crate::ProjectStore;
+use openboard_core::ProjectStore;
 use std::sync::Arc;
 
 const SECRET: &str = "correct horse battery staple";
@@ -350,7 +352,7 @@ fn a_retry_after_a_lost_reply_changes_nothing() {
         &ta,
         |req| {
             handle_with(&s, NOW, &req, 1000); // the server took it, the reply never came back
-            Err(crate::CoreError::invalid("The connection dropped."))
+            Err(crate::invalid("The connection dropped."))
         },
         1000,
     );
@@ -428,7 +430,7 @@ fn large_notes_fit_under_the_http_request_limit() {
     let note = "x".repeat(256 * 1024);
     for n in 0..55 {
         let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
-        client.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+        client.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();
     }
     let initial = super::changes::changes_page(&client.connection(), &server.sync_vector().unwrap(), 1000).unwrap().0;
     assert!(initial.len() > 8 * 1024 * 1024, "the test must exercise page reduction");
@@ -449,7 +451,7 @@ fn large_notes_fit_under_the_http_response_limit() {
     let note = "x".repeat(256 * 1024);
     for n in 0..55 {
         let task = server.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
-        server.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+        server.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();
     }
     let initial = super::changes::changes_page(&server.connection(), &client.sync_vector().unwrap(), 1000).unwrap().0;
     assert!(initial.len() > 8 * 1024 * 1024, "the test must exercise response page reduction");
@@ -483,7 +485,7 @@ fn an_existing_large_store_backfill_can_be_paged_without_restamping() {
     let note = "x".repeat(256 * 1024);
     for n in 0..55 {
         let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
-        client.update_task(crate::TaskItem { notes: note.clone(), ..task }).unwrap();
+        client.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();
     }
     client.sync_enable("backfill".into()).unwrap();
     let (server, _server_files) = server();

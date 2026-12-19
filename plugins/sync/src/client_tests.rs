@@ -2,6 +2,8 @@
 //! The credential store entries use a service name of their own, so a real OpenBoard identity is never touched.
 
 use std::io::{BufRead, BufReader, Read, Write};
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +13,7 @@ use super::client::{self, configured, devices, forget, login, remove, rotate, se
 use super::http::{Request, handle, set_setup_secret, totp};
 use super::net::{forget_key, unix};
 use super::tests::{Cleanup, dump, peer, tick};
-use crate::ProjectStore;
+use openboard_core::ProjectStore;
 
 pub(super) const SERVICE: &str = "OpenBoard sync (client unit test)";
 pub(super) const SECRET: &str = "correct horse battery staple";

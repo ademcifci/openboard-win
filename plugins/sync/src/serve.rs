@@ -1,6 +1,8 @@
 //! Native HTTP transport for the shared sync handler.
 
 use std::collections::HashMap;
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,7 +19,7 @@ use axum::response::IntoResponse;
 use axum::routing::{any, get, post};
 
 use super::http::{self, Request};
-use crate::{CoreError, ProjectStore};
+use openboard_core::{CoreError, ProjectStore};
 
 const MAX_BODY: usize = 8 << 20;
 const DEFAULT_BIND: &str = "127.0.0.1:8787";
@@ -270,16 +272,16 @@ fn router(store: Arc<ProjectStore>, web_root: Option<PathBuf>) -> Router {
 async fn run(store: Arc<ProjectStore>, bind: SocketAddr, web_root: Option<PathBuf>) -> Result<(), CoreError> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
-        .map_err(|e| CoreError::invalid(format!("Could not listen on {bind}: {e}")))?;
+        .map_err(|e| crate::invalid(format!("Could not listen on {bind}: {e}")))?;
     let address =
-        listener.local_addr().map_err(|e| CoreError::invalid(format!("Could not read the listening address: {e}")))?;
+        listener.local_addr().map_err(|e| crate::invalid(format!("Could not read the listening address: {e}")))?;
     eprintln!("openboard: sync server listening on http://{address}");
     axum::serve(listener, router(store, web_root).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
-        .map_err(|e| CoreError::invalid(format!("The sync server stopped: {e}")))
+        .map_err(|e| crate::invalid(format!("The sync server stopped: {e}")))
 }
 
 pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
@@ -290,28 +292,28 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
-                "--bind" => bind = args.next().ok_or_else(|| CoreError::invalid("--bind requires an address."))?,
+                "--bind" => bind = args.next().ok_or_else(|| crate::invalid("--bind requires an address."))?,
                 "--web-root" => {
-                    web_root = Some(args.next().ok_or_else(|| CoreError::invalid("--web-root requires a directory."))?)
+                    web_root = Some(args.next().ok_or_else(|| crate::invalid("--web-root requires a directory."))?)
                 }
                 "--iroh" => iroh = true,
                 _ => {
-                    return Err(CoreError::invalid(
+                    return Err(crate::invalid(
                         "Usage: openboard [--store <path>] serve [--bind 127.0.0.1:8787] [--web-root <directory>] [--iroh]",
                     ));
                 }
             }
         }
         let bind: SocketAddr =
-            bind.parse().map_err(|_| CoreError::invalid("The bind address must be an IP address and port."))?;
+            bind.parse().map_err(|_| crate::invalid("The bind address must be an IP address and port."))?;
         if !bind.ip().is_loopback() {
-            return Err(CoreError::invalid(
+            return Err(crate::invalid(
                 "The HTTP server binds to loopback; use an HTTPS reverse proxy for remote access.",
             ));
         }
         #[cfg(not(feature = "serve-iroh"))]
         if iroh {
-            return Err(CoreError::invalid(
+            return Err(crate::invalid(
                 "This build has no desktop-peer support; build with the serve-iroh feature.",
             ));
         }
@@ -321,15 +323,15 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
             .map(|path| -> Result<PathBuf, CoreError> {
                 let root = Path::new(&path)
                     .canonicalize()
-                    .map_err(|e| CoreError::invalid(format!("Cannot open web root: {e}")))?;
+                    .map_err(|e| crate::invalid(format!("Cannot open web root: {e}")))?;
                 if !root.is_dir() {
-                    return Err(CoreError::invalid("The web root must be a directory."));
+                    return Err(crate::invalid("The web root must be a directory."));
                 }
                 let database = Path::new(store_path)
                     .canonicalize()
-                    .map_err(|e| CoreError::invalid(format!("Cannot resolve the store path: {e}")))?;
+                    .map_err(|e| crate::invalid(format!("Cannot resolve the store path: {e}")))?;
                 if database.starts_with(&root) {
-                    return Err(CoreError::invalid("Keep the store and its backups outside the web root."));
+                    return Err(crate::invalid("Keep the store and its backups outside the web root."));
                 }
                 Ok(root)
             })
@@ -346,7 +348,7 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .map_err(|e| CoreError::invalid(format!("Could not start the server runtime: {e}")))?;
+            .map_err(|e| crate::invalid(format!("Could not start the server runtime: {e}")))?;
         runtime.block_on(run(store, bind, web_root))
     };
     match result() {

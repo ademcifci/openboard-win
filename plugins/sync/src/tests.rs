@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -6,9 +8,9 @@ use std::sync::{Arc, OnceLock};
 use rusqlite::Connection;
 
 use super::{TABLES, exchange as x};
-use crate::db;
-use crate::error::CoreError;
-use crate::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
+use openboard_core::plugin_api as db;
+use openboard_core::CoreError;
+use openboard_core::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -245,11 +247,11 @@ fn rule1_last_writer_wins_per_cell() {
     assert!(ddl.contains("WITHOUT ROWID"));
     let mut t = p.a.tasks(first_project(&p.a)).unwrap()[0].clone();
     t.title = "from a".into();
-    t.priority = crate::Priority::High;
+    t.priority = openboard_core::Priority::High;
     p.a.update_task(t.clone()).unwrap();
     tick();
     t.title = "from b".into();
-    t.priority = crate::Priority::NoPriority;
+    t.priority = openboard_core::Priority::NoPriority;
     let mut u = p.b.tasks(first_project(&p.b)).unwrap()[0].clone();
     u.title = "from b".into();
     p.b.update_task(u).unwrap();
@@ -257,7 +259,7 @@ fn rule1_last_writer_wins_per_cell() {
     for s in [&p.a, &p.b] {
         let t = &s.tasks(first_project(s)).unwrap()[0];
         assert_eq!(t.title, "from b");
-        assert_eq!(t.priority, crate::Priority::High, "cells merge one by one");
+        assert_eq!(t.priority, openboard_core::Priority::High, "cells merge one by one");
     }
 }
 
@@ -493,14 +495,14 @@ fn an_agent_claim_made_on_one_store_reaches_the_other() {
     let claimed = p.a.claim_task(id.clone(), "claude".into(), None, false).unwrap();
     converge(&p.a, &p.b, "agent claim");
     let seen = p.b.tasks(first_project(&p.b)).unwrap().into_iter().find(|t| t.id == id).unwrap();
-    assert_eq!((seen.agent.as_str(), seen.agent_session), ("claude", crate::AgentSession::Working));
+    assert_eq!((seen.agent.as_str(), seen.agent_session), ("claude", openboard_core::AgentSession::Working));
     assert_eq!((seen.status, seen.agent_claim), (claimed.status, claimed.agent_claim));
     // The other PC now refuses a second agent, and its release comes back the same way.
     assert!(p.b.claim_task(id.clone(), "codex".into(), None, false).is_err());
     p.b.release_task(id.clone(), None, None).unwrap();
     converge(&p.a, &p.b, "agent release");
     let back = p.a.tasks(first_project(&p.a)).unwrap().into_iter().find(|t| t.id == id).unwrap();
-    assert_eq!((back.agent.as_str(), back.agent_session), ("claude", crate::AgentSession::Idle));
+    assert_eq!((back.agent.as_str(), back.agent_session), ("claude", openboard_core::AgentSession::Idle));
 }
 
 #[test]
@@ -548,7 +550,7 @@ fn concurrent_release_and_takeover_keep_claim_fields_together() {
     let released = p.a.release_task(id.clone(), Some("claude".into()), Some(first.agent_claim)).unwrap();
     converge(&p.a, &p.b, "concurrent release and takeover");
     let seen = db::task(&p.a.connection(), &id).unwrap();
-    let fields = |t: &crate::TaskItem| (t.agent.clone(), t.agent_session, t.agent_claim.clone());
+    let fields = |t: &openboard_core::TaskItem| (t.agent.clone(), t.agent_session, t.agent_claim.clone());
     assert!(fields(&seen) == fields(&released) || fields(&seen) == fields(&other));
 }
 
@@ -960,7 +962,7 @@ fn rebind_continues_a_copied_store_as_a_new_device() {
     std::fs::copy(template(), &path).unwrap();
     let _files = Cleanup(vec![path.clone()]);
     let s = open(&path);
-    s.connection().execute_batch(crate::sync::NET_SQL).unwrap();
+    s.connection().execute_batch(crate::NET_SQL).unwrap();
     s.connection().execute("INSERT INTO obsync_peer VALUES ('old-peer', 'Old', 1)", []).unwrap();
     s.sync_rebind("c".into()).unwrap();
     s.sync_rebind("c".into()).unwrap(); // idempotent
@@ -1021,8 +1023,8 @@ fn scale_a_large_store_first_sync_and_then_a_small_change() {
         for n in 0..1000 {
             let task = a.create_task(lanes[n % lanes.len()].id.clone(), format!("Task {p}-{n}"), false).unwrap();
             let notes = if p == 0 && n < 20 { big.clone() } else { format!("{note} {n}") };
-            let task = a.update_task(crate::TaskItem { notes, ..task }).unwrap();
-            a.update_task(crate::TaskItem { title: format!("Task {p}-{n} edited"), ..task }).unwrap();
+            let task = a.update_task(openboard_core::TaskItem { notes, ..task }).unwrap();
+            a.update_task(openboard_core::TaskItem { title: format!("Task {p}-{n} edited"), ..task }).unwrap();
         }
     }
     let history: i64 = a.connection().query_row("SELECT count(*) FROM task_change", [], |r| r.get(0)).unwrap();
@@ -1047,7 +1049,7 @@ fn scale_a_large_store_first_sync_and_then_a_small_change() {
     println!("applied on the empty store in {:.1?}", t.elapsed());
 
     let task = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
-    a.update_task(crate::TaskItem { title: "one more edit".into(), ..task }).unwrap();
+    a.update_task(openboard_core::TaskItem { title: "one more edit".into(), ..task }).unwrap();
     let t = std::time::Instant::now();
     let small = a.sync_changes_since(b.sync_vector().unwrap()).unwrap();
     println!("after one edit: {} bytes in {:.1?}", small.len(), t.elapsed());
@@ -1067,7 +1069,7 @@ fn a_store_with_the_old_sync_names_is_renamed_on_open() {
     let _files = Cleanup(vec![path.clone()]);
     let before = {
         let s = open(&path);
-        s.connection().execute_batch(crate::sync::NET_SQL).unwrap();
+        s.connection().execute_batch(crate::NET_SQL).unwrap();
         s.connection().execute("INSERT INTO obsync_peer VALUES ('p', 'Peer', 1)", []).unwrap();
         count(&s, "SELECT count(*) FROM obsync_cell")
     };
@@ -1696,4 +1698,80 @@ fn a_store_made_before_upstreams_core_keeps_its_link_and_syncs_it() {
     // (The column order of the two item_link tables differs, so compare through the API, not the dump.)
     assert_eq!(a.item_links(None).unwrap().len(), 2);
     assert_eq!(a.item_links(None).unwrap(), b.item_links(None).unwrap());
+}
+
+// MARK: moved from the core crate: tests that need both the migrations and sync
+
+#[test]
+fn synced_old_store_upgrades_claims_and_links_without_losing_data() {
+    crate::register();
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrate(&conn, &db::MIGRATIONS[..8]).unwrap();
+    // The table as shipped before upstream's core (item_link with source_id and a unique index).
+    conn.execute_batch(
+        "CREATE TABLE item_link (
+                 id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+                 source_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+                 target_item TEXT REFERENCES task(id) ON DELETE CASCADE, target_ref TEXT, created_at INTEGER NOT NULL,
+                 CHECK ((target_item IS NOT NULL) + (target_ref IS NOT NULL) = 1),
+                 CHECK ((kind = 'evidence') = (target_ref IS NOT NULL)),
+                 CHECK (target_item IS NULL OR target_item <> source_id));
+             CREATE UNIQUE INDEX item_link_unique ON item_link (source_id, kind, coalesce(target_item, target_ref));
+             CREATE INDEX item_link_by_target ON item_link (target_item);",
+    )
+    .unwrap();
+    conn.execute_batch("INSERT INTO project (id,name,sort_order,created_at) VALUES ('p','Project',0,1);
+            INSERT INTO lane (id,project_id,name,status,sort_order) VALUES ('l','p','Backlog','backlog',0);
+            INSERT INTO task (id,project_id,lane_id,title,status,priority,sort_order,created_at) VALUES ('t','p','l','Keep me','backlog','none',0,1);
+            INSERT INTO task (id,project_id,lane_id,title,status,priority,sort_order,created_at) VALUES ('u','p','l','Other','backlog','none',0,1);
+            INSERT INTO item_link (id,kind,source_id,target_item,created_at) VALUES ('k','blocks','t','u',1);").unwrap();
+    super::enable(&conn, "old-device").unwrap();
+    db::prepare(&conn).unwrap();
+    // The link survives under its new column name, and so do its sync cells.
+    let source: String = conn.query_row("SELECT source_item FROM item_link WHERE id='k'", [], |r| r.get(0)).unwrap();
+    assert_eq!(source, "t");
+    let cells = |col: &str| -> i64 {
+        conn.query_row("SELECT count(*) FROM obsync_cell WHERE tbl='item_link' AND row_id='k' AND col=?1", [col], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!((cells("source_item"), cells("source_id")), (1, 0));
+    let index: i64 =
+        conn.query_row("SELECT count(*) FROM sqlite_master WHERE name='item_link_unique'", [], |r| r.get(0)).unwrap();
+    assert_eq!(index, 0);
+    let title: String = conn.query_row("SELECT title FROM task WHERE id='t'", [], |r| r.get(0)).unwrap();
+    assert_eq!(title, "Keep me");
+    let claims: i64 = conn.query_row("SELECT count(*) FROM obsync_cell WHERE tbl='task' AND row_id='t' AND col IN ('agent','agent_session','agent_claim')", [], |r| r.get(0)).unwrap();
+    assert_eq!(claims, 3);
+    let violations: i64 = conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(violations, 0);
+}
+
+/// Our built-in sync and a connector's `apply` share one store; changes applied by a connector are captured by
+/// sync once, relayed to a third PC, and a repeat apply adds nothing.
+#[test]
+fn changes_applied_by_a_connector_reach_a_synced_pc_once() {
+    crate::register();
+    let store = || ProjectStore::open(":memory:".into()).unwrap();
+    // Sends what `from` has that `to` didn't make, the way a sync connector would; returns how many were applied.
+    let connector = |from: &ProjectStore, to: &ProjectStore| -> u32 {
+        let lines = db::changes_for(from, 0, 100_000, &db::device(to).unwrap(), "").unwrap();
+        db::apply_changes(to, &lines).unwrap().0
+    };
+    let (a, b, c) = (store(), store(), store());
+    let project = a.create_project("Web".into()).unwrap();
+    let todo = a.lanes(project.id.clone()).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+    a.create_task(todo.id, "Ship".into(), false).unwrap();
+    b.sync_enable("b".into()).unwrap();
+    c.sync_enable("c".into()).unwrap();
+
+    connector(&a, &b);
+    let after_first = b.sync_vector().unwrap();
+    assert_eq!(connector(&a, &b), 0);
+    assert_eq!(b.sync_vector().unwrap(), after_first, "a repeat apply must not make new sync changes");
+
+    let changes = b.sync_changes_since("{}".into()).unwrap();
+    c.sync_apply(changes).unwrap();
+    assert_eq!(c.tasks(project.id.clone()).unwrap(), a.tasks(project.id.clone()).unwrap());
 }

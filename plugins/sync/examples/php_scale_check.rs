@@ -1,14 +1,15 @@
 //! Local-only shared-hosting scale check. Uses temporary stores supplied by the caller.
 #[cfg(feature = "sync-http")]
 fn main() {
-    use openboard_core::{
-        ProjectStore, TaskItem,
-        sync_http::{self, Request, Response},
-    };
+    use openboard_core::{ProjectStore, TaskItem};
+    use openboard_sync::SyncStore as _;
+    use openboard_sync::http::{self as sync_http, Request, Response};
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::Instant;
 
+    openboard_sync::register();
+    openboard_sync::register();
     let args: Vec<String> = std::env::args().collect();
     assert_eq!(args.len(), 4, "usage: php_scale_check <127.0.0.1:port> <client-store> <server-store>");
     let address = &args[1];

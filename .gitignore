@@ -3,6 +3,8 @@
 .swiftpm/
 /mac-reference/dist/
 /core/target/
+/plugins/sync/target/
+/full/target/
 /web/dist/
 
 # Windows / .NET

@@ -7,6 +7,8 @@
 //! client remembers of each server.
 
 use std::collections::BTreeMap;
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
@@ -20,7 +22,7 @@ use subtle::ConstantTimeEq;
 use super::changes::changes_page;
 use super::exchange::PROTOCOL;
 use super::{ChangeSet, apply, in_tx, own_device, require_enabled, vector};
-use crate::{CoreError, ProjectStore};
+use openboard_core::{CoreError, ProjectStore};
 
 const HTTP_SQL: &str = "
 CREATE TABLE IF NOT EXISTS obsync_http_state (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
@@ -87,7 +89,7 @@ fn random(n: usize) -> Vec<u8> {
 /// Only a hash is kept. Before the server is claimed this replaces the previous secret; after, it does nothing.
 pub fn set_setup_secret(store: &ProjectStore, secret: &str) -> Result<(), CoreError> {
     if secret.chars().count() < MIN_SECRET {
-        return Err(CoreError::invalid(format!("The setup secret must be at least {MIN_SECRET} characters.")));
+        return Err(crate::invalid(format!("The setup secret must be at least {MIN_SECRET} characters.")));
     }
     let conn = store.connection();
     ensure(&conn)?;
@@ -138,8 +140,8 @@ pub(crate) fn otpauth(seed: &[u8]) -> String {
 }
 
 fn seed(conn: &Connection) -> Result<Vec<u8>, CoreError> {
-    let text = get(conn, "seed")?.ok_or_else(|| CoreError::invalid("This server has no sign-in code yet."))?;
-    BASE32_NOPAD.decode(text.as_bytes()).map_err(|e| CoreError::invalid(e.to_string()))
+    let text = get(conn, "seed")?.ok_or_else(|| crate::invalid("This server has no sign-in code yet."))?;
+    BASE32_NOPAD.decode(text.as_bytes()).map_err(|e| crate::invalid(e.to_string()))
 }
 
 /// The key a request's lockout is counted under: its address, an IPv6 one by its /64 (an IPv4-mapped one as IPv4).
@@ -528,7 +530,7 @@ pub(crate) fn run_one(
     now: u64,
 ) -> Result<Response, CoreError> {
     let req: Request = serde_json::from_str(input).map_err(|e| {
-        CoreError::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}"))
+        crate::invalid(format!("Expected {{\"method\", \"path\", \"bearer\", \"body\"}} on stdin: {e}"))
     })?;
     prepare_server(store, secret)?;
     Ok(handle(store, now, &req))
@@ -615,10 +617,10 @@ impl ClientSync {
 
     pub fn next_request(&mut self, store: &ProjectStore) -> Result<Request, CoreError> {
         if self.pending.is_some() {
-            return Err(CoreError::invalid("A sync request is already in flight."));
+            return Err(crate::invalid("A sync request is already in flight."));
         }
         if self.rounds >= MAX_ROUNDS {
-            return Err(CoreError::invalid("The server did not finish taking the changes. Try again later."));
+            return Err(crate::invalid("The server did not finish taking the changes. Try again later."));
         }
         let (body, more, sent_clock) = loop {
             let conn = store.connection();
@@ -634,7 +636,7 @@ impl ClientSync {
                 break (body, more, sent_clock);
             }
             if self.page_limit == 1 {
-                return Err(CoreError::invalid(
+                return Err(crate::invalid(
                     "A sync change is too large for the server. Reduce its size and try again.",
                 ));
             }
@@ -648,20 +650,20 @@ impl ClientSync {
     /// Applies a response and returns true when both sides are caught up.
     pub fn accept(&mut self, store: &ProjectStore, response: Response) -> Result<bool, CoreError> {
         let (more, sent_clock) =
-            self.pending.take().ok_or_else(|| CoreError::invalid("There is no sync request in flight."))?;
+            self.pending.take().ok_or_else(|| crate::invalid("There is no sync request in flight."))?;
         if response.status != 200 {
             let message = serde_json::from_str::<Value>(&response.body)
                 .ok()
                 .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
-            return Err(CoreError::invalid(
+            return Err(crate::invalid(
                 message.unwrap_or_else(|| format!("The server answered {}.", response.status)),
             ));
         }
         let reply: Reply = serde_json::from_str(&response.body).map_err(|e| {
-            CoreError::invalid(format!("The server sent something this version does not understand: {e}"))
+            crate::invalid(format!("The server sent something this version does not understand: {e}"))
         })?;
         if reply.protocol != PROTOCOL {
-            return Err(CoreError::invalid(format!(
+            return Err(crate::invalid(format!(
                 "The server speaks sync protocol {}, this one speaks {PROTOCOL}. Update OpenBoard on both sides.",
                 reply.protocol
             )));

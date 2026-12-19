@@ -6,6 +6,8 @@
 //! link are in the OS credential store like the iroh key (a key file elsewhere), never in the SQLite store.
 
 use std::time::Duration;
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 
 use data_encoding::BASE32_NOPAD;
 use rusqlite::Connection;
@@ -15,7 +17,7 @@ use serde_json::{Value, json};
 use super::http::{Request, Response, client_sync, totp};
 use super::net::{SETTING_SQL, enable_store, forget_user, key_user, net, own_name, read_key, unix, write_key};
 use super::{enabled, own_device};
-use crate::{CoreError, ProjectStore};
+use openboard_core::{CoreError, ProjectStore};
 
 pub(crate) const USAGE: &str = "  server claim <url> <secret>  claim an HTTP sync server with its setup secret (once)
   server login <url> <code>    sign in to a server with a code from its owner's authenticator
@@ -89,7 +91,7 @@ fn clean_url(url: &str) -> Result<String, CoreError> {
     if url.starts_with("https://") || local {
         Ok(url.to_string())
     } else {
-        Err(CoreError::invalid("The server address must start with https://."))
+        Err(crate::invalid("The server address must start with https://."))
     }
 }
 
@@ -150,7 +152,7 @@ fn call(url: &str, token: Option<&str>, method: &str, path: &str, body: Value) -
     let message = json["error"]["message"]
         .as_str()
         .map_or_else(|| format!("The server answered {}.", reply.status), str::to_string);
-    Err(CoreError::invalid(message))
+    Err(crate::invalid(message))
 }
 
 /// Syncs with the server now: what `SyncService` calls on its schedule and after a local change.

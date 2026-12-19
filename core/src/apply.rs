@@ -919,26 +919,6 @@ mod tests {
         assert_eq!(sync(&b, &a), Summary::default());
     }
 
-    // openboard-win: our built-in sync and a connector's `apply` share one store; changes applied by a connector are
-    // captured by sync once, relayed to a third PC, and a repeat apply adds nothing.
-    #[test]
-    fn changes_applied_by_a_connector_reach_a_synced_pc_once() {
-        let (a, b, c) = (store(), store(), store());
-        let project = a.create_project("Web".into()).unwrap();
-        a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
-        b.sync_enable("b".into()).unwrap();
-        c.sync_enable("c".into()).unwrap();
-
-        sync(&a, &b);
-        let after_first = b.sync_vector().unwrap();
-        assert_eq!(sync(&a, &b).applied, 0);
-        assert_eq!(b.sync_vector().unwrap(), after_first, "a repeat apply must not make new sync changes");
-
-        let changes = b.sync_changes_since("{}".into()).unwrap();
-        c.sync_apply(changes).unwrap();
-        assert_eq!(c.tasks(project.id.clone()).unwrap(), a.tasks(project.id.clone()).unwrap());
-    }
-
     #[test]
     fn the_newest_edit_wins_on_both_devices_and_the_other_is_kept() {
         let (a, b) = (store(), store());

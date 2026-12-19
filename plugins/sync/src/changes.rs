@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 use super::{
     Cell, ChangeSet, ORDERS, Order, TABLES, Tomb, cell_cols, keys, own_device, relay_key, require_enabled, where_keys,
 };
-use crate::error::CoreError;
+use openboard_core::CoreError;
 
 fn vector_map(conn: &Connection) -> Result<BTreeMap<String, i64>, CoreError> {
     // Forwarding receipts are separate from the originating stamps used to resolve conflicts.
@@ -15,7 +15,7 @@ fn vector_map(conn: &Connection) -> Result<BTreeMap<String, i64>, CoreError> {
     )?;
     let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut vector: BTreeMap<String, i64> = rows.collect::<Result<_, _>>()?;
-    let device = own_device(conn)?.ok_or_else(|| CoreError::invalid("Sync has no device id."))?;
+    let device = own_device(conn)?.ok_or_else(|| crate::invalid("Sync has no device id."))?;
     let (epoch, relay): (String, i64) =
         conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     vector.insert(relay_key(&device, &epoch), relay);
@@ -34,7 +34,7 @@ fn json_of(value: Value) -> Result<serde_json::Value, CoreError> {
         Value::Integer(i) => i.into(),
         Value::Real(f) => serde_json::Number::from_f64(f).map_or(serde_json::Value::Null, Into::into),
         Value::Text(s) => s.into(),
-        Value::Blob(_) => return Err(CoreError::invalid("A synced column holds a blob.")),
+        Value::Blob(_) => return Err(crate::invalid("A synced column holds a blob.")),
     })
 }
 
@@ -48,11 +48,11 @@ pub(crate) fn changes_since(conn: &Connection, vector_json: &str) -> Result<Stri
 pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -> Result<(String, bool), CoreError> {
     require_enabled(conn)?;
     let have: BTreeMap<String, i64> = serde_json::from_str(vector_json)
-        .map_err(|e| CoreError::invalid(format!("The vector is not {{device: counter}}: {e}")))?;
+        .map_err(|e| crate::invalid(format!("The vector is not {{device: counter}}: {e}")))?;
     let tx = conn.unchecked_transaction()?; // one snapshot for all the reads below
     let mut set =
         ChangeSet { vector: vector_map(&tx)?, through: None, cells: vec![], orders: vec![], tombstones: vec![] };
-    let own = own_device(&tx)?.ok_or_else(|| CoreError::invalid("Sync has no device id."))?;
+    let own = own_device(&tx)?.ok_or_else(|| crate::invalid("Sync has no device id."))?;
     let epoch: String = tx.query_row("SELECT epoch FROM obsync_relay_clock", [], |r| r.get(0))?;
     let relay = relay_key(&own, &epoch);
     let after = have.get(&relay).copied().unwrap_or(0);

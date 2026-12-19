@@ -2,7 +2,7 @@
 //! `docs/SYNC-PLUGIN-PLAN.md`). Ours, not upstream's: nothing here changes what upstream's code does.
 //!
 //! Two seams: store hooks that run around the migrations in `db::prepare`, and extra `openboard` subcommands.
-//! While sync is still inside this crate, the defaults are its own functions.
+//! Without a registration the defaults are `StoreHooks::NONE`; `openboard-sync` registers the real ones.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -27,10 +27,6 @@ impl StoreHooks {
     pub const NONE: StoreHooks =
         StoreHooks { before_migrations: refuse_pending_migration, after_migrations: |_| Ok(()) };
 
-    const BUILT_IN: StoreHooks = StoreHooks {
-        before_migrations: crate::sync::before_migrations,
-        after_migrations: crate::sync::after_migrations,
-    };
 }
 
 static HOOKS: OnceLock<StoreHooks> = OnceLock::new();
@@ -54,11 +50,11 @@ pub(crate) fn command(name: &str) -> Option<Command> {
 }
 
 pub(crate) fn before_migrations(conn: &Connection, migration_count: usize) -> Result<(), CoreError> {
-    (HOOKS.get_or_init(|| StoreHooks::BUILT_IN).before_migrations)(conn, migration_count)
+    (HOOKS.get_or_init(|| StoreHooks::NONE).before_migrations)(conn, migration_count)
 }
 
 pub(crate) fn after_migrations(conn: &Connection) -> Result<(), CoreError> {
-    (HOOKS.get_or_init(|| StoreHooks::BUILT_IN).after_migrations)(conn)
+    (HOOKS.get_or_init(|| StoreHooks::NONE).after_migrations)(conn)
 }
 
 fn refuse_pending_migration(conn: &Connection, migration_count: usize) -> Result<(), CoreError> {

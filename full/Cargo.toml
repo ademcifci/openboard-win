@@ -1,0 +1,40 @@
+[package]
+name = "openboard-full"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+publish = false
+license = "MIT"
+
+# The core with our plugins built in: the `openboard` command and the `openboard_core` DLL the Windows app loads, and
+# the server binary for the web host. See docs/SYNC-PLUGIN-PLAN.md.
+
+[lib]
+name = "openboard_full"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "openboard"
+path = "src/main.rs"
+
+[features]
+sync-net = ["openboard-sync/sync-net"]
+sync-http = ["openboard-sync/sync-http"]
+sync-http-client = ["openboard-sync/sync-http-client"]
+serve = ["openboard-sync/serve"]
+serve-iroh = ["openboard-sync/serve-iroh"]
+
+[dependencies]
+# Renamed: this package's own library must be called openboard_core (the DLL's name, which the app loads).
+ob-core = { package = "openboard-core", path = "../core" }
+openboard-sync = { path = "../plugins/sync" }
+
+[profile.release]
+codegen-units = 1
+opt-level = "s"
+lto = true
+
+# Proc-macro dylibs are built during a release build and loaded by rustc. Stripped, they have a
+# mis-aligned LINKEDIT that macOS 27 refuses to load, so only the final binary is stripped.
+[profile.release.build-override]
+strip = false
