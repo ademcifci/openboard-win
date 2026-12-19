@@ -51,7 +51,18 @@ app's idle CPU and memory haven't been measured yet.
 - **A menu on every card** (the **…** button): status, priority, type, labels, pin, copy the id,
   archive, delete.
 - **Task panel** beside the board with Details and **History**: every change to a work item, one
-  entry per change, what it was and what it became, with the time.
+  entry per change, what it was and what it became, with the time. **Restore this value** on an
+  entry brings an earlier value back as a new edit. The panel also shows when the item was created and
+  completed.
+- **Agents on a work item**: a "Held: name" chip on cards and rows while an agent has it, and a
+  **Release** button in the panel to hand it back.
+- **Git commits**: link a work item to a commit of the project's repository (set the folder in Project
+  settings, kept on this PC only), see its details and open it on GitHub. Needs Git installed.
+- **Links to other tools**: items a connector tied to a work item (for example a GitHub issue) show
+  under Outside in the Links section, read-only, with Copy ID.
+- **Swimlanes** (off by default): turn them on in Settings › Launch, then choose Display › Swimlanes
+  for a project to split the board into rows by module, priority, or label. Dropping a card in another
+  row changes that value.
 - **Projects.** The sidebar shows Home and the project's Overview, Board, Modules, and Labels, then
   pins, modules, and labels. Switch projects from the list, the row of project dots, Alt+1–9,
   Ctrl+Alt+←/→, or View → Previous / Next project. The board works from the keyboard and with a screen

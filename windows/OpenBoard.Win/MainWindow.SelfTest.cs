@@ -123,6 +123,7 @@ public sealed partial class MainWindow
                         ? await CheckBoardFocusAfterCommandsAsync() : "Board focus after commands: skipped.";
                     var linksResult = await CheckLinksAsync();
                     var doneLaneResult = await CheckDoneLaneAsync();
+                    var swimlanesResult = await CheckSwimlanesAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync();
@@ -138,7 +139,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + swimlanesResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -3074,6 +3075,83 @@ public sealed partial class MainWindow
         finally
         {
             AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = previous });
+            Session.SetBoardListView(previousList);
+            if (created is not null)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, created)); }
+                catch { }
+            }
+
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(400);
+        }
+    }
+
+    private async Task<string> CheckSwimlanesAsync()
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the swimlane check.");
+        var previousDisplay = AppPreferences.Board(project.Id);
+        var previousEnabled = AppPreferences.SwimlanesEnabled;
+        var previousList = Session.BoardListView;
+        string? created = null;
+        try
+        {
+            Session.SetBoardListView(false);
+            var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+            var lane = board.Lanes.First(l => !l.Status.Equals("done", StringComparison.OrdinalIgnoreCase));
+            var title = $"SW {Guid.NewGuid():N}"[..9];
+            created = (await Task.Run(() => StoreClient.CreateTask(_storePath, lane.Id, title))).Tasks.Single(t => t.Title == title).Id;
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(300);
+            static string Name(object? o) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(o as DependencyObject);
+            DependencyObject Host() => Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
+            List<Button> RowHeaders() => Descendants(Host()).OfType<Button>().Where(b => Name(b).Contains(" work item") && (Name(b).EndsWith("expanded") || Name(b).EndsWith("collapsed"))).ToList();
+            async Task Until(Func<bool> done)
+            {
+                for (var i = 0; i < 40 && !done(); i++) await Task.Delay(100);
+            }
+
+            // Off by default: choosing a grouping does nothing until Settings turns swimlanes on.
+            AppPreferences.SwimlanesEnabled = false;
+            AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Priority });
+            await Task.Delay(400);
+            if (RowHeaders().Count != 0) throw new InvalidOperationException("Swimlane rows are shown while the setting is off.");
+
+            AppPreferences.SwimlanesEnabled = true;
+            await Until(() => RowHeaders().Count == 5);
+            if (RowHeaders().Count != 5) throw new InvalidOperationException($"Priority mode: {RowHeaders().Count} row headers, not 5.");
+            if (!Name(RowHeaders()[0]).StartsWith("Urgent, ", StringComparison.Ordinal) || !Name(RowHeaders()[4]).StartsWith("No priority, ", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Priority rows are in the wrong order: {Name(RowHeaders()[0])} … {Name(RowHeaders()[4])}.");
+
+            // Drop on the High row: the task takes that priority and stays in its lane.
+            await page.DropOnRowForTestAsync(created, lane.Id, "priority:high");
+            await Task.Delay(300);
+            var moved = (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.Single(t => t.Id == created);
+            if (moved.Priority != "high" || moved.LaneId != lane.Id) throw new InvalidOperationException($"Drop on High: priority {moved.Priority}, lane {moved.LaneId}.");
+
+            // Collapse and expand a row from the keyboard path (Invoke), with focus kept on its header.
+            Invoke(RowHeaders().First(b => Name(b).StartsWith("High, ", StringComparison.Ordinal)));
+            await Until(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("collapsed")));
+            if (!RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("collapsed")))
+                throw new InvalidOperationException("The High row did not collapse.");
+            await Task.Delay(300);
+            if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not Button focused || !Name(focused).StartsWith("High, ", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Focus did not return to the High row header (focused: {FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}).");
+            Invoke(RowHeaders().First(b => Name(b).StartsWith("High, ", StringComparison.Ordinal)));
+            await Until(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("expanded")));
+
+            // Switching to None puts the plain lanes back.
+            AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.None });
+            await Until(() => RowHeaders().Count == 0);
+            if (RowHeaders().Count != 0) throw new InvalidOperationException("None: swimlane rows are still shown.");
+            return $"Swimlanes: off by default, priority rows, drop reassigns, collapse keeps focus verified ({clock.Elapsed.TotalSeconds:0} s).";
+        }
+        finally
+        {
+            AppPreferences.UpdateBoard(project.Id, _ => previousDisplay);
+            AppPreferences.SwimlanesEnabled = previousEnabled;
             Session.SetBoardListView(previousList);
             if (created is not null)
             {

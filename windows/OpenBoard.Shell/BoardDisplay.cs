@@ -23,6 +23,9 @@ public sealed record BoardDisplay
     public bool Compact { get; init; }
     public DoneLaneState DoneLane { get; init; } = DoneLaneState.Expanded;
 
+    /// <summary>"none", "module", "priority" or "label": how the Kanban board is split into rows. Only used while Settings turns swimlanes on.</summary>
+    public string Swimlanes { get; init; } = BoardSwimlanes.None;
+
     /// <summary>Ctrl+Shift+D: open a collapsed lane, otherwise collapse it. Hidden is chosen from the Display menu only.</summary>
     public static DoneLaneState Toggled(DoneLaneState state) =>
         state == DoneLaneState.Collapsed ? DoneLaneState.Expanded : DoneLaneState.Collapsed;

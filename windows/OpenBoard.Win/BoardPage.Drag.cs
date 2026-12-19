@@ -108,6 +108,7 @@ public sealed partial class BoardPage
 
         _pressedOnTitle = e.OriginalSource is FrameworkElement { Tag: CardTitleTag };
         _dragTask = task;
+        _dragSourceRow = CardRows.TryGetValue(border, out var sourceRow) ? sourceRow : null;
         if (Shell is not null)
         {
             Shell.Session.DragActive = true;
@@ -158,8 +159,10 @@ public sealed partial class BoardPage
             try
             {
                 BeginStoreMutation();
-                var snapshot = await Task.Run(() =>
-                    StoreClient.MoveTask(_args.StorePath, taskId, drop.Value.LaneId, drop.Value.Index));
+                var change = BoardSwimlanes.Change(_dragSourceRow, drop.Value.Row);
+                var snapshot = await Task.Run(() => drop.Value.Row is null
+                    ? StoreClient.MoveTask(_args.StorePath, taskId, drop.Value.LaneId, drop.Value.Index)
+                    : StoreClient.MoveTaskToSwimlane(_args.StorePath, taskId, drop.Value.LaneId, drop.Value.Index, change?.Kind, change?.FromId, change?.ToId));
                 await UiThread.InvokeAsync(DispatcherQueue, () =>
                 {
                     ApplyBoard(snapshot, reselect: true);
@@ -272,16 +275,24 @@ public sealed partial class BoardPage
         }
     }
 
-    private (string LaneId, uint Index, Point Landing)? ResolveDropTarget(Point point)
+    private (string LaneId, uint Index, Point Landing, SwimlaneRow? Row)? ResolveDropTarget(Point point)
     {
-        foreach (var (laneId, stack) in _laneStacks)
+        foreach (var (key, stack) in _laneStacks)
         {
             if (!HitTestLane(stack, point, out var index, out var landing, BoardPointerHost))
             {
                 continue;
             }
 
-            return (laneId, index, landing);
+            if (_cellInfo.TryGetValue(key, out var cell))
+            {
+                // A swimlane cell shows only some of its lane's cards: turn the slot among them into a place in the lane.
+                var laneOrder = _board is null ? [] : VisibleTasks(_board).Where(t => t.LaneId == cell.LaneId).OrderBy(t => t.SortOrder).Select(t => t.Id).ToList();
+                var cellOrder = stack.Children.Select(CardBorder).OfType<Border>().Select(b => ((TaskSummary)b.Tag).Id).ToList();
+                return (cell.LaneId, BoardSwimlanes.LaneIndex(laneOrder, cellOrder, index), landing, cell.Row);
+            }
+
+            return (key, index, landing, null);
         }
 
         return null;

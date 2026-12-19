@@ -74,6 +74,12 @@ public sealed class AppSettingsDialog : ContentDialog
             Header = "Add new work items to the top of the lane",
             IsOn = AppPreferences.NewTasksAtTop,
         };
+        var swimlanes = new ToggleSwitch
+        {
+            Header = "Swimlanes: offer rows by module, priority or label in the Display menu",
+            IsOn = AppPreferences.SwimlanesEnabled,
+            Name = "SwimlanesToggle",
+        };
         var sidebarPlanning = new ToggleSwitch
         {
             Header = "Show modules and labels in the sidebar",
@@ -161,6 +167,7 @@ public sealed class AppSettingsDialog : ContentDialog
             }
 
             AppPreferences.ShowSidebarModulesAndLabels = sidebarPlanning.IsOn;
+            if (swimlanes.IsOn != AppPreferences.SwimlanesEnabled) AppPreferences.SwimlanesEnabled = swimlanes.IsOn;
             var appearance = WindowAppearance.SelectedAppearance(appearanceBox);
             if (appearance is not null && !WindowAppearance.EnvironmentOverrides)
             {
@@ -207,6 +214,9 @@ public sealed class AppSettingsDialog : ContentDialog
                 Row("default-layout", DialogChrome.EnsureLabeled(defaultLayout)),
                 Row("new-task-position", DialogChrome.EnsureLabeled(newTaskPosition)),
                 Row("open-task-in", DialogChrome.EnsureLabeled(openTaskIn)),
+                Row("swimlanes",
+                    DialogChrome.EnsureLabeled(swimlanes),
+                    DialogChrome.Hint("Off by default. When on, Board → Display → Swimlanes splits the Kanban board into rows, per project.")),
                 Heading("Appearance"),
                 Row("appearance",
                     DialogChrome.EnsureLabeled(appearanceBox),
