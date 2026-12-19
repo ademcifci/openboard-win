@@ -15,6 +15,7 @@ namespace OpenBoard.Core;
 [JsonSerializable(typeof(List<TaskSummary>))]
 [JsonSerializable(typeof(List<PinSummary>))]
 [JsonSerializable(typeof(List<LinkSummary>))]
+[JsonSerializable(typeof(List<OutsideLink>))]
 [JsonSerializable(typeof(SyncStatus))]
 [JsonSerializable(typeof(SyncPairCode))]
 [JsonSerializable(typeof(SyncPaired))]

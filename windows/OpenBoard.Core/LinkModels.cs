@@ -62,3 +62,23 @@ public sealed class LinkSummary
     [JsonPropertyName("target_ref")]
     public string TargetRef { get; set; } = string.Empty;
 }
+
+/// <summary>A link from a task to an item in another tool, made by a connector (read-only here).</summary>
+public sealed class OutsideLink
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>The connector's name, like "github".</summary>
+    [JsonPropertyName("connector")]
+    public string Connector { get; set; } = string.Empty;
+
+    /// <summary>The item's id over there, like "owner/repo#24".</summary>
+    [JsonPropertyName("outside_id")]
+    public string OutsideId { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    public string Text => $"{Connector}: {OutsideId}";
+}

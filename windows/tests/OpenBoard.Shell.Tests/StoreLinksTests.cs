@@ -53,4 +53,23 @@ public sealed class StoreLinksTests
             try { Directory.Delete(dir, true); } catch { }
         }
     }
+
+    [Fact]
+    public void Outside_links_of_a_task_without_any_are_empty_over_the_real_core()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ob-outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var store = Path.Combine(dir, "t.sqlite");
+        try
+        {
+            var project = StoreClient.CreateProject(store, "Website").Single();
+            var lane = StoreClient.LoadBoard(store, project.Id).Lanes[0];
+            var task = StoreClient.CreateTask(store, lane.Id, "Mirror", false).Tasks.Single();
+            Assert.Empty(StoreClient.LoadOutsideLinks(store, task.Id)); // links with items are covered by the core's FFI test
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
 }

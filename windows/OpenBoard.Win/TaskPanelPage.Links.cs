@@ -34,12 +34,15 @@ public sealed partial class TaskPanelPage
         try
         {
             var links = await Task.Run(() => StoreClient.LoadLinks(project.StorePath, task.Id));
+            var outside = await Task.Run(() => StoreClient.LoadOutsideLinks(project.StorePath, task.Id));
             if (session.SelectedTask?.Id != task.Id || generation != _linksGeneration)
             {
                 return; // the selection moved on, or a newer refresh supersedes this one
             }
 
             (focusNew, status, _focusNewPending, _statusPending) = (_focusNewPending, _statusPending, false, null);
+
+            BuildOutside(outside);
 
             // The board reloaded (poll, agent, edit elsewhere): leave the rows, and focus, alone unless a link changed.
             var key = string.Join('\n', links.Select(link =>
@@ -88,6 +91,58 @@ public sealed partial class TaskPanelPage
         catch (Exception error)
         {
             SetSaveStatus(error.Message, error: true);
+        }
+    }
+
+    private string? _outsideKey;
+
+    /// <summary>The "Outside" rows: read-only. Make and remove these with the openboard command.</summary>
+    private void BuildOutside(IReadOnlyList<OutsideLink> outside)
+    {
+        var key = string.Join('\n', outside.Select(link => $"{link.Id}|{link.Text}|{link.Url}"));
+        if (key == _outsideKey)
+        {
+            return;
+        }
+
+        _outsideKey = key;
+        OutsideHost.Children.Clear();
+        OutsideHost.Visibility = outside.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (outside.Count == 0)
+        {
+            return;
+        }
+
+        OutsideHost.Children.Add(new TextBlock
+        {
+            Text = "Outside",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = (Brush)Application.Current.Resources["OpenBoardMutedBrush"],
+            Margin = new Thickness(0, 4, 0, 0),
+        });
+        foreach (var link in outside)
+        {
+            var row = new Grid { ColumnSpacing = 4 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // A connector writes the URL: only web addresses become links, anything else is shown as text.
+            UIElement main = LinkTargets.IsWeb(link.Url)
+                ? new HyperlinkButton { Content = link.Text, NavigateUri = new Uri(link.Url), Padding = new Thickness(0) }
+                : new TextBlock { Text = link.Text, FontSize = 13, TextWrapping = TextWrapping.WrapWholeWords, VerticalAlignment = VerticalAlignment.Center };
+            var copy = new Button { Content = "Copy ID", Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"] };
+            AutomationProperties.SetName(copy, $"Copy ID {link.OutsideId}");
+            copy.Click += (_, _) =>
+            {
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(link.OutsideId);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                SetSaveStatus($"Copied {link.OutsideId}");
+            };
+            Grid.SetColumn(copy, 1);
+            row.Children.Add(main);
+            row.Children.Add(copy);
+            OutsideHost.Children.Add(row);
         }
     }
 

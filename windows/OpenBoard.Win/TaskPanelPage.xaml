@@ -201,6 +201,7 @@
                             Text="Links"
                             VerticalAlignment="Center" />
                         <StackPanel x:Name="LinksHost" Spacing="4" />
+                        <StackPanel x:Name="OutsideHost" Spacing="4" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
 
