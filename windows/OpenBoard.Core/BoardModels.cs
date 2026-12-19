@@ -96,6 +96,14 @@ public sealed class TaskSummary
     [JsonPropertyName("completed_at")]
     public long? CompletedAt { get; set; }
 
+    /// <summary>The full Git commit ID linked to the task, or null.</summary>
+    [JsonPropertyName("commit_id")]
+    public string? CommitId { get; set; }
+
+    /// <summary>The commit's committer time (ISO 8601 with its own offset), read from Git; null without a commit.</summary>
+    [JsonPropertyName("commit_date")]
+    public string? CommitDate { get; set; }
+
     [JsonPropertyName("created_at")]
     public long CreatedAt { get; set; }
 
@@ -126,4 +134,19 @@ public sealed class BoardSnapshot
     /// <summary>Per task id: how many unfinished, unarchived items block it. Tasks nothing blocks are absent.</summary>
     [JsonPropertyName("blocked")]
     public Dictionary<string, int> Blocked { get; set; } = [];
+}
+/// <summary>What a linked commit changed (git show --stat) and where it is on GitHub, when the remote is GitHub.</summary>
+public sealed class CommitDetails
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("repository")]
+    public string Repository { get; set; } = string.Empty;
+
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("github_url")]
+    public string? GithubUrl { get; set; }
 }

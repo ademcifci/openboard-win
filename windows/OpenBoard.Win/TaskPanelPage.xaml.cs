@@ -543,8 +543,148 @@ public sealed partial class TaskPanelPage : Page
         }
 
         TaskFactsText.Text = facts;
+        var commit = task.CommitId ?? string.Empty;
+        var linked = commit.Length > 0;
+        var day = DateTimeOffset.TryParse(task.CommitDate, out var when) ? ", " + when.ToString("d MMM yyyy") : string.Empty;
+        CommitText.Text = linked ? $"Commit {commit[..Math.Min(7, commit.Length)]}{day}" : "No commit linked";
+        UnlinkCommitItem.IsEnabled = CopyCommitItem.IsEnabled = CommitDetailsItem.IsEnabled = linked;
         AgentRow.Visibility = task.HeldByAgent ? Visibility.Visible : Visibility.Collapsed;
         AgentText.Text = $"Held by {task.Agent} ({task.AgentSession})";
+    }
+
+    private async void OnLinkCommitClick(object sender, RoutedEventArgs e)
+    {
+        var session = Shell?.Session;
+        if (session?.Project is not { } project || session.SelectedTask is not { } task)
+        {
+            return;
+        }
+
+        var box = new TextBox { Header = "Commit ID (at least 4 characters)", MaxLength = 64 };
+        var error = new InfoBar { Severity = InfoBarSeverity.Error, IsOpen = false };
+        var dialog = new ContentDialog
+        {
+            Title = "Link a Git commit",
+            PrimaryButtonText = "Link",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = new StackPanel { Spacing = 8, Children = { box, error } },
+            XamlRoot = XamlRoot,
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            var deferral = args.GetDeferral();
+            try
+            {
+                var id = box.Text.Trim();
+                await Task.Run(() => StoreClient.SetTaskCommit(project.StorePath, task.Id, id));
+            }
+            catch (Exception failure)
+            {
+                args.Cancel = true;
+                error.Message = failure.Message;
+                error.IsOpen = true;
+            }
+            finally { deferral.Complete(); }
+        };
+        if (await ShellDialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
+        {
+            await ReloadBoardAfterCommitAsync(project, "Commit linked.");
+        }
+    }
+
+    private async void OnUnlinkCommitClick(object sender, RoutedEventArgs e)
+    {
+        var session = Shell?.Session;
+        if (session?.Project is not { } project || session.SelectedTask is not { } task)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => StoreClient.SetTaskCommit(project.StorePath, task.Id, null));
+            await ReloadBoardAfterCommitAsync(project, "Commit unlinked.");
+        }
+        catch (Exception failure)
+        {
+            SetSaveStatus(failure.Message, error: true);
+        }
+    }
+
+    private async Task ReloadBoardAfterCommitAsync(ProjectNavigationArgs project, string status)
+    {
+        Shell?.Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
+        SetSaveStatus(status);
+        CommitButton.Focus(FocusState.Programmatic);
+    }
+
+    private void OnCopyCommitClick(object sender, RoutedEventArgs e)
+    {
+        if (Shell?.Session.SelectedTask?.CommitId is not { Length: > 0 } id)
+        {
+            return;
+        }
+
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(id);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        SetSaveStatus("Copied the full commit ID.");
+    }
+
+    private async void OnCommitDetailsClick(object sender, RoutedEventArgs e)
+    {
+        var session = Shell?.Session;
+        if (session?.Project is not { } project || session.SelectedTask?.CommitId is not { Length: > 0 } id)
+        {
+            return;
+        }
+
+        CommitDetails details;
+        try
+        {
+            SetSaveStatus("Reading the commit…");
+            details = await Task.Run(() => StoreClient.LoadCommitDetails(project.StorePath, project.Project.Id, id)); // runs git
+            SetSaveStatus(string.Empty);
+        }
+        catch (Exception failure)
+        {
+            SetSaveStatus(failure.Message, error: true);
+            return;
+        }
+
+        var text = new TextBox
+        {
+            Text = details.Text,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Cascadia Mono"),
+            FontSize = 12,
+            MinWidth = 520,
+            MinHeight = 200,
+            MaxHeight = 360,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(text, "Commit details");
+        ScrollViewer.SetHorizontalScrollBarVisibility(text, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(text, ScrollBarVisibility.Auto);
+        var dialog = new ContentDialog
+        {
+            Title = $"Commit {details.Id[..Math.Min(7, details.Id.Length)]}",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+            Content = text,
+            XamlRoot = XamlRoot,
+        };
+        // The core only builds github.com addresses from a validated owner and repository name.
+        if (details.GithubUrl is { } url && LinkTargets.IsWeb(url))
+        {
+            dialog.PrimaryButtonText = "Open on GitHub";
+            dialog.PrimaryButtonClick += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+        }
+
+        await ShellDialogs.ShowAsync(dialog);
+        CommitButton.Focus(FocusState.Programmatic);
     }
 
     private async void OnReleaseClick(object sender, RoutedEventArgs e)

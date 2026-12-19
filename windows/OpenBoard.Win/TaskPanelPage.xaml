@@ -227,6 +227,24 @@
                             Foreground="{StaticResource OpenBoardMutedBrush}"
                             IsTextSelectionEnabled="True"
                             TextWrapping="WrapWholeWords" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="CommitText" FontSize="13" VerticalAlignment="Center" TextWrapping="WrapWholeWords" />
+                            <Button
+                                x:Name="CommitButton"
+                                Grid.Column="1"
+                                AutomationProperties.Name="Git commit actions"
+                                Content="Commit…"
+                                Style="{StaticResource BoardToolbarButtonStyle}">
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem x:Name="LinkCommitItem" Click="OnLinkCommitClick" Text="Link commit…" />
+                                        <MenuFlyoutItem x:Name="UnlinkCommitItem" Click="OnUnlinkCommitClick" Text="Unlink commit" />
+                                        <MenuFlyoutItem x:Name="CopyCommitItem" Click="OnCopyCommitClick" Text="Copy full commit ID" />
+                                        <MenuFlyoutItem x:Name="CommitDetailsItem" Click="OnCommitDetailsClick" Text="Commit details…" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
                         <StackPanel x:Name="AgentRow" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                             <TextBlock x:Name="AgentText" FontSize="13" VerticalAlignment="Center" TextWrapping="WrapWholeWords" />
                             <Button
