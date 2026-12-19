@@ -1,0 +1,7 @@
+extension_dir = "__ROOT__/php/ext"
+extension = sqlite3
+display_errors = Off
+log_errors = On
+error_log = "__ROOT__/logs/php-error.log"
+sys_temp_dir = "__ROOT__/private/tmp"
+date.timezone = UTC

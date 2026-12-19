@@ -1,0 +1,51 @@
+# Minimal Apache 2.4 for the two-VM shared-hosting test. __ROOT__ and __SERVER_IP__ are filled in on the VM.
+Define SRV "__ROOT__"
+ServerRoot "${SRV}/apache"
+ServerName localhost
+PidFile "${SRV}/logs/httpd.pid"
+ErrorLog "${SRV}/logs/error.log"
+LogLevel warn
+# 8080: this PC only (sync.php allows plain HTTP from loopback with OPENBOARD_ALLOW_INSECURE_LOOPBACK); 8443: the network, HTTPS.
+Listen 127.0.0.1:8080
+Listen 8443
+
+LoadModule alias_module modules/mod_alias.so
+LoadModule authz_core_module modules/mod_authz_core.so
+LoadModule dir_module modules/mod_dir.so
+LoadModule env_module modules/mod_env.so
+LoadModule headers_module modules/mod_headers.so
+LoadModule log_config_module modules/mod_log_config.so
+LoadModule mime_module modules/mod_mime.so
+LoadModule rewrite_module modules/mod_rewrite.so
+LoadModule setenvif_module modules/mod_setenvif.so
+LoadModule socache_shmcb_module modules/mod_socache_shmcb.so
+LoadModule ssl_module modules/mod_ssl.so
+LoadModule php_module "${SRV}/php/php8apache2_4.dll"
+PHPIniDir "${SRV}/php"
+AddHandler application/x-httpd-php .php
+TypesConfig conf/mime.types
+AddType application/wasm .wasm
+AddType text/javascript .js .mjs
+
+DocumentRoot "${SRV}/htdocs"
+DirectoryIndex index.html
+<Directory />
+    AllowOverride None
+    Require all denied
+</Directory>
+<Directory "${SRV}/htdocs">
+    AllowOverride All
+    Require all granted
+</Directory>
+# Private settings, as a host would give them: reach sync.php through getenv(); the setup secret is a file next to the binary.
+SetEnv OPENBOARD_BINARY "${SRV}/private/openboard.exe"
+SetEnv OPENBOARD_STORE "${SRV}/private/data/openboard.sqlite"
+SetEnv OPENBOARD_ALLOW_INSECURE_LOOPBACK 1
+SetEnv OPENBOARD_WINDOWS_ACL_CHECKED 1
+
+SSLSessionCache "shmcb:${SRV}/logs/ssl_scache(512000)"
+<VirtualHost *:8443>
+    SSLEngine on
+    SSLCertificateFile "${SRV}/tls/server.crt"
+    SSLCertificateKeyFile "${SRV}/tls/server.key"
+</VirtualHost>
