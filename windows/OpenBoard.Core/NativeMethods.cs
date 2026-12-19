@@ -43,6 +43,9 @@ internal static class NativeMethods
     public static extern nint openboard_move_task(nint pathUtf8, nint taskIdUtf8, nint laneIdUtf8, uint index);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_move_task_to_swimlane(nint pathUtf8, nint taskIdUtf8, nint laneIdUtf8, uint index, nint kindUtf8, nint fromIdUtf8, nint toIdUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_update_task(
         nint pathUtf8,
         nint projectIdUtf8,

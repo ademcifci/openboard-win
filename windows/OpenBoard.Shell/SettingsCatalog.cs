@@ -23,6 +23,7 @@ public static class SettingsCatalog
         new("open-task-in", "Opening a work item", "Launch", ["side", "panel", "dialog", "task", "editor", "inspector"]),
         new("appearance", "Appearance", "Appearance", ["theme", "dark", "light", "mode", "colour", "color", "system", "contrast"]),
         new("page-frame", "Page frame", "Appearance", ["inset", "border", "padding", "margin", "edge"]),
+        new("swimlanes", "Swimlanes", "Launch", ["rows", "group", "module", "priority", "label", "board", "display", "lanes"]),
         new("sidebar", "Sidebar modules and labels", "Sidebar", ["show", "hide", "navigation", "planning"]),
         new("confirm-deletes", "Confirm before deleting", "Safety", ["delete", "tasks", "warning", "ask", "prompt"]),
         new("shortcuts", "Keyboard shortcuts", "Shortcuts",

@@ -41,6 +41,21 @@ internal static class BoardDisplayMenu
             },
         });
 
+        if (AppPreferences.SwimlanesEnabled)
+        {
+            flyout.Items.Add(new MenuFlyoutSubItem
+            {
+                Text = "Swimlanes",
+                Items =
+                {
+                    SwimlaneItem(projectId, "None", BoardSwimlanes.None),
+                    SwimlaneItem(projectId, "Module", BoardSwimlanes.Module),
+                    SwimlaneItem(projectId, "Priority", BoardSwimlanes.Priority),
+                    SwimlaneItem(projectId, "Label", BoardSwimlanes.Label),
+                },
+            });
+        }
+
         flyout.Items.Add(new MenuFlyoutSeparator());
 
         flyout.Items.Add(CardToggle("Task ID", () => AppPreferences.Board(projectId).ShowTaskId, value =>
@@ -79,6 +94,19 @@ internal static class BoardDisplayMenu
                 : null,
         };
         item.Click += (_, _) => Change(projectId, display => display with { DoneLane = state });
+        return item;
+    }
+
+    private static MenuFlyoutItem SwimlaneItem(string projectId, string label, string value)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = label,
+            Icon = AppPreferences.Board(projectId).Swimlanes == value
+                ? new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue460" }
+                : null,
+        };
+        item.Click += (_, _) => Change(projectId, display => display with { Swimlanes = value });
         return item;
     }
 

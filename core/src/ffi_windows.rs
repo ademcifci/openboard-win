@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ProjectStore;
 use crate::error::CoreError;
-use crate::model::{AgentSession, Lane, LinkKind, Priority, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date};
+use crate::model::{
+    AgentSession, Lane, LinkKind, Priority, SwimlaneMove, TaskItem, TaskKind, TaskStatus, ThemeMode, validate_date,
+};
 use crate::paths;
 use crate::transfer::ImportMode;
 
@@ -338,6 +340,45 @@ pub unsafe extern "C" fn openboard_create_task_at(
         })());
         drop(store);
         out
+    }))
+}
+
+/// Moves a task and, in the same transaction, changes what a swimlane row stands for: `kind` is `module`,
+/// `priority` or `label` (null for a plain move). For `module` and `priority`, `to_id` is the new module id
+/// (empty for none) or priority name. For `label`, the task loses `from_id` (may be empty) and gets `to_id`
+/// (empty to clear its labels). Returns the board.
+///
+/// # Safety
+/// Pointers must be valid UTF-8; `kind`, `from_id` and `to_id` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_move_task_to_swimlane(
+    path: *const c_char,
+    task_id: *const c_char,
+    lane_id: *const c_char,
+    index: u32,
+    kind: *const c_char,
+    from_id: *const c_char,
+    to_id: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store(path, |store| {
+            let task_id = string_from_raw(task_id).map_err(|_| CoreError::invalid("invalid task"))?;
+            let lane_id = string_from_raw(lane_id).map_err(|_| CoreError::invalid("invalid lane"))?;
+            let (from, to) = (nullable(from_id)?.filter(|t| !t.is_empty()), nullable(to_id)?.filter(|t| !t.is_empty()));
+            let swimlane = match nullable(kind)?.as_deref() {
+                None | Some("") => None,
+                Some("module") => Some(SwimlaneMove::Module { module_id: to }),
+                Some("priority") => {
+                    let name = to.ok_or_else(|| CoreError::invalid("A priority is required."))?;
+                    let priority = Priority::parse(&name).ok_or_else(|| CoreError::invalid("Unknown priority."))?;
+                    Some(SwimlaneMove::Priority { priority })
+                }
+                Some("label") => Some(SwimlaneMove::Label { from_label_id: from, to_label_id: to }),
+                Some(_) => return Err(CoreError::invalid("Unknown swimlane kind.")),
+            };
+            let task = store.move_task_to_swimlane(task_id, lane_id, index, swimlane)?;
+            board_json(store, &task.project_id)
+        })
     }))
 }
 
@@ -1877,6 +1918,39 @@ mod tests {
         assert_eq!(state["agent_session"], "blocked");
         let released = call(unsafe { openboard_release_task(path.as_ptr(), id.as_ptr(), null, null) });
         assert_eq!((released["agent"].as_str(), released["agent_session"].as_str()), (Some("claude"), Some("idle")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn move_task_to_swimlane_changes_the_row_value_and_the_lane() {
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("Lanes".to_string()).unwrap();
+        let lanes = store.lanes(project.id.clone()).unwrap();
+        let task = store.create_task(lanes[0].id.clone(), "Move me".to_string(), true).unwrap();
+        let module = store.create_module(project.id.clone(), "Core".to_string(), String::new()).unwrap();
+        drop(store);
+        let board = |raw: *mut c_char| {
+            let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+            unsafe { openboard_string_free(raw) };
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        let c = |text: &str| CString::new(text).unwrap();
+        let (task_c, lane_c) = (c(&task.id), c(&lanes[1].id));
+        let moved = |kind: &str, to: &str| {
+            let (kind, to) = (c(kind), c(to));
+            board(unsafe {
+                openboard_move_task_to_swimlane(path.as_ptr(), task_c.as_ptr(), lane_c.as_ptr(), 0, kind.as_ptr(), std::ptr::null(), to.as_ptr())
+            })
+        };
+        let after = moved("priority", "high");
+        assert_eq!((after["tasks"][0]["priority"].as_str(), after["tasks"][0]["lane_id"].as_str()), (Some("high"), Some(lanes[1].id.as_str())));
+        let after = moved("module", &module.id);
+        assert_eq!(after["tasks"][0]["module_id"], module.id.as_str());
+        let after = moved("module", "");
+        assert!(after["tasks"][0]["module_id"].is_null());
+        assert!(moved("priority", "nonsense")["error"].is_string());
+        assert!(moved("colour", "x")["error"].is_string());
         let _ = std::fs::remove_dir_all(dir);
     }
 

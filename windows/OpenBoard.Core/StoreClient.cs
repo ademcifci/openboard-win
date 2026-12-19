@@ -317,6 +317,13 @@ public static class StoreClient
             DeserializeBoard(Invoke(storePath, path =>
                 NativeMethods.openboard_move_task(path, task, lane, index))));
 
+    /// <summary>Moves a task and, in the same transaction, sets what its swimlane row stands for. <paramref name="kind"/> is
+    /// "module", "priority" or "label" (null for a plain move); null or empty ids clear the module or label.</summary>
+    public static BoardSnapshot MoveTaskToSwimlane(string storePath, string taskId, string laneId, uint index, string? kind, string? fromId, string? toId) =>
+        WithTwo(taskId, laneId, (task, lane) => WithOptional(kind, kindUtf8 => WithOptional(fromId, fromUtf8 => WithOptional(toId, toUtf8 =>
+            DeserializeBoard(Invoke(storePath, path =>
+                NativeMethods.openboard_move_task_to_swimlane(path, task, lane, index, kindUtf8, fromUtf8, toUtf8)))))));
+
     public static BoardSnapshot UpdateTask(
         string storePath,
         string projectId,

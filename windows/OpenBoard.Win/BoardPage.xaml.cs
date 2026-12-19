@@ -475,8 +475,15 @@ public sealed partial class BoardPage : Page, IContentPage
         _laneStacks.Clear();
         _navItems.Clear();
         _navLanes.Clear();
+        _cellInfo.Clear();
         var laneWidth = _laneWidth;
         var lanes = BoardLanes(board).ToList();
+        if (BoardSwimlanes.IsGrouped(ActiveSwimlanes))
+        {
+            RenderSwimlanes(board, lanes, saved);
+            return;
+        }
+
         var laneCount = lanes.Count;
         var laneIndex = -1;
         foreach (var lane in lanes)
@@ -511,71 +518,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 continue;
             }
 
-            var header = new Grid
-            {
-                Margin = new Thickness(2, 0, 0, 10),
-                ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
-            };
-            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            titleRow.Children.Add(TaskChrome.StatusIcon(lane.Status, 16));
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = lane.Name,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                FontSize = 14,
-                MaxWidth = Math.Max(80, laneWidth - 120),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = TryBrush("OpenBoardPageTextBrush"),
-            });
-            titleRow.Children.Add(new Border
-            {
-                MinWidth = 22,
-                Height = 20,
-                Padding = new Thickness(6, 0, 6, 0),
-                CornerRadius = new CornerRadius(10),
-                Background = TryBrush("OpenBoardComposerBrush")
-                    ?? ObTheme.Brush(Windows.UI.Color.FromArgb(40, 60, 50, 90)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = laneTasks.Count.ToString(),
-                    FontSize = 12,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = TryBrush("OpenBoardMutedBrush"),
-                },
-            });
-            Grid.SetColumn(titleRow, 0);
-            header.Children.Add(titleRow);
-            var menuButton = new Button
-            {
-                Width = 28,
-                Height = 28,
-                Padding = new Thickness(0),
-                Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "", FontSize = 12 },
-                Style = (Style)Application.Current.Resources["ObButtonChrome"],
-                CornerRadius = new CornerRadius(14),
-                Foreground = TryBrush("OpenBoardMutedBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            ToolTipService.SetToolTip(menuButton, "Lane actions");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(menuButton, "Lane actions");
-            Grid.SetColumn(menuButton, 1);
-            header.Children.Add(menuButton);
-            var laneCopy = lane;
-            menuButton.IsTabStop = false;
-            var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin, CornerRadius = new CornerRadius(8) };
-            header.Margin = new Thickness(0);
-            AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
-            AutomationProperties.SetPositionInSet(headerItem, laneIndex + 1);
-            AutomationProperties.SetSizeOfSet(headerItem, laneCount);
-            header.DoubleTapped += async (_, _) => await RenameLaneAsync(laneCopy);
-            _navItems[new(laneIndex, 0)] = (headerItem, menuButton);
-            _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
-            AttachLaneHeaderMenu(headerItem, laneCopy);
-            AttachLaneHeaderMenu(menuButton, laneCopy);
-            menuButton.Click += (_, _) => menuButton.ContextFlyout?.ShowAt(menuButton);
+            var headerItem = BuildLaneHeader(lane, laneIndex, laneCount, laneTasks.Select(t => t.Id).ToList(), laneWidth);
 
             var taskStack = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Stretch };
             _laneStacks[lane.Id] = taskStack;
@@ -652,6 +595,78 @@ public sealed partial class BoardPage : Page, IContentPage
 
         AppendAddLaneColumn();
         RestoreNavFocus(saved);
+    }
+
+    /// <summary>A lane's header: status icon, name, count and the Lane actions button, registered as the lane's first nav stop.</summary>
+    private BoardFocusItem BuildLaneHeader(LaneSummary lane, int laneIndex, int laneCount, IReadOnlyList<string> taskIds, double laneWidth, int? shownCount = null)
+    {
+        var count = shownCount ?? taskIds.Count;
+        var header = new Grid
+        {
+            Margin = new Thickness(2, 0, 0, 10),
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+        };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleRow.Children.Add(TaskChrome.StatusIcon(lane.Status, 16));
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = lane.Name,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 14,
+            MaxWidth = Math.Max(80, laneWidth - 120),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = TryBrush("OpenBoardPageTextBrush"),
+        });
+        titleRow.Children.Add(new Border
+        {
+            MinWidth = 22,
+            Height = 20,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(10),
+            Background = TryBrush("OpenBoardComposerBrush")
+                ?? ObTheme.Brush(Windows.UI.Color.FromArgb(40, 60, 50, 90)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = count.ToString(),
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = TryBrush("OpenBoardMutedBrush"),
+            },
+        });
+        Grid.SetColumn(titleRow, 0);
+        header.Children.Add(titleRow);
+        var menuButton = new Button
+        {
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            Content = new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "", FontSize = 12 },
+            Style = (Style)Application.Current.Resources["ObButtonChrome"],
+            CornerRadius = new CornerRadius(14),
+            Foreground = TryBrush("OpenBoardMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(menuButton, "Lane actions");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(menuButton, "Lane actions");
+        Grid.SetColumn(menuButton, 1);
+        header.Children.Add(menuButton);
+        var laneCopy = lane;
+        menuButton.IsTabStop = false;
+        var headerItem = new BoardFocusItem { Content = header, LaneId = lane.Id, Inner = menuButton, Margin = header.Margin, CornerRadius = new CornerRadius(8) };
+        header.Margin = new Thickness(0);
+        AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, count));
+        AutomationProperties.SetPositionInSet(headerItem, laneIndex + 1);
+        AutomationProperties.SetSizeOfSet(headerItem, laneCount);
+        header.DoubleTapped += async (_, _) => await RenameLaneAsync(laneCopy);
+        _navItems[new(laneIndex, 0)] = (headerItem, menuButton);
+        _navLanes.Add((lane.Id, taskIds));
+        AttachLaneHeaderMenu(headerItem, laneCopy);
+        AttachLaneHeaderMenu(menuButton, laneCopy);
+        menuButton.Click += (_, _) => menuButton.ContextFlyout?.ShowAt(menuButton);
+        return headerItem;
     }
 
     private void AppendAddLaneColumn()

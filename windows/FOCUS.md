@@ -94,6 +94,15 @@ The bar (cards and list rows, `CreateSelectionBar`) matches the sidebar's select
 and is at least 3:1 against the card fill. Screen readers get `SelectionItem.IsSelected` on cards (not lane headers).
 `CheckFocusVisualsAsync` drives all three states in both layouts.
 
+## Swimlanes (Settings turns them on; Board, Kanban layout only)
+
+A swimlane board keeps the roving model: each lane is still one column. Row 0 is the lane header, rows 1..n are that lane's cards
+read row by row (swimlane row 1's cards, then row 2's, ...), and the last stop is the lane's "Add work item" in the footer under
+the last row. Up and Down therefore walk the lane's cards in visual order; Left and Right keep the row index, as on the plain board.
+The swimlane row headers are ordinary Tab stops (buttons named "High, 2 work items, expanded"), outside the roving model: Enter or Space
+collapses or expands the row, and focus is put back on that header after the board is rebuilt. Cards of a collapsed row are not nav
+stops. In label mode a task with several labels shows in each label's row, so it is a stop in each. `CheckSwimlanesAsync` drives the setting, the rows, a drop and collapse.
+
 ## Not covered
 
 Everything above, including the archived-restore and delete-lane dialogs and the "Counts as" submenu, is driven by

@@ -202,6 +202,19 @@ internal static class AppPreferences
         }
     }
 
+    /// <summary>Swimlanes are off until Settings turns them on; then each project's Display menu picks the grouping.</summary>
+    public static bool SwimlanesEnabled
+    {
+        get => LoadBlob().SwimlanesEnabled ?? false;
+        set
+        {
+            var blob = LoadBlob();
+            blob.SwimlanesEnabled = value;
+            SaveBlob(blob);
+            BoardDisplayChanged?.Invoke();
+        }
+    }
+
     public static bool ShowSidebarModulesAndLabels
     {
         get => LoadBlob().ShowSidebarModulesAndLabels ?? true;
@@ -289,6 +302,7 @@ internal static class AppPreferences
         public bool? ShowModuleOnCards { get; set; }
         public bool? SidebarPinsExpanded { get; set; }
         public bool? ShowSidebarModulesAndLabels { get; set; }
+        public bool? SwimlanesEnabled { get; set; }
         public bool? SidebarModulesExpanded { get; set; }
         public bool? SidebarLabelsExpanded { get; set; }
         public bool? CompactCardDensity { get; set; }
