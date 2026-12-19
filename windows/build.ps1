@@ -61,15 +61,20 @@ Write-Host "Copied $dllName to $runtimeDir"
 # A C function in a plugin crate reaches the DLL only if full\src\lib.rs refers to the crate; without it the build still
 # succeeds and the app fails at run time. Load the DLL and look the exports up (x64 build on an x64 PC only).
 if (-not $arm) {
-    Add-Type -Namespace OpenBoardBuild -Name Native -MemberDefinition @'
+    if (-not ('OpenBoardBuild.Native' -as [type])) {
+        Add-Type -Namespace OpenBoardBuild -Name Native -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr LoadLibrary(string path);
 [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Ansi)] public static extern System.IntPtr GetProcAddress(System.IntPtr module, string name);
+[System.Runtime.InteropServices.DllImport("kernel32")] public static extern bool FreeLibrary(System.IntPtr module);
 '@
+    }
     $module = [OpenBoardBuild.Native]::LoadLibrary((Join-Path $runtimeDir $dllName))
     if ($module -eq [System.IntPtr]::Zero) { throw "Could not load $dllName from $runtimeDir." }
-    foreach ($export in "openboard_projects_json", "openboard_string_free", "openboard_sync_status", "openboard_sync_server_claim") {
-        if ([OpenBoardBuild.Native]::GetProcAddress($module, $export) -eq [System.IntPtr]::Zero) { throw "$dllName does not export $export." }
-    }
+    $missing = @("openboard_projects_json", "openboard_string_free", "openboard_sync_status", "openboard_sync_server_claim") |
+        Where-Object { [OpenBoardBuild.Native]::GetProcAddress($module, $_) -eq [System.IntPtr]::Zero }
+    # Free it again: a loaded DLL cannot be overwritten by the next build in this PowerShell session.
+    [void][OpenBoardBuild.Native]::FreeLibrary($module)
+    if ($missing) { throw "$dllName does not export: $($missing -join ', ')." }
 }
 
 Write-Host ".NET ($dotnetConfig, $platform)"
