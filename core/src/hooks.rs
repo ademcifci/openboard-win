@@ -29,9 +29,15 @@ impl StoreHooks {
 }
 
 static HOOKS: OnceLock<StoreHooks> = OnceLock::new();
+
+/// The registered hooks, else `NONE`. Not fixed by the first use: registering after a store was opened still takes
+/// effect for the next open (the open before it ran without the hooks).
+fn current() -> &'static StoreHooks {
+    HOOKS.get().unwrap_or(&StoreHooks::NONE)
+}
 static COMMANDS: Mutex<Vec<(&'static str, Command)>> = Mutex::new(Vec::new());
 
-/// Installs the hooks. Call once, before the first store is opened; false if hooks are already in use.
+/// Installs the hooks. Call once, first thing, so no store is opened without them; false if some are installed already.
 pub fn register_hooks(hooks: StoreHooks) -> bool {
     HOOKS.set(hooks).is_ok()
 }
@@ -50,11 +56,11 @@ pub(crate) fn command(name: &str) -> Option<Command> {
 }
 
 pub(crate) fn before_migrations(conn: &Connection, migration_count: usize) -> Result<(), CoreError> {
-    (HOOKS.get_or_init(|| StoreHooks::NONE).before_migrations)(conn, migration_count)
+    (current().before_migrations)(conn, migration_count)
 }
 
 pub(crate) fn after_migrations(conn: &Connection) -> Result<(), CoreError> {
-    (HOOKS.get_or_init(|| StoreHooks::NONE).after_migrations)(conn)
+    (current().after_migrations)(conn)
 }
 
 fn refuse_pending_migration(conn: &Connection, migration_count: usize) -> Result<(), CoreError> {

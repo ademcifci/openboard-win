@@ -50,6 +50,7 @@ struct Pair {
 }
 
 pub(super) fn open(path: &Path) -> Arc<ProjectStore> {
+    crate::register();
     ProjectStore::open(path.to_string_lossy().into_owned()).unwrap()
 }
 
