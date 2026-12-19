@@ -96,6 +96,19 @@ public sealed class TaskSummary
     [JsonPropertyName("completed_at")]
     public long? CompletedAt { get; set; }
 
+    [JsonPropertyName("created_at")]
+    public long CreatedAt { get; set; }
+
+    /// <summary>The agent that holds the task or held it last (empty when none).</summary>
+    [JsonPropertyName("agent")]
+    public string Agent { get; set; } = string.Empty;
+
+    /// <summary>"working" and "blocked" hold the task; "idle" and empty do not.</summary>
+    [JsonPropertyName("agent_session")]
+    public string AgentSession { get; set; } = string.Empty;
+
+    public bool HeldByAgent => AgentSession is "working" or "blocked";
+
     public string Label(string projectKey) => $"{projectKey}-{Number}";
 }
 

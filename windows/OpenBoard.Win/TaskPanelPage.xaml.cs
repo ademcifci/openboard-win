@@ -182,6 +182,7 @@ public sealed partial class TaskPanelPage : Page
         SetSaveStatus(string.Empty);
         _linksKey = null;
         _ = RefreshLinksAsync();
+        ShowFacts(task);
         if (TabHistory.IsChecked == true)
         {
             await LoadHistoryAsync(task.Id);
@@ -530,6 +531,40 @@ public sealed partial class TaskPanelPage : Page
         }
         catch (Exception error) { SetSaveStatus(error.Message, error: true); }
         finally { _saveGate.Release(); }
+    }
+
+    private void ShowFacts(TaskSummary task)
+    {
+        static string When(long millis) => DateTimeOffset.FromUnixTimeMilliseconds(millis).ToLocalTime().ToString("g");
+        var facts = $"Created {When(task.CreatedAt)}";
+        if (task.CompletedAt is { } done)
+        {
+            facts += $"\nCompleted {When(done)}";
+        }
+
+        TaskFactsText.Text = facts;
+        AgentRow.Visibility = task.HeldByAgent ? Visibility.Visible : Visibility.Collapsed;
+        AgentText.Text = $"Held by {task.Agent} ({task.AgentSession})";
+    }
+
+    private async void OnReleaseClick(object sender, RoutedEventArgs e)
+    {
+        var session = Shell?.Session;
+        if (session?.Project is not { } project || session.SelectedTask is not { } task)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => StoreClient.ReleaseTask(project.StorePath, task.Id));
+            session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
+            SetSaveStatus($"Released from {task.Agent}.");
+        }
+        catch (Exception error)
+        {
+            SetSaveStatus(error.Message, error: true);
+        }
     }
 
     private async void OnDoneClick(object sender, RoutedEventArgs e)

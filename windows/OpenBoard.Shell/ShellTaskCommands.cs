@@ -10,6 +10,8 @@ public static class ShellTaskCommands
         || loaded.Title != current.Title || loaded.Notes != current.Notes
         || loaded.Priority != current.Priority || loaded.Kind != current.Kind
         || loaded.LaneId != current.LaneId || loaded.ModuleId != current.ModuleId
+        || loaded.Agent != current.Agent || loaded.AgentSession != current.AgentSession
+        || loaded.CompletedAt != current.CompletedAt
         || loaded.DueDate != current.DueDate || !loaded.LabelIds.SequenceEqual(current.LabelIds);
 
     /// <summary>Moves the task one lane left or right; null (and nothing changes) at the first or last lane.</summary>
