@@ -162,7 +162,8 @@ per-project accent, the app-icon picker): see [PARITY.md](PARITY.md) for each fe
 it is tested.
 
 - **Shell:** sidebar with the project list and project dots, Mica, inset page card (toggle and inset in Settings), menu bar in the title bar, Home dashboard, a floating notice for errors and confirmations, a clear screen when the data file cannot be opened.
-- **Board:** Kanban and list, drag-move in both, lanes with "Counts as", filters, a **...** menu on every card, and a task panel with History.
+- **Board:** Kanban and list, drag-move in both, lanes with "Counts as", filters, a **...** menu on every card, and a task panel with History (with Restore this value), Created and Completed times, and a Release button for work items an agent holds. Optional **swimlanes** (Settings › Launch turns them on; Display › Swimlanes picks module, priority or label per project) for the Kanban layout.
+- **Git and other tools:** a project can point at a local Git repository (Project settings; per PC, not synced), and a work item can link to a commit with a details dialog and Open on GitHub (needs Git). Links that connectors make to items in other tools show read-only under Outside in the task panel.
 - **Notes:** Markdown with a toolbar and preview, clickable checklist boxes, Enter continues lists, fenced code with copy, links.
 - **Links:** link a work item to another one (blocks, blocked by, relates to) or to evidence (a URL or file path); a "Blocked" chip shows on cards and rows while an open item blocks them. Ctrl+Shift+L, the Task menu, the card menu or the palette adds a link; the task panel lists and removes them. The CLI and MCP have `link` and `unlink`. Not in the Mac app.
 - **Commands:** the Ctrl+K palette searches and runs task and project commands; shortcuts use Ctrl and Alt (see Settings in the app).
