@@ -66,6 +66,9 @@ internal static class NativeMethods
     public static extern nint openboard_release_task(nint pathUtf8, nint taskIdUtf8, nint agentUtf8, nint claimUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_restore_change(nint pathUtf8, nint changeUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_delete_task(nint pathUtf8, nint projectIdUtf8, nint taskIdUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

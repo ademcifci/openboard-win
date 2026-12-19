@@ -36,4 +36,18 @@ public sealed class TaskChangeEntry
 
     [JsonPropertyName("new_value")]
     public string NewValue { get; set; } = string.Empty;
+
+    [JsonPropertyName("actor")]
+    public string Actor { get; set; } = string.Empty;
+
+    /// <summary>Empty for an edit made here; "older", "refused" and so on for one that came from another device.</summary>
+    [JsonPropertyName("outcome")]
+    public string Outcome { get; set; } = string.Empty;
+
+    /// <summary>The entry's number in this store, for restoring it; 0 when it has none.</summary>
+    [JsonPropertyName("seq")]
+    public long Seq { get; set; }
+
+    /// <summary>Whether "Restore this value" makes sense: the entry set a value (not the task's creation).</summary>
+    public bool CanRestore => Seq > 0 && Field != "created";
 }

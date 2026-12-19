@@ -1031,6 +1031,20 @@ pub unsafe extern "C" fn openboard_task_history_json(path: *const c_char, task_i
     }))
 }
 
+/// Brings back the value a task's History entry set, as a new edit (`change` is `t<seq>`); returns `true`.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_restore_change(path: *const c_char, change: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store2(path, change, |store, change| {
+            store.restore_change(change)?;
+            Ok("true".to_string())
+        })
+    }))
+}
+
 /// # Safety
 /// Pointers must be valid UTF-8.
 #[unsafe(no_mangle)]
@@ -1776,6 +1790,31 @@ mod tests {
         assert_eq!(state["agent_session"], "blocked");
         let released = call(unsafe { openboard_release_task(path.as_ptr(), id.as_ptr(), null, null) });
         assert_eq!((released["agent"].as_str(), released["agent_session"].as_str()), (Some("claude"), Some("idle")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_change_brings_back_an_earlier_priority() {
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("History".to_string()).unwrap();
+        let lane_id = store.lanes(project.id.clone()).unwrap()[0].id.clone();
+        let task = store.create_task(lane_id, "First".to_string(), true).unwrap();
+        let high = store.update_task(TaskItem { priority: Priority::High, ..task.clone() }).unwrap();
+        store.update_task(TaskItem { priority: Priority::Low, ..high }).unwrap();
+        let latest = store.task_history(task.id.clone()).unwrap();
+        let entry = latest.iter().find(|c| c.field == "priority" && c.new_value == "High").unwrap();
+        assert!(entry.seq > 0);
+        let change = CString::new(format!("t{}", entry.seq)).unwrap();
+        let text = |raw: *mut c_char| {
+            let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+            unsafe { openboard_string_free(raw) };
+            text
+        };
+        assert_eq!(text(unsafe { openboard_restore_change(path.as_ptr(), change.as_ptr()) }), "true");
+        assert_eq!(store.tasks(project.id).unwrap()[0].priority, Priority::High);
+        let bad = CString::new("x1").unwrap();
+        assert!(text(unsafe { openboard_restore_change(path.as_ptr(), bad.as_ptr()) }).contains("error"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
