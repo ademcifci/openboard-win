@@ -23,8 +23,8 @@ mod git;
 // openboard-win: extension points for our sync (docs/SYNC-PLUGIN-PLAN.md)
 pub mod hooks;
 // openboard-win: what plugins/sync needs from this crate
-pub mod plugin_api;
 mod model;
+pub mod plugin_api;
 // openboard-win: our modules: platform paths, data from the previous app name
 pub mod paths;
 pub mod previous;

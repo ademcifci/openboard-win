@@ -6,9 +6,9 @@
 //! `obsync_*` tables: the setup secret's hash, the TOTP seed, lockout counters, tokens (hashes only), and what a
 //! client remembers of each server.
 
-use std::collections::BTreeMap;
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::collections::BTreeMap;
 
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
@@ -644,7 +644,13 @@ impl ClientSync {
         };
         self.rounds += 1;
         self.pending = Some((more, sent_clock));
-        Ok(Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(self.token.clone()), body, client: None })
+        Ok(Request {
+            method: "POST".into(),
+            path: "/v1/sync".into(),
+            bearer: Some(self.token.clone()),
+            body,
+            client: None,
+        })
     }
 
     /// Applies a response and returns true when both sides are caught up.
@@ -655,13 +661,10 @@ impl ClientSync {
             let message = serde_json::from_str::<Value>(&response.body)
                 .ok()
                 .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
-            return Err(crate::invalid(
-                message.unwrap_or_else(|| format!("The server answered {}.", response.status)),
-            ));
+            return Err(crate::invalid(message.unwrap_or_else(|| format!("The server answered {}.", response.status))));
         }
-        let reply: Reply = serde_json::from_str(&response.body).map_err(|e| {
-            crate::invalid(format!("The server sent something this version does not understand: {e}"))
-        })?;
+        let reply: Reply = serde_json::from_str(&response.body)
+            .map_err(|e| crate::invalid(format!("The server sent something this version does not understand: {e}")))?;
         if reply.protocol != PROTOCOL {
             return Err(crate::invalid(format!(
                 "The server speaks sync protocol {}, this one speaks {PROTOCOL}. Update OpenBoard on both sides.",

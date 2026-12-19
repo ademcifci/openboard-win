@@ -1,9 +1,9 @@
 //! The client against a real local HTTP listener that wraps `http::handle` (test code only: no server is shipped).
 //! The credential store entries use a service name of their own, so a real OpenBoard identity is never touched.
 
-use std::io::{BufRead, BufReader, Read, Write};
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -102,7 +102,11 @@ fn answer(stream: TcpStream, store: &ProjectStore, prefix: &str) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let reply = match path.strip_prefix(prefix) {
-        Some(path) => handle(store, unix(), &Request { method, path: path.into(), bearer, body: String::from_utf8(body).unwrap(), client: None }),
+        Some(path) => handle(
+            store,
+            unix(),
+            &Request { method, path: path.into(), bearer, body: String::from_utf8(body).unwrap(), client: None },
+        ),
         None => super::http::Response { status: 404, body: "{}".into() },
     };
     let mut stream = stream;

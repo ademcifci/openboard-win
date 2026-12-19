@@ -1,8 +1,8 @@
 //! Native HTTP transport for the shared sync handler.
 
-use std::collections::HashMap;
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -78,7 +78,8 @@ async fn handle(State(state): State<ServerState>, request: HttpRequest<Body>) ->
         let (scheme, token) = value.split_once(' ')?;
         scheme.eq_ignore_ascii_case("bearer").then(|| token.to_string())
     });
-    let request = Request { method: parts.method.to_string(), path: parts.uri.path().to_string(), bearer, body, client };
+    let request =
+        Request { method: parts.method.to_string(), path: parts.uri.path().to_string(), bearer, body, client };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_secs());
     match tokio::task::spawn_blocking(move || http::handle(&store, now, &request)).await {
         Ok(response) => json_response(
@@ -176,8 +177,13 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<String> {
 }
 
 fn authorized(store: &ProjectStore, token: &str) -> bool {
-    let request =
-        Request { method: "GET".into(), path: "/v1/devices".into(), bearer: Some(token.into()), body: String::new(), client: None };
+    let request = Request {
+        method: "GET".into(),
+        path: "/v1/devices".into(),
+        bearer: Some(token.into()),
+        body: String::new(),
+        client: None,
+    };
     http::handle(store, now(), &request).status == 200
 }
 
@@ -313,9 +319,7 @@ pub(crate) fn cli(store_path: &str, args: Vec<String>) -> i32 {
         }
         #[cfg(not(feature = "serve-iroh"))]
         if iroh {
-            return Err(crate::invalid(
-                "This build has no desktop-peer support; build with the serve-iroh feature.",
-            ));
+            return Err(crate::invalid("This build has no desktop-peer support; build with the serve-iroh feature."));
         }
         let store = ProjectStore::open(store_path.to_string())?;
         let secret = std::env::var("OPENBOARD_SETUP_SECRET").ok().filter(|value| !value.is_empty());
@@ -451,7 +455,12 @@ mod tests {
         let (status, body) = request(address, "GET", "/", None, "").await;
         assert_eq!((status, body.as_str()), (200, "<h1>OpenBoard</h1>"));
         let page = raw_request(address, "GET", "/", None, "").await.to_lowercase();
-        for header in [format!("content-security-policy: {}", CSP.to_lowercase()), "x-frame-options: deny".into(), "referrer-policy: no-referrer".into(), "x-content-type-options: nosniff".into()] {
+        for header in [
+            format!("content-security-policy: {}", CSP.to_lowercase()),
+            "x-frame-options: deny".into(),
+            "referrer-policy: no-referrer".into(),
+            "x-content-type-options: nosniff".into(),
+        ] {
             assert!(page.contains(&header), "missing {header}");
         }
         assert_eq!(request(address, "GET", "/private.sqlite", None, "").await.0, 404);
@@ -468,7 +477,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
-            axum::serve(listener, router(store, None).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap()
+            axum::serve(listener, router(store, None).into_make_service_with_connect_info::<SocketAddr>())
+                .await
+                .unwrap()
         });
         let claim = r#"{"secret":"a sufficiently long setup secret","device":"pc","name":"Test PC"}"#;
         assert_eq!(request(address, "POST", "/v1/claim", None, claim).await.0, 200);
@@ -496,7 +507,10 @@ mod tests {
     #[test]
     fn the_php_host_headers_match_the_native_ones() {
         let example = include_str!("../../../web/shared-hosting/apache.htaccess.example");
-        assert!(example.contains(&format!("Content-Security-Policy \"{CSP}\"")), "the example's CSP differs from serve.rs");
+        assert!(
+            example.contains(&format!("Content-Security-Policy \"{CSP}\"")),
+            "the example's CSP differs from serve.rs"
+        );
         for (name, value) in SECURITY_HEADERS {
             assert!(example.contains(&format!("{name} \"{value}\"")), "the example lacks {name}");
         }

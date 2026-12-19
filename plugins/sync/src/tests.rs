@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock};
 use rusqlite::Connection;
 
 use super::{TABLES, exchange as x};
-use openboard_core::plugin_api as db;
 use openboard_core::CoreError;
+use openboard_core::plugin_api as db;
 use openboard_core::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);

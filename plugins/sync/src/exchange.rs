@@ -5,9 +5,9 @@
 //! `check_done` on theirs. The acceptor reads the first frame before it knows it is a session (it may be an unpair),
 //! so `check_hello` takes it as it arrived.
 
-use std::collections::BTreeMap;
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 

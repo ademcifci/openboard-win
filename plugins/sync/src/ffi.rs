@@ -6,10 +6,10 @@ use std::os::raw::c_char;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::net::{self, KEY_SERVICE, SyncService};
+use crate::{StoreAccess as _, SyncStore as _};
 use openboard_core::plugin_api::{catch_store, json_string, with_store, with_store2};
 use openboard_core::{CoreError, ProjectStore};
-use crate::{StoreAccess as _, SyncStore as _};
-use crate::net::{self, KEY_SERVICE, SyncService};
 
 type Services = Mutex<HashMap<String, Arc<SyncService>>>;
 
@@ -19,8 +19,7 @@ fn services() -> std::sync::MutexGuard<'static, HashMap<String, Arc<SyncService>
 }
 
 fn key(store: &ProjectStore) -> String {
-    std::fs::canonicalize(store.path())
-        .map_or_else(|_| store.path().to_string(), |p| p.to_string_lossy().into_owned())
+    std::fs::canonicalize(store.path()).map_or_else(|_| store.path().to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// The running service, started first when sync is on for the store and it is stopped.

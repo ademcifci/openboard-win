@@ -11,9 +11,9 @@
 //! Peers are found through n0's DNS and relays, or a relay of the store's own (`sync relay`), or, in local-only mode,
 //! only by mDNS on the local network with no relay.
 
-use std::collections::{BTreeMap, HashSet};
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

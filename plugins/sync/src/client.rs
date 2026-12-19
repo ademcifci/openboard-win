@@ -5,9 +5,9 @@
 //! One server per store. Its address is in `obsync_setting`; the device token and, on the PC that claimed it, the TOTP
 //! link are in the OS credential store like the iroh key (a key file elsewhere), never in the SQLite store.
 
-use std::time::Duration;
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::time::Duration;
 
 use data_encoding::BASE32_NOPAD;
 use rusqlite::Connection;

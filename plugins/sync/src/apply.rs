@@ -7,8 +7,8 @@ use super::{
     ChangeSet, ORDERS, RELAY_PREFIX, Stamp, TABLES, Tomb, bump, cell_cols, in_tx, keys, own_device, require_enabled,
     stamp, where_keys,
 };
-use openboard_core::plugin_api as db;
 use openboard_core::CoreError;
+use openboard_core::plugin_api as db;
 use openboard_core::{TaskItem, TaskStatus};
 
 #[derive(Default, Serialize)]
@@ -48,8 +48,7 @@ struct Conflict {
 type Columns = BTreeMap<&'static str, Vec<String>>;
 
 pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> {
-    let set: ChangeSet =
-        serde_json::from_str(json).map_err(|e| crate::invalid(format!("Not a change set: {e}")))?;
+    let set: ChangeSet = serde_json::from_str(json).map_err(|e| crate::invalid(format!("Not a change set: {e}")))?;
     require_enabled(conn)?;
     if set
         .cells
@@ -613,7 +612,10 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
             tx.query_row("SELECT coalesce(max(sort_order), 0) + 1 FROM task WHERE lane_id = ?1", [backlog], |r| {
                 r.get(0)
             })?;
-        db::upsert_task(tx, &db::with_status(TaskItem { lane_id: backlog.clone(), sort_order: next, ..item }, lane.status))?;
+        db::upsert_task(
+            tx,
+            &db::with_status(TaskItem { lane_id: backlog.clone(), sort_order: next, ..item }, lane.status),
+        )?;
         // The other side may have dropped it, or its history, labels, links and pins, with no word: send them all again.
         let mut family: Vec<(&str, String)> = vec![("task", task.clone())];
         let ids = |sql: &str| -> Result<Vec<String>, CoreError> {

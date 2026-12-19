@@ -1,9 +1,9 @@
 //! Network tests: in-process services on loopback, no relay and no DNS (peers found through a shared address book).
 //! The one test that needs the internet is `#[ignore]`d.
 
-use std::path::{Path, PathBuf};
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};

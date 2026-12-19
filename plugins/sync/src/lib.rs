@@ -55,10 +55,7 @@ type Stamp = (i64, String);
 /// Installs what this crate adds to `openboard_core`: the hooks around the migrations and the `sync` and `serve`
 /// subcommands. Call it first thing in a program, before any store is opened (see `openboard_core::hooks`).
 pub fn register() {
-    openboard_core::hooks::register_hooks(openboard_core::hooks::StoreHooks {
-        before_migrations,
-        after_migrations,
-    });
+    openboard_core::hooks::register_hooks(openboard_core::hooks::StoreHooks { before_migrations, after_migrations });
     openboard_core::hooks::register_command("sync", cli_sync);
     openboard_core::hooks::register_command("serve", cli_serve);
 }

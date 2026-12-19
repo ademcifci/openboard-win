@@ -195,7 +195,10 @@ fn board_json(store: &ProjectStore, project_id: &str) -> Result<String, CoreErro
     json_string(&BoardJson { lanes, tasks, data_version, blocked })
 }
 
-pub(crate) unsafe fn with_store(path: *const c_char, run: impl FnOnce(&ProjectStore) -> Result<String, CoreError>) -> *mut c_char {
+pub(crate) unsafe fn with_store(
+    path: *const c_char,
+    run: impl FnOnce(&ProjectStore) -> Result<String, CoreError>,
+) -> *mut c_char {
     let Ok(path) = (unsafe { string_from_raw(path) }) else {
         return pass_string(r#"{"error":"invalid path"}"#);
     };

@@ -1,6 +1,6 @@
-use serde_json::{Value, json};
 #[allow(unused_imports)]
 use crate::{StoreAccess as _, SyncStore as _};
+use serde_json::{Value, json};
 
 use super::http::{Request, check_code, client_sync_with, handle, handle_with, run_one, set_setup_secret, totp};
 use super::tests::{Cleanup, dump, fresh_path, open, peer, tick};
@@ -14,7 +14,13 @@ fn call(s: &ProjectStore, now: u64, method: &str, path: &str, bearer: Option<&st
     let r = handle(
         s,
         now,
-        &Request { method: method.into(), path: path.into(), bearer: bearer.map(Into::into), body: body.to_string(), client: None },
+        &Request {
+            method: method.into(),
+            path: path.into(),
+            bearer: bearer.map(Into::into),
+            body: body.to_string(),
+            client: None,
+        },
     );
     (r.status, serde_json::from_str(&r.body).unwrap())
 }
@@ -183,7 +189,10 @@ fn fifty_wrong_codes_from_many_addresses_lock_everyone() {
     // A day later the table has forgotten the addresses it counted.
     let later = now + 2 * 86_400;
     assert_eq!(login_from(&s, later, "000000", "10.0.9.9").0, 403);
-    let kept: i64 = s.connection().query_row("SELECT COUNT(*) FROM obsync_http_state WHERE k LIKE 'seen@%'", [], |r| r.get(0)).unwrap();
+    let kept: i64 = s
+        .connection()
+        .query_row("SELECT COUNT(*) FROM obsync_http_state WHERE k LIKE 'seen@%'", [], |r| r.get(0))
+        .unwrap();
     assert!(kept <= 51, "{kept} addresses kept");
 }
 
@@ -208,7 +217,8 @@ fn tokens_from_before_expiry_count_from_their_last_use() {
     let conn = s.connection();
     conn.execute_batch("DROP TABLE IF EXISTS obsync_http_token; CREATE TABLE obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID; INSERT INTO obsync_http_token VALUES ('h', 'd', 'n', 1234, 0);").unwrap();
     super::http::ensure(&conn).unwrap();
-    let issued: i64 = conn.query_row("SELECT issued FROM obsync_http_token WHERE hash = 'h'", [], |r| r.get(0)).unwrap();
+    let issued: i64 =
+        conn.query_row("SELECT issued FROM obsync_http_token WHERE hash = 'h'", [], |r| r.get(0)).unwrap();
     assert_eq!(issued, 1234);
 }
 
@@ -267,8 +277,13 @@ fn errors_use_the_documented_statuses() {
     assert_eq!(call(&s, NOW, "GET", "/v1/sync", Some(&a), json!({})).0, 404);
     assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
     assert_eq!(call(&s, NOW, "POST", "/v1/claim", None, json!("not an object")).0, 400);
-    let big =
-        Request { method: "POST".into(), path: "/v1/sync".into(), bearer: Some(a.clone()), body: " ".repeat(9 << 20), client: None };
+    let big = Request {
+        method: "POST".into(),
+        path: "/v1/sync".into(),
+        bearer: Some(a.clone()),
+        body: " ".repeat(9 << 20),
+        client: None,
+    };
     assert_eq!(handle(&s, NOW, &big).status, 413);
 }
 

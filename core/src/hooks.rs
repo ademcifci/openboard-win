@@ -26,7 +26,6 @@ impl StoreHooks {
     /// in the database and keep capturing.
     pub const NONE: StoreHooks =
         StoreHooks { before_migrations: refuse_pending_migration, after_migrations: |_| Ok(()) };
-
 }
 
 static HOOKS: OnceLock<StoreHooks> = OnceLock::new();
