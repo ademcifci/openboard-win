@@ -135,6 +135,7 @@ public sealed partial class MainWindow
                 ShowShellError("Automatic backup failed", backupError.Message);
             }
             StartSync();
+            StartConnectors();
             RebuildGoToProjectMenu();
             RebuildSidebarNav();
             if (NavigationSelfTestEnabled)
@@ -173,6 +174,20 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             ShowShellError("Sync could not start", error.Message);
+        }
+    }
+
+    /// <summary>Starts running connectors by their mode while the app is open, as the Mac app does. Quiet when another process runs them.</summary>
+    private async void StartConnectors()
+    {
+        var path = _storePath;
+        try
+        {
+            await Task.Run(() => StoreClient.ConnectorsStart(path));
+        }
+        catch (Exception error)
+        {
+            ShowShellError("Connectors could not start", error.Message);
         }
     }
 

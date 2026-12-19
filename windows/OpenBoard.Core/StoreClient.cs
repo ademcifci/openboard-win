@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace OpenBoard.Core;
 
 /// <summary>Reads and writes the SQLite store through the Rust core DLL.</summary>
-public static class StoreClient
+public static partial class StoreClient
 {
     public static string DefaultStorePath()
     {

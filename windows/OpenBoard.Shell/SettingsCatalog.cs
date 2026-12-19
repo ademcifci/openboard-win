@@ -15,6 +15,7 @@ public static class SettingsCatalog
         new("backups", "Backups", "Data", ["backup", "now", "restore", "copy", "last", "show", "folder"]),
         new("import-export", "Import and export", "Data", ["json", "merge", "replace", "file", "menu"]),
         new("cli", "Command line", "Command line", ["openboard", "path", "scripts", "agents", "ai", "terminal", "mcp"]),
+        new("connectors", "Connectors", "Connectors", ["connector", "run", "schedule", "integration", "s3", "inbox", "automation", "services", "plugin"]),
         new("sync", "Sync", "Sync", ["devices", "pc", "pair", "peers", "network", "computers"]),
         new("start-with-windows", "Start with Windows", "Launch", ["startup", "login", "sign", "tray", "minimised", "minimized", "boot"]),
         new("launch-page", "Open on launch", "Launch", ["startup", "home", "last", "viewed", "project", "page"]),

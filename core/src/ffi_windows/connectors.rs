@@ -157,6 +157,72 @@ pub unsafe extern "C" fn openboard_connector_run_now(path: *const c_char, id: *c
     }))
 }
 
+/// Turns a connector on or off; for one project when `project_id` is not empty. `{"ok":true}` or `{"error":...}`.
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_set_enabled(
+    path: *const c_char,
+    id: *const c_char,
+    enabled: bool,
+    project_id: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(project) = string_from_raw(project_id) else {
+            return super::pass_string(r#"{"error":"invalid argument"}"#);
+        };
+        with_hub(path, id, |hub, id| {
+            hub.set_enabled(id, enabled, Some(project).filter(|project| !project.is_empty()))?;
+            Ok(r#"{"ok":true}"#.to_string())
+        })
+    }))
+}
+
+/// A pace or cron line of the person's own; empty goes back to the connector's own. Refusals come back as `error`.
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_set_every(
+    path: *const c_char,
+    id: *const c_char,
+    every: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(every) = string_from_raw(every) else { return super::pass_string(r#"{"error":"invalid argument"}"#) };
+        with_hub(path, id, |hub, id| {
+            hub.set_every(id, Some(every).filter(|every| !every.is_empty()))?;
+            Ok(r#"{"ok":true}"#.to_string())
+        })
+    }))
+}
+
+/// Stops the connector's current run.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_stop_run(path: *const c_char, id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, id, |hub, id| {
+            hub.stop_run(id);
+            Ok(r#"{"ok":true}"#.to_string())
+        })
+    }))
+}
+
+/// The tail of the connector's log as `{"log":"..."}`.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_log(path: *const c_char, id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, id, |hub, id| Ok(json!({ "log": hub.log(id)? }).to_string()))
+    }))
+}
+
 /// Starts running connectors by their mode. `{"running_here":false}` when another process runs them.
 ///
 /// # Safety
@@ -256,6 +322,26 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert!(call(unsafe { openboard_connectors_generation(path.as_ptr()) })["generation"].as_u64().unwrap() > 0);
+        let empty = CString::new("").unwrap();
+        let every = CString::new("5m").unwrap();
+        assert!(
+            call(unsafe { openboard_connector_set_every(path.as_ptr(), echo.as_ptr(), every.as_ptr()) })["error"]
+                .is_string(),
+            "a manual connector has no pace"
+        );
+        assert_eq!(
+            call(unsafe { openboard_connector_set_enabled(path.as_ptr(), echo.as_ptr(), true, empty.as_ptr()) })["ok"],
+            json!(true)
+        );
+        assert_eq!(call(unsafe { openboard_connector_json(path.as_ptr(), echo.as_ptr()) })["enabled"], json!(true));
+        assert!(
+            call(unsafe { openboard_connector_log(path.as_ptr(), echo.as_ptr()) })["log"]
+                .as_str()
+                .unwrap()
+                .contains("--- exit 0 ---")
+        );
+        assert_eq!(call(unsafe { openboard_connector_stop_run(path.as_ptr(), echo.as_ptr()) })["ok"], json!(true));
+
         call(unsafe { openboard_connectors_stop(path.as_ptr()) });
         let missing = CString::new("nope").unwrap();
         assert!(call(unsafe { openboard_connector_json(path.as_ptr(), missing.as_ptr()) })["error"].is_string());

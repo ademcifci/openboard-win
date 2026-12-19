@@ -258,6 +258,18 @@ internal static class NativeMethods
         nint moduleIdUtf8,
         nint dueDateUtf8);
 
+    // Connectors (core/src/ffi_windows/connectors.rs): a thin layer over upstream's ConnectorHub.
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_json(nint pathUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_json(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_run_now(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_stop_run(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_log(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_set_enabled(nint pathUtf8, nint idUtf8, [MarshalAs(UnmanagedType.I1)] bool enabled, nint projectIdUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_set_every(nint pathUtf8, nint idUtf8, nint everyUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_start(nint pathUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_stop(nint pathUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_generation(nint pathUtf8);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_sync_status(nint pathUtf8);
 

@@ -1104,6 +1104,18 @@ try {
         } finally { Close-Settings }
     }
 
+    Step "Settings opens the Connectors dialog, which says so when none are installed" {
+        try {
+            Send "^,"
+            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            Invoke-ConfirmButton "Connectors"
+            if (-not (Find-TextContains "No connectors" 4000)) { throw "The Connectors dialog did not open with its empty message." }
+            if (Find-ByNameAndType "Run all" ([Windows.Automation.ControlType]::Button) 500) { throw "Run all showed with no connectors." }
+            Send "{ESC}"
+            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+        } finally { Close-Settings }
+    }
+
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
         Open-SyncDialog
         if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }
