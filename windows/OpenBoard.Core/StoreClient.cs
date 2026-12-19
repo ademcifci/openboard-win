@@ -619,6 +619,11 @@ public static class StoreClient
             DeserializeHistory(InvokeRead(storePath, path =>
                 NativeMethods.openboard_task_history_json(path, taskIdUtf8))));
 
+    /// <summary>Brings back the value a History entry set, as a new edit (token t&lt;seq&gt;).</summary>
+    public static void RestoreChange(string storePath, long seq) =>
+        ThrowIfError(WithOne("t" + seq, changeUtf8 =>
+            Invoke(storePath, path => NativeMethods.openboard_restore_change(path, changeUtf8))));
+
     /// <summary>The task's links in both directions, oldest first.</summary>
     public static IReadOnlyList<LinkSummary> LoadLinks(string storePath, string taskId) =>
         WithOne(taskId, taskIdUtf8 =>

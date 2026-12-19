@@ -635,6 +635,34 @@ public sealed partial class TaskPanelPage : Page
         };
     }
 
+    private async Task RestoreAsync(TaskChangeEntry entry)
+    {
+        var session = Shell?.Session;
+        if (session?.Project is not { } project || session.SelectedTask is not { } task)
+        {
+            return;
+        }
+
+        if (!await FlushSaveIfNeededAsync()) return;
+        try
+        {
+            await Task.Run(() => StoreClient.RestoreChange(project.StorePath, entry.Seq));
+            session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
+            await LoadHistoryAsync(task.Id);
+            // The restore is a new edit at the top of History: put focus there, not on a button that is gone.
+            if (HistoryHost.Children.OfType<Border>().FirstOrDefault()?.Child is StackPanel { Children: var parts })
+            {
+                parts.OfType<Button>().FirstOrDefault()?.Focus(FocusState.Programmatic);
+            }
+
+            SetSaveStatus($"Restored {HumanizeField(entry.Field)}.");
+        }
+        catch (Exception error)
+        {
+            SetSaveStatus(error.Message, error: true);
+        }
+    }
+
     private async Task LoadHistoryAsync(string taskId)
     {
         if (Shell?.Session.Project is not { } project)
@@ -697,6 +725,20 @@ public sealed partial class TaskPanelPage : Page
                         },
                     },
                 };
+                if (entry.CanRestore)
+                {
+                    var restore = new Button
+                    {
+                        Content = "Restore this value",
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
+                    };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                        restore, $"Restore this value: {HumanizeField(entry.Field)}, {when:g}");
+                    restore.Click += async (_, _) => await RestoreAsync(entry);
+                    ((StackPanel)card.Child).Children.Add(restore);
+                }
+
                 HistoryHost.Children.Add(card);
             }
         }
