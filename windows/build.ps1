@@ -70,7 +70,7 @@ if (-not $arm) {
     }
     $module = [OpenBoardBuild.Native]::LoadLibrary((Join-Path $runtimeDir $dllName))
     if ($module -eq [System.IntPtr]::Zero) { throw "Could not load $dllName from $runtimeDir." }
-    $missing = @("openboard_projects_json", "openboard_string_free", "openboard_sync_status", "openboard_sync_server_claim") |
+    $missing = @("openboard_projects_json", "openboard_string_free", "openboard_sync_status", "openboard_sync_server_claim", "openboard_connectors_json") |
         Where-Object { [OpenBoardBuild.Native]::GetProcAddress($module, $_) -eq [System.IntPtr]::Zero }
     # Free it again: a loaded DLL cannot be overwritten by the next build in this PowerShell session.
     [void][OpenBoardBuild.Native]::FreeLibrary($module)

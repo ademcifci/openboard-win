@@ -340,6 +340,20 @@ public sealed partial class MainPage : Page
                 }
 
                 break;
+            case "connectors":
+                if (Shell is not null)
+                {
+                    await Shell.ShowConnectorsAsync();
+                }
+
+                break;
+            case "run-connectors":
+                if (Shell is not null)
+                {
+                    await Shell.RunAllConnectorsAsync();
+                }
+
+                break;
         }
     }
 

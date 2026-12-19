@@ -14,6 +14,9 @@ public sealed class AppSettingsDialog : ContentDialog
     /// <summary>Set when the Sync button closed this dialog: the caller shows the Sync dialog, then this one again.</summary>
     public bool SyncRequested { get; private set; }
 
+    /// <summary>Set when the Connectors button closed this dialog: the caller shows the Connectors dialog, then this one again.</summary>
+    public bool ConnectorsRequested { get; private set; }
+
     private readonly Dictionary<string, StackPanel> _rows = [];
     private readonly Dictionary<string, TextBlock> _headings = [];
     private readonly TextBox _searchBox = new() { Header = "Search settings" };
@@ -137,6 +140,12 @@ public sealed class AppSettingsDialog : ContentDialog
             SyncRequested = true;
             Hide();
         };
+        var openConnectors = new Button { Content = "Connectors" };
+        openConnectors.Click += (_, _) =>
+        {
+            ConnectorsRequested = true;
+            Hide();
+        };
         var appearanceBox = WindowAppearance.BuildAppearanceCombo();
         appearanceBox.SelectionChanged += (_, _) =>
         {
@@ -208,6 +217,8 @@ public sealed class AppSettingsDialog : ContentDialog
                 Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus),
                 Heading("Sync"),
                 Row("sync", syncSummary, openSync),
+                Heading("Connectors"),
+                Row("connectors", DialogChrome.Hint("Connectors keep OpenBoard in step with the services you use."), openConnectors),
                 Heading("Launch"),
                 Row("start-with-windows", DialogChrome.EnsureLabeled(startWithWindows)),
                 Row("launch-page", DialogChrome.EnsureLabeled(launchBox)),

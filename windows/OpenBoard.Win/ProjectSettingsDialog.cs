@@ -78,6 +78,7 @@ public sealed class ProjectSettingsDialog : ContentDialog
         browse,
         DialogChrome.Hint("Lets tasks link to Git commits. This folder is stored on this PC only and is not synced or exported."),
         saveError,
+        new ProjectConnectorsPanel(storePath, project),
         DialogChrome.Hint("Tasks show as KEY-12. Use Theme… in the sidebar for colors and grain."),
       },
     };

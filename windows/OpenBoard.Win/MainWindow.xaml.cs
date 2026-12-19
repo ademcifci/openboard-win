@@ -254,6 +254,8 @@ public sealed partial class MainWindow : Window
             var path = _storePath;
             if (!string.IsNullOrEmpty(path))
                 try { Task.Run(() => StoreClient.SyncStop(path)).Wait(TimeSpan.FromSeconds(4)); } catch { /* exiting anyway */ }
+            if (!string.IsNullOrEmpty(path)) // stops running connectors so none outlives the app
+                try { Task.Run(() => StoreClient.ConnectorsStop(path)).Wait(TimeSpan.FromSeconds(4)); } catch { /* exiting anyway */ }
         };
     }
 

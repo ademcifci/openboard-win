@@ -8,6 +8,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+// openboard-win: connectors (F0): C ABI over upstream's ConnectorHub, in its own file
+mod connectors;
+
 use crate::ProjectStore;
 use crate::error::CoreError;
 use crate::model::{

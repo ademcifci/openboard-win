@@ -220,6 +220,14 @@ public sealed partial class MainWindow
                 {
                     await ShowSettingsAsync();
                 }
+                else if (command.Id is "connectors")
+                {
+                    await ShowConnectorsAsync();
+                }
+                else if (command.Id is "run-connectors")
+                {
+                    await RunAllConnectorsAsync();
+                }
                 else if (command.Id is "manage-projects")
                 {
                     await ShowManageProjectsAsync();
@@ -404,6 +412,12 @@ public sealed partial class MainWindow
         {
             var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
             await ShellDialogs.ShowAsync(dialog);
+            if (dialog.ConnectorsRequested)
+            {
+                await ShellDialogs.ShowAsync(new ConnectorsDialog(_storePath) { XamlRoot = Content.XamlRoot });
+                continue;
+            }
+
             if (!dialog.SyncRequested) return;
             await ShellDialogs.ShowAsync(new SyncDialog(_storePath, await SyncDialog.LoadStatusAsync(_storePath)) { XamlRoot = Content.XamlRoot });
         }
