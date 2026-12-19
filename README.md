@@ -60,6 +60,10 @@ app's idle CPU and memory haven't been measured yet.
   settings, kept on this PC only), see its details and open it on GitHub. Needs Git installed.
 - **Links to other tools**: items a connector tied to a work item (for example a GitHub issue) show
   under Outside in the Links section, read-only, with Copy ID.
+- **Connectors**: Settings › Connectors lists the connectors you have, with an on/off switch, how often each runs,
+  Run now, its settings and saved secrets, Validate, actions and its log. Adding one shows what it asks for
+  first. Project settings has a Connectors section for connectors that work per project. They run while
+  OpenBoard is open, and a notice tells you when one needs a look.
 - **Swimlanes** (off by default): turn them on in Settings › Launch, then choose Display › Swimlanes
   for a project to split the board into rows by module, priority, or label. Dropping a card in another
   row changes that value.
