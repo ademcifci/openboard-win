@@ -70,6 +70,11 @@ public sealed partial class BoardPage
             meta.Children.Add(TaskChrome.CreateBlockedChip(blockers));
         }
 
+        if (task.HeldByAgent)
+        {
+            meta.Children.Add(TaskChrome.CreateAgentChip(task));
+        }
+
         var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {

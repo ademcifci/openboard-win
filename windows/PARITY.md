@@ -91,6 +91,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 |---|---|---|---|---|
 | Right-hand inspector with Details and History tabs | yes | Same | `TaskPanelPage.xaml(.cs)` | win-smoke |
 | Property pickers (lane, priority, type, due, labels, module) | yes | Same | `Design/PropertyPicker.cs`, `TaskPanelPage.xaml` | win-smoke (panel priority picker autosave); rest Manual |
+| Task facts and agent hold: Created and Completed times; "Held: agent" chip on cards and rows; Release button in the task panel ("Updated" not shown: tasks have no such field) | yes | Same, minus Updated | `TaskPanelPage.xaml(.cs)` (`ShowFacts`, `OnReleaseClick`), `Design/TaskChrome.cs` (`CreateAgentChip`), `StoreClient.ReleaseTask` | `StoreReleaseTests` |
 | History entries (folds repeated text edits) | yes | Same (list shown; fold rule is in core) | `TaskPanelPage.xaml.cs` (`LoadHistoryAsync`) | cargo test (core rules) |
 | Autosave title/notes after a short pause (the panel refuses to switch tasks until it has run) | yes | Same | `TaskPanelPage.xaml.cs` | win-smoke (autosave and conflict self-test); win-keys (a ticked checklist box is saved); BackupCheck (stale saves) |
 | Open editor button | yes | Same | `TaskPanelPage.xaml.cs` | Manual only |

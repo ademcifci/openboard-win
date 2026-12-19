@@ -1,4 +1,5 @@
 ﻿using Microsoft.UI.Xaml;
+using OpenBoard.Core;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -148,6 +149,16 @@ public static class TaskChrome
     {
         var chip = CreateTextChip("Blocked", muted: false, glyph: "");
         var tip = $"Blocked by {blockers} open item{(blockers == 1 ? "" : "s")}";
+        ToolTipService.SetToolTip(chip, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, tip);
+        return chip;
+    }
+
+    /// <summary>"Agent name" chip for a task an agent holds; only informs.</summary>
+    public static Border CreateAgentChip(TaskSummary task)
+    {
+        var chip = CreateTextChip($"Held: {task.Agent}", muted: false);
+        var tip = $"Held by {task.Agent} ({task.AgentSession})";
         ToolTipService.SetToolTip(chip, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, tip);
         return chip;

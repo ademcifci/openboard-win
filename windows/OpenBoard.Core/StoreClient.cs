@@ -351,6 +351,21 @@ public static class StoreClient
             DeserializeBoard(Invoke(storePath, path =>
                 NativeMethods.openboard_archive_task(path, project, task))));
 
+    /// <summary>Hands a task held by an agent back to the board (idle); returns the task. Whoever holds it is released.</summary>
+    public static TaskSummary ReleaseTask(string storePath, string taskId)
+    {
+        NativeUtf8.Pin(taskId, out var taskHandle);
+        try
+        {
+            var json = Invoke(storePath, path =>
+                NativeMethods.openboard_release_task(path, taskHandle.AddrOfPinnedObject(), 0, 0));
+            ThrowIfError(json);
+            return JsonSerializer.Deserialize(json, StoreJsonContext.Default.TaskSummary)
+                ?? throw new InvalidOperationException("The released work item could not be read.");
+        }
+        finally { taskHandle.Free(); }
+    }
+
     public static BoardSnapshot DeleteTask(string storePath, string projectId, string taskId) =>
         WithTwo(projectId, taskId, (project, task) =>
             DeserializeBoard(Invoke(storePath, path =>

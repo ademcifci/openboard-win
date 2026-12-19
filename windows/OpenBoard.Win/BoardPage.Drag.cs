@@ -396,6 +396,11 @@ public sealed partial class BoardPage
             chips.Children.Add(TaskChrome.CreateBlockedChip(blockers)); // first, so it is the last chip to be clipped
         }
 
+        if (task.HeldByAgent)
+        {
+            chips.Children.Add(TaskChrome.CreateAgentChip(task));
+        }
+
         var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
