@@ -266,6 +266,14 @@ internal static class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_log(nint pathUtf8, nint idUtf8);
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_set_enabled(nint pathUtf8, nint idUtf8, [MarshalAs(UnmanagedType.I1)] bool enabled, nint projectIdUtf8);
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_set_every(nint pathUtf8, nint idUtf8, nint everyUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_inspect_json(nint pathUtf8, nint folderUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_add(nint pathUtf8, nint folderUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_remove(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_reset(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_set_value(nint pathUtf8, nint idUtf8, nint keyUtf8, nint valueJsonUtf8, nint projectIdUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_check(nint pathUtf8, nint idUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_options_json(nint pathUtf8, nint idUtf8, nint nameUtf8);
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connector_run_action(nint pathUtf8, nint idUtf8, nint actionUtf8, nint inputUtf8);
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_start(nint pathUtf8);
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_stop(nint pathUtf8);
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)] public static extern nint openboard_connectors_generation(nint pathUtf8);

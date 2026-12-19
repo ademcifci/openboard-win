@@ -44,5 +44,15 @@ public static class ConnectorText
         return Count((int)age.TotalDays, "day");
     }
 
+    /// <summary>"5 minutes", "2 hours", "3 days": how far off a time is.</summary>
+    internal static string Span(TimeSpan span)
+    {
+        if (span < TimeSpan.FromHours(1)) return Plain((int)Math.Max(1, span.TotalMinutes), "minute");
+        if (span < TimeSpan.FromDays(1)) return Plain((int)span.TotalHours, "hour");
+        return Plain((int)span.TotalDays, "day");
+    }
+
+    private static string Plain(int n, string unit) => n == 1 ? $"1 {unit}" : $"{n} {unit}s";
+
     private static string Count(int n, string unit) => (n == 1 ? $"1 {unit}" : $"{n} {unit}s") + " ago";
 }

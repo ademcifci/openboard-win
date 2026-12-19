@@ -43,6 +43,49 @@ public static partial class StoreClient
             return 0;
         }));
 
+    /// <summary>What adding the connector in <paramref name="folder"/> would do. Changes nothing.</summary>
+    public static ConnectorProposal ConnectorInspect(string storePath, string folder) =>
+        DeserializeSync(WithOne(folder, folderUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_inspect_json(path, folderUtf8))),
+            StoreJsonContext.Default.ConnectorProposal);
+
+    public static ConnectorInfo ConnectorAdd(string storePath, string folder) =>
+        DeserializeSync(WithOne(folder, folderUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_add(path, folderUtf8))),
+            StoreJsonContext.Default.ConnectorInfo);
+
+    /// <summary>Removes it. Returns why tidying up outside OpenBoard failed, or empty. Up to 30 s: off the UI thread.</summary>
+    public static string ConnectorRemove(string storePath, string id) =>
+        DeserializeSync(WithOne(id, idUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_remove(path, idUtf8))),
+            StoreJsonContext.Default.ConnectorUntidy).Untidy;
+
+    /// <summary>Back to just added: settings, secrets and what it keeps are deleted, and it is off. Answers as remove.</summary>
+    public static string ConnectorReset(string storePath, string id) =>
+        DeserializeSync(WithOne(id, idUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_reset(path, idUtf8))),
+            StoreJsonContext.Default.ConnectorUntidy).Untidy;
+
+    /// <summary>Saves one setting; <paramref name="valueJson"/> null clears it. A refusal throws with its reason.</summary>
+    public static void ConnectorSetValue(string storePath, string id, string key, string? valueJson, string? projectId = null) =>
+        WithOne(id, idUtf8 => WithOne(key, keyUtf8 => WithOne(valueJson ?? string.Empty, valueUtf8 => WithOne(projectId ?? string.Empty, projectUtf8 =>
+        {
+            ThrowIfError(InvokeRead(storePath, path => NativeMethods.openboard_connector_set_value(path, idUtf8, keyUtf8, valueUtf8, projectUtf8)));
+            return 0;
+        }))));
+
+    /// <summary>Validate. Runs the program: off the UI thread.</summary>
+    public static ConnectorAnswer ConnectorCheck(string storePath, string id) =>
+        DeserializeSync(WithOne(id, idUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_check(path, idUtf8))),
+            StoreJsonContext.Default.ConnectorAnswer);
+
+    /// <summary>The choices of an options_from menu. Runs the program: off the UI thread.</summary>
+    public static IReadOnlyList<ConnectorOption> ConnectorOptions(string storePath, string id, string name) =>
+        DeserializeSync(WithOne(id, idUtf8 => WithOne(name, nameUtf8 => InvokeRead(storePath, path => NativeMethods.openboard_connector_options_json(path, idUtf8, nameUtf8)))),
+            StoreJsonContext.Default.ListConnectorOption);
+
+    /// <summary>One action, with the chosen file or folder (null for none). Runs the program: off the UI thread.</summary>
+    public static ConnectorAnswer ConnectorRunAction(string storePath, string id, string action, string? input) =>
+        DeserializeSync(WithOne(id, idUtf8 => WithOne(action, actionUtf8 => WithOne(input ?? string.Empty, inputUtf8 =>
+            InvokeRead(storePath, path => NativeMethods.openboard_connector_run_action(path, idUtf8, actionUtf8, inputUtf8))))),
+            StoreJsonContext.Default.ConnectorAnswer);
+
     private static void ConnectorCall(string storePath, string id, Func<nint, nint, nint> native) =>
         WithOne(id, idUtf8 =>
         {

@@ -1116,6 +1116,44 @@ try {
         } finally { Close-Settings }
     }
 
+    Step "A connector added with the CLI shows in Connectors, runs on Run now, and keeps a setting" {
+        $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory $folder | Out-Null
+        $manifest = '{"id":"echo","name":"Echo","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1,"settings":[{"key":"greeting","label":"Greeting","type":"text"}]}'
+        [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+        [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""status"": ""Ran""}`r`n")
+        try {
+            & $cli --store $store connector add $folder --yes | Out-Null
+            Send "^,"
+            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            Invoke-ConfirmButton "Connectors"
+            if (-not (Find-Text "Echo 1.0.0" 6000)) { throw "The installed connector is not listed." }
+            Invoke-ConfirmButton "Run Echo now"
+            if (-not (Find-TextContains "Ran" 10000)) { throw "Run now did not finish with its status." }
+            # Open its settings, type a greeting, and leave the box so it saves.
+            $expander = Find-ByNameAndType "Settings and options of Echo" ([Windows.Automation.ControlType]::Group) 3000
+            if (-not $expander) { $expander = Find-ByNameAndType "Settings and options of Echo" ([Windows.Automation.ControlType]::Button) 3000 }
+            if (-not $expander) { throw "No Settings and options control." }
+            $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            $box = Find-ByNameAndType "Greeting" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "The Greeting setting has no box." }
+            $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("hello")
+            $box.SetFocus()
+            Send "{TAB}"
+            Start-Sleep -Milliseconds 1200
+            Send "{ESC}"
+            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 500
+            $shown = (& $cli --store $store connector show echo | Out-String)
+            if ($shown -notmatch "hello") { throw "The greeting was not saved: $shown" }
+        } finally {
+            Close-Settings
+            & $cli --store $store connector remove echo --yes | Out-Null
+            Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
+        }
+    }
+
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
         Open-SyncDialog
         if (-not (Find-ByNameAndType "Turn on sync" ([Windows.Automation.ControlType]::Button))) { throw "No Turn on sync button." }

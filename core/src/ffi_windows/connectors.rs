@@ -223,6 +223,136 @@ pub unsafe extern "C" fn openboard_connector_log(path: *const c_char, id: *const
     }))
 }
 
+/// What adding the connector in `folder` would do: who made it and what it asks for. Nothing is changed.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_inspect_json(path: *const c_char, folder: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, folder, |hub, folder| json_string(&proposal(&hub.inspect(folder)?)))
+    }))
+}
+
+/// Adds (or updates) the connector in `folder`; returns it as `ConnectorInfo`.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_add(path: *const c_char, folder: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, folder, |hub, folder| json_string(&info(&hub.add(folder)?)))
+    }))
+}
+
+/// Removes the connector. `{"untidy":"..."}`: empty, or why it could not tidy up outside OpenBoard (it is removed anyway).
+/// Can take up to 30 seconds.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_remove(path: *const c_char, id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, id, |hub, id| Ok(json!({ "untidy": hub.remove(id)? }).to_string()))
+    }))
+}
+
+/// Back to just added: settings, secrets and what it keeps are deleted and it is off. Answers as `remove`.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_reset(path: *const c_char, id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_hub(path, id, |hub, id| Ok(json!({ "untidy": hub.reset(id)? }).to_string()))
+    }))
+}
+
+/// Saves one setting. `value_json` empty clears it; `project_id` empty is the connector's own setting. A refusal comes
+/// back as `error`.
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_set_value(
+    path: *const c_char,
+    id: *const c_char,
+    key: *const c_char,
+    value_json: *const c_char,
+    project_id: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let (Ok(key), Ok(value), Ok(project)) =
+            (string_from_raw(key), string_from_raw(value_json), string_from_raw(project_id))
+        else {
+            return super::pass_string(r#"{"error":"invalid argument"}"#);
+        };
+        with_hub(path, id, |hub, id| {
+            hub.set_value(id, key, Some(value).filter(|v| !v.is_empty()), Some(project).filter(|p| !p.is_empty()))?;
+            Ok(r#"{"ok":true}"#.to_string())
+        })
+    }))
+}
+
+/// Validate: asks the program to check its settings. `{"ok","message","setting"}`. Up to a minute.
+///
+/// # Safety
+/// Both pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_check(path: *const c_char, id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe { with_hub(path, id, |hub, id| answer(&hub.check(id)?)) }))
+}
+
+/// The choices of an `options_from` menu: `[{"value","label"}]`. Runs the program, up to a minute.
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_options_json(
+    path: *const c_char,
+    id: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(name) = string_from_raw(name) else { return super::pass_string(r#"{"error":"invalid argument"}"#) };
+        with_hub(path, id, |hub, id| {
+            let options: Vec<Value> =
+                hub.options(id, name)?.iter().map(|o| json!({ "value": o.value, "label": o.label })).collect();
+            json_string(&options)
+        })
+    }))
+}
+
+/// One of the connector's actions, with a chosen file or folder in `input` (empty for none). `{"ok","message","setting"}`.
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_run_action(
+    path: *const c_char,
+    id: *const c_char,
+    action: *const c_char,
+    input: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let (Ok(action), Ok(input)) = (string_from_raw(action), string_from_raw(input)) else {
+            return super::pass_string(r#"{"error":"invalid argument"}"#);
+        };
+        with_hub(path, id, |hub, id| answer(&hub.run_action(id, action, Some(input).filter(|i| !i.is_empty()))?))
+    }))
+}
+
+fn answer(a: &ConnectorAnswer) -> Result<String, CoreError> {
+    let ConnectorAnswer { ok, message, setting } = a;
+    json_string(&json!({ "ok": ok, "message": message, "setting": setting }))
+}
+
+fn proposal(p: &ConnectorProposal) -> Value {
+    let ConnectorProposal { id, name, version, author, homepage, installed_version, permissions } = p;
+    json!({ "id": id, "name": name, "version": version, "author": author, "homepage": homepage,
+        "installed_version": installed_version, "permissions": many(permissions, permission) })
+}
+
 /// Starts running connectors by their mode. `{"running_here":false}` when another process runs them.
 ///
 /// # Safety
@@ -342,6 +472,37 @@ mod tests {
         );
         assert_eq!(call(unsafe { openboard_connector_stop_run(path.as_ptr(), echo.as_ptr()) })["ok"], json!(true));
 
+        let proposed = call(unsafe {
+            openboard_connector_inspect_json(path.as_ptr(), CString::new(source.to_str().unwrap()).unwrap().as_ptr())
+        });
+        assert_eq!((proposed["id"].as_str(), proposed["installed_version"].as_str()), (Some("echo"), Some("1.0.0")));
+        let token = CString::new("token").unwrap();
+        let secret = CString::new("\"s3cret\"").unwrap();
+        assert_eq!(
+            call(unsafe {
+                openboard_connector_set_value(
+                    path.as_ptr(),
+                    echo.as_ptr(),
+                    token.as_ptr(),
+                    secret.as_ptr(),
+                    empty.as_ptr(),
+                )
+            })["ok"],
+            json!(true)
+        );
+        let saved = call(unsafe { openboard_connector_json(path.as_ptr(), echo.as_ptr()) });
+        assert_eq!(
+            saved["values"][0],
+            json!({ "key": "token", "value_json": null, "secret_saved": true }),
+            "a secret is never sent back"
+        );
+        assert_eq!(call(unsafe { openboard_connector_reset(path.as_ptr(), echo.as_ptr()) })["untidy"], json!(""));
+        assert_eq!(
+            call(unsafe { openboard_connector_json(path.as_ptr(), echo.as_ptr()) })["values"][0]["secret_saved"],
+            json!(false)
+        );
+        assert_eq!(call(unsafe { openboard_connector_remove(path.as_ptr(), echo.as_ptr()) })["untidy"], json!(""));
+        assert_eq!(call(unsafe { openboard_connectors_json(path.as_ptr()) }), json!([]));
         call(unsafe { openboard_connectors_stop(path.as_ptr()) });
         let missing = CString::new("nope").unwrap();
         assert!(call(unsafe { openboard_connector_json(path.as_ptr(), missing.as_ptr()) })["error"].is_string());
