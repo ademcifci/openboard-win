@@ -20,15 +20,17 @@ mod feed;
 // openboard-win: our C ABI replaces upstream's `pub mod ffi;` (see ffi_windows.rs)
 mod ffi_windows;
 mod git;
+// openboard-win: extension points for our sync (docs/SYNC-PLUGIN-PLAN.md)
+pub mod hooks;
+// openboard-win: what plugins/sync needs from this crate
 mod model;
-// openboard-win: our modules: platform paths, data from the previous app name, built-in sync
+pub mod plugin_api;
+// openboard-win: our modules: platform paths, data from the previous app name
 pub mod paths;
 pub mod previous;
 mod restore;
 mod search;
 mod store;
-// openboard-win: our built-in sync (see core/src/sync)
-mod sync;
 mod transfer;
 
 pub use error::CoreError;
@@ -40,13 +42,6 @@ pub use model::{
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
-// openboard-win: sync re-exports for the app and the web build
-#[cfg(feature = "sync-http-client")]
-pub use sync::client as sync_client;
-#[cfg(feature = "sync-http")]
-pub use sync::http as sync_http;
-#[cfg(feature = "sync-net")]
-pub use sync::net::{Options as SyncOptions, SyncService};
 pub use transfer::{ImportMode, ImportSummary};
 
 // openboard-win: the browser build has no command line

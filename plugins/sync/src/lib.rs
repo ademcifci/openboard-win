@@ -1,7 +1,7 @@
 //! Change capture and merge for syncing two stores. No networking: callers move the JSON around.
 //!
 //! Off by default. A store that never calls `enable` has no `obsync_*` tables or triggers. Everything lives in
-//! this module; `db::prepare` calls `before_migrations` and `after_migrations`, `ProjectStore` delegates.
+//! this crate registers `before_migrations` and `after_migrations` with `openboard_core::hooks`; the `SyncStore` trait adds the `sync_*` methods to `ProjectStore`.
 //!
 //! Capture: triggers (built-in SQLite only) write one *cell* per (table, row, column) into `obsync_cell`, with an
 //! HLC (`unix ms * 65536 + logical`), the writing device and a per-device counter. A `present` pseudo cell per
@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use crate::error::CoreError;
+use openboard_core::CoreError;
 
 mod apply;
 mod changes;
@@ -27,6 +27,8 @@ pub mod client;
 mod client_tests;
 #[cfg_attr(not(any(test, feature = "sync-net")), allow(dead_code))] // only a transport and the tests call it
 pub(crate) mod exchange;
+#[cfg(feature = "sync-net")]
+mod ffi;
 #[cfg(feature = "sync-http")]
 pub mod http;
 #[cfg(all(test, feature = "sync-http"))]
@@ -49,6 +51,112 @@ const ORDERS: [&str; 2] = ["lane_tasks", "project_lanes"];
 const LOCAL_HISTORY: [&str; 5] = ["device", "clock", "origin", "outcome", "reason"];
 const HLC: &str = "max(hlc + 1, CAST(unixepoch('subsec') * 1000 AS INTEGER) * 65536)";
 type Stamp = (i64, String);
+
+/// Installs what this crate adds to `openboard_core`: the hooks around the migrations and the `sync` and `serve`
+/// subcommands. Call it first thing in a program, before any store is opened (see `openboard_core::hooks`).
+pub fn register() {
+    openboard_core::hooks::register_hooks(openboard_core::hooks::StoreHooks { before_migrations, after_migrations });
+    openboard_core::hooks::register_command("sync", cli_sync);
+    openboard_core::hooks::register_command("serve", cli_serve);
+}
+
+#[allow(dead_code)] // only a build without serve or sync-net calls it
+fn cli_fail(message: &str) -> i32 {
+    eprintln!("openboard: {message}");
+    1
+}
+
+#[cfg(all(feature = "serve", not(target_family = "wasm")))]
+fn cli_serve(store_path: &str, args: Vec<String>) -> i32 {
+    serve::cli(store_path, args)
+}
+
+#[cfg(not(all(feature = "serve", not(target_family = "wasm"))))]
+fn cli_serve(_store_path: &str, _args: Vec<String>) -> i32 {
+    cli_fail("this build of OpenBoard has no server (it was built without the serve feature).")
+}
+
+/// `openboard sync http` (feature sync-http) answers one HTTP-binding request; the rest of `sync` is iroh.
+fn cli_sync(store_path: &str, args: Vec<String>) -> i32 {
+    #[cfg(feature = "sync-http")]
+    if args.first().map(String::as_str) == Some("http") {
+        return http::cli(store_path);
+    }
+    cli_sync_net(store_path, args)
+}
+
+#[cfg(feature = "sync-net")]
+fn cli_sync_net(store_path: &str, args: Vec<String>) -> i32 {
+    net::cli(store_path, args)
+}
+
+#[cfg(not(feature = "sync-net"))]
+fn cli_sync_net(_store_path: &str, _args: Vec<String>) -> i32 {
+    cli_fail("this build of OpenBoard has no sync (it was built without the sync-net feature).")
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::InvalidInput { message: message.into() }
+}
+
+/// What the store keeps crate-private; `openboard_core::plugin_api` hands it out.
+pub trait StoreAccess {
+    fn connection(&self) -> std::sync::MutexGuard<'_, Connection>;
+    fn path(&self) -> &str;
+}
+
+impl StoreAccess for openboard_core::ProjectStore {
+    fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        openboard_core::plugin_api::connection(self)
+    }
+
+    fn path(&self) -> &str {
+        openboard_core::plugin_api::store_path(self)
+    }
+}
+
+/// The sync methods `ProjectStore` had while sync lived in the core crate.
+pub trait SyncStore {
+    /// Turns sync on for this store as `device`, an opaque id the caller keeps (see `enable`). Idempotent.
+    fn sync_enable(&self, device: String) -> Result<(), CoreError>;
+    /// The id already assigned to this store, if sync is on.
+    fn sync_device(&self) -> Result<Option<String>, CoreError>;
+    fn sync_rebind(&self, device: String) -> Result<(), CoreError>;
+    fn sync_disable(&self) -> Result<(), CoreError>;
+    fn sync_changes_since(&self, vector_json: String) -> Result<String, CoreError>;
+    fn sync_apply(&self, changes_json: String) -> Result<String, CoreError>;
+    fn sync_vector(&self) -> Result<String, CoreError>;
+}
+
+impl SyncStore for openboard_core::ProjectStore {
+    fn sync_enable(&self, device: String) -> Result<(), CoreError> {
+        enable(&self.connection(), &device)
+    }
+
+    fn sync_device(&self) -> Result<Option<String>, CoreError> {
+        own_device(&self.connection())
+    }
+
+    fn sync_rebind(&self, device: String) -> Result<(), CoreError> {
+        rebind(&self.connection(), &device)
+    }
+
+    fn sync_disable(&self) -> Result<(), CoreError> {
+        disable(&self.connection())
+    }
+
+    fn sync_changes_since(&self, vector_json: String) -> Result<String, CoreError> {
+        changes_since(&self.connection(), &vector_json)
+    }
+
+    fn sync_apply(&self, changes_json: String) -> Result<String, CoreError> {
+        apply(&self.connection(), &changes_json)
+    }
+
+    fn sync_vector(&self) -> Result<String, CoreError> {
+        vector(&self.connection())
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ChangeSet {
@@ -150,7 +258,7 @@ pub(crate) fn own_device(conn: &Connection) -> Result<Option<String>, CoreError>
 }
 
 fn require_enabled(conn: &Connection) -> Result<(), CoreError> {
-    if enabled(conn)? { Ok(()) } else { Err(CoreError::invalid("Sync is not turned on for this store.")) }
+    if enabled(conn)? { Ok(()) } else { Err(crate::invalid("Sync is not turned on for this store.")) }
 }
 
 // shortcut: a cell keys on text (tbl, row_id, col): sync tables come to about 3.1x the data at 2,000 tasks (spec: ~2x);
@@ -247,7 +355,7 @@ fn ensure_relay(conn: &Connection) -> Result<(), CoreError> {
             |r| r.get(0),
         )?;
         if collision {
-            return Err(CoreError::invalid("A saved sync device id uses a reserved prefix."));
+            return Err(crate::invalid("A saved sync device id uses a reserved prefix."));
         }
         conn.execute_batch("DROP TRIGGER IF EXISTS obrelay_cell_insert; DROP TRIGGER IF EXISTS obrelay_cell_update; DROP TRIGGER IF EXISTS obrelay_cell_delete; DROP TRIGGER IF EXISTS obrelay_causal_update; DROP TRIGGER IF EXISTS obrelay_tomb_insert; DROP TRIGGER IF EXISTS obrelay_tomb_update; DROP TRIGGER IF EXISTS obrelay_tomb_delete; DROP TABLE IF EXISTS obsync_relay_cell; DROP TABLE IF EXISTS obsync_relay_tomb; DROP TABLE IF EXISTS obsync_relay_clock; DROP TABLE IF EXISTS obsync_causal;")?;
         conn.execute_batch(RELAY_SQL)?;
@@ -270,13 +378,13 @@ CREATE INDEX IF NOT EXISTS obsync_task_number ON task (project_id, number);
 /// Turns sync on for this store: tables, triggers, and a cell for every existing row. Idempotent.
 pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
     if device.trim().is_empty() {
-        return Err(CoreError::invalid("A sync device id can't be empty."));
+        return Err(crate::invalid("A sync device id can't be empty."));
     }
     if device.starts_with(RELAY_PREFIX) {
-        return Err(CoreError::invalid("This sync device id is reserved."));
+        return Err(crate::invalid("This sync device id is reserved."));
     }
     if own_device(conn)?.is_some_and(|current| current != device) {
-        return Err(CoreError::invalid("Sync is already on for this store with another device id."));
+        return Err(crate::invalid("Sync is already on for this store with another device id."));
     }
     in_tx(conn, |tx| {
         tx.execute_batch(TABLES_SQL)?;
@@ -297,10 +405,10 @@ pub(crate) fn enable(conn: &Connection, device: &str) -> Result<(), CoreError> {
 pub(crate) fn rebind(conn: &Connection, device: &str) -> Result<(), CoreError> {
     require_enabled(conn)?;
     if device.trim().is_empty() {
-        return Err(CoreError::invalid("A sync device id can't be empty."));
+        return Err(crate::invalid("A sync device id can't be empty."));
     }
     if device.starts_with(RELAY_PREFIX) {
-        return Err(CoreError::invalid("This sync device id is reserved."));
+        return Err(crate::invalid("This sync device id is reserved."));
     }
     if own_device(conn)?.as_deref() == Some(device) {
         return Ok(());

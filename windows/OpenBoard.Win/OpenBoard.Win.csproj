@@ -17,6 +17,8 @@
     <!-- Unpackaged app: runs from bin\ without MSIX install; bundles the Windows App SDK next to the exe. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Newer CsWinRT (restored on CI) flags collection expressions on read-only interfaces; it only matters for AOT/trimming, which this app does not use. -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
     <EnableMsixTooling>false</EnableMsixTooling>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

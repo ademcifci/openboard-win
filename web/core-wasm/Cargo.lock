@@ -956,15 +956,10 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "openboard-core"
 version = "0.1.0"
 dependencies = [
- "data-encoding",
- "hmac",
  "keyring",
  "rusqlite",
  "serde",
  "serde_json",
- "sha1",
- "sha2",
- "subtle",
  "thiserror",
  "uniffi",
  "uuid",
@@ -976,6 +971,7 @@ name = "openboard-core-wasm"
 version = "0.1.0"
 dependencies = [
  "openboard-core",
+ "openboard-sync",
  "rsqlite-vfs",
  "serde_json",
  "sqlite-wasm-rs",
@@ -983,6 +979,23 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "openboard-sync"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "hmac",
+ "keyring",
+ "openboard-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "subtle",
+ "uuid",
 ]
 
 [[package]]

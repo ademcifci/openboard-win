@@ -1,6 +1,3 @@
-#[allow(unused_imports)] // `fail` is used only without the serve or sync-net features
-use super::*;
-
 /// Take a consistent SQLite snapshot without stopping a running sync server.
 pub(super) fn backup(source: &str, destination: &str) -> Result<(), crate::CoreError> {
     use rusqlite::{Connection, OpenFlags};
@@ -42,35 +39,6 @@ pub(super) fn backup(source: &str, destination: &str) -> Result<(), crate::CoreE
         message: format!("Backup was saved, but its temporary file could not be removed: {error}"),
     })?;
     Ok(())
-}
-
-#[cfg(all(feature = "serve", not(target_family = "wasm")))]
-pub(super) fn serve(store_path: &str, args: Vec<String>) -> i32 {
-    crate::sync::serve::cli(store_path, args)
-}
-
-#[cfg(not(all(feature = "serve", not(target_family = "wasm"))))]
-pub(super) fn serve(_store_path: &str, _args: Vec<String>) -> i32 {
-    fail("this build of OpenBoard has no server (it was built without the serve feature).")
-}
-
-/// `openboard sync http` (feature sync-http) answers one HTTP-binding request; the rest of `sync` is iroh.
-pub(super) fn sync(store_path: &str, args: Vec<String>) -> i32 {
-    #[cfg(feature = "sync-http")]
-    if args.first().map(String::as_str) == Some("http") {
-        return crate::sync::http::cli(store_path);
-    }
-    sync_net(store_path, args)
-}
-
-#[cfg(feature = "sync-net")]
-fn sync_net(store_path: &str, args: Vec<String>) -> i32 {
-    crate::sync::net::cli(store_path, args)
-}
-
-#[cfg(not(feature = "sync-net"))]
-fn sync_net(_store_path: &str, _args: Vec<String>) -> i32 {
-    fail("this build of OpenBoard has no sync (it was built without the sync-net feature).")
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

@@ -7,8 +7,8 @@ import { join, resolve } from "node:path";
 
 const dir = await mkdtemp(join(tmpdir(), "openboard-php-scale-"));
 const suffix = process.platform === "win32" ? ".exe" : "";
-const binary = resolve(`../../core/target/debug/openboard${suffix}`);
-const fixture = resolve(`../../core/target/release/examples/php_scale_check${suffix}`);
+const binary = resolve(`../../full/target/debug/openboard${suffix}`);
+const fixture = resolve(`../../plugins/sync/target/release/examples/php_scale_check${suffix}`);
 const secret = "temporary large store setup secret";
 const socket = createServer();
 await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $id = [guid]::NewGuid().ToString('N')
 $root = Join-Path $env:TEMP "openboard-package-check-$id"
-$binary = Join-Path $PSScriptRoot '..\core\target\debug\openboard.exe'
+$binary = Join-Path $PSScriptRoot '..\full\target\debug\openboard.exe'
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
     foreach ($target in @('native', 'shared')) {

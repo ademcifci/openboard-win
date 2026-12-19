@@ -12,7 +12,7 @@ use crate::agent::{self, Command};
 use crate::paths;
 
 mod windows;
-use windows::{backup, serve, sync};
+use windows::backup;
 
 /// Runs one command line (the arguments after the program name) and returns its exit status.
 pub fn run(mut args: Vec<String>) -> i32 {
@@ -20,12 +20,9 @@ pub fn run(mut args: Vec<String>) -> i32 {
         .or_else(|| std::env::var("OPENBOARD_STORE").ok().filter(|path| !path.is_empty()))
         .unwrap_or_else(default_store);
 
-    // openboard-win: our `sync`, `serve` and `backup` subcommands
-    if args.first().map(String::as_str) == Some("sync") {
-        return sync(&store_path, args.split_off(1));
-    }
-    if args.first().map(String::as_str) == Some("serve") {
-        return serve(&store_path, args.split_off(1));
+    // openboard-win: subcommands from plugins (`sync`, `serve`), and our `backup`
+    if let Some(run) = args.first().and_then(|name| crate::hooks::command(name)) {
+        return run(&store_path, args.split_off(1));
     }
     if args.first().map(String::as_str) == Some("backup") {
         return match args.as_slice() {

@@ -1,12 +1,20 @@
 //! Network tests: in-process services on loopback, no relay and no DNS (peers found through a shared address book).
 //! The one test that needs the internet is `#[ignore]`d.
 
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
+
+/// Opens a store with the hooks in place; the first open of a process fixes them for good.
+fn registered_open(path: String) -> std::sync::Arc<ProjectStore> {
+    crate::register();
+    ProjectStore::open(path).unwrap()
+}
 
 // A service name of its own, so a real OpenBoard identity is never touched.
 const SERVICE: &str = "OpenBoard sync (unit test)";
@@ -122,7 +130,7 @@ fn titles(s: &ProjectStore) -> Vec<String> {
 
 /// A store with one project and the given task titles.
 fn store_with(path: &Path, tasks: &[&str]) -> Arc<ProjectStore> {
-    let s = ProjectStore::open(path_str(path)).unwrap();
+    let s = registered_open(path_str(path));
     let p = s.create_project("Board".into()).unwrap();
     let lane = s.lanes(p.id).unwrap().remove(0).id;
     for t in tasks {
@@ -140,7 +148,7 @@ fn wait(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 fn peer_count(path: &Path) -> i64 {
-    let s = ProjectStore::open(path_str(path)).unwrap();
+    let s = registered_open(path_str(path));
     let conn = s.connection();
     conn.query_row("SELECT count(*) FROM obsync_peer", [], |r| r.get(0)).unwrap_or(0)
 }
@@ -176,7 +184,7 @@ fn pair_then_sync_both_ways_and_stay_quiet() {
         .flat_map(|p| b.tasks(p.id).unwrap())
         .find(|t| t.title == "from b")
         .unwrap();
-    b.update_task(crate::TaskItem { title: "edited on b".into(), ..task }).unwrap();
+    b.update_task(openboard_core::TaskItem { title: "edited on b".into(), ..task }).unwrap();
     assert!(sa.sync_now().iter().all(|r| r.1.is_ok()));
     assert_eq!(titles(&a), ["edited on b", "from a"]);
     assert!(sa.status().contains("\"online\":true"));
@@ -302,7 +310,7 @@ fn a_store_from_another_pc_continues_under_this_pcs_key() {
     std::fs::copy(&origin, &copy).unwrap();
     let book = MemoryLookup::new();
     let service = SyncService::start_with(&path_str(&copy), opts("PC", &book, false)).unwrap();
-    let s = ProjectStore::open(path_str(&copy)).unwrap();
+    let s = registered_open(path_str(&copy));
     assert_eq!(own_device(&s.connection()).unwrap().as_deref(), Some(service.device()));
     assert_eq!(titles(&s), ["kept"]);
     let vector: BTreeMap<String, i64> = serde_json::from_str(&s.sync_vector().unwrap()).unwrap();
@@ -330,7 +338,7 @@ fn unpair_tells_the_other_pc_shuts_the_door_and_pairing_again_works() {
     assert!(sa.rt.block_on(sa.sh.sync_with(b_id)).is_err(), "and B refuses A");
 
     let edit = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
-    a.update_task(crate::TaskItem { title: "after the break".into(), ..edit }).unwrap();
+    a.update_task(openboard_core::TaskItem { title: "after the break".into(), ..edit }).unwrap();
     sb.pair(&sa.pair_code()).unwrap();
     assert!(sb.sync_now().iter().all(|r| r.1.is_ok()));
     assert_eq!(titles(&a), titles(&b));
@@ -355,7 +363,7 @@ fn a_pc_that_lost_its_key_pairs_again_and_keeps_its_data() {
     assert_ne!(sa.device(), old_a, "a new key is a new device");
     assert_eq!(peer_count(&pa), 0, "the store forgot the peers its old key had");
     let task = a.projects(false).unwrap().into_iter().flat_map(|p| a.tasks(p.id).unwrap()).next().unwrap();
-    a.update_task(crate::TaskItem { title: "edited under the new key".into(), ..task }).unwrap();
+    a.update_task(openboard_core::TaskItem { title: "edited under the new key".into(), ..task }).unwrap();
 
     sb.pair(&sa.pair_code()).unwrap();
     let results = sb.sync_now();
@@ -420,7 +428,7 @@ fn close_ends_a_pair_in_progress_and_it_cannot_turn_sync_back_on() {
     assert!(closing.elapsed() < Duration::from_secs(2), "close waited for the pair: {:?}", closing.elapsed());
     assert!(result.is_err(), "a pair cut short by close must fail: {result:?}");
     std::thread::sleep(Duration::from_secs(3)); // past the moment the slow PC answers
-    let b = ProjectStore::open(path_str(&pb)).unwrap();
+    let b = registered_open(path_str(&pb));
     assert!(!enabled(&b.connection()).unwrap(), "the pair turned sync back on after close");
     assert_eq!(peer_count(&pb), 0);
     assert!(sb.pair(&encode_code(&slow, &[8; 16], unix() + 600)).is_err(), "a closed service refuses new pairs");
@@ -472,7 +480,7 @@ fn oversized_and_unknown_messages_are_refused() {
         assert!(err.contains("stopped in the middle"), "{err}");
 
         // A peer that speaks another protocol version is told so.
-        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let store = registered_open(":memory:".into());
         store.sync_enable("me".into()).unwrap();
         let (mut mine, mut theirs) = tokio::io::duplex(4096);
         write_frame(&mut theirs, br#"{"protocol":2,"vector":{}}"#).await.unwrap();
@@ -552,7 +560,7 @@ fn relay_and_local_only_settings_round_trip_and_a_local_only_service_starts() {
 #[cfg(feature = "sync-http-client")]
 #[test]
 fn an_unreachable_server_backs_off_without_touching_the_peers_in_the_status() {
-    use crate::sync::client_tests::{Credentials, SECRET, SERVICE, serve_on, server};
+    use crate::client_tests::{Credentials, SECRET, SERVICE, serve_on, server};
     let (server_store, _fs, listener) = server();
     let (url, addr) = (listener.url(), listener.addr.to_string());
     let path = fresh();
@@ -561,7 +569,7 @@ fn an_unreachable_server_backs_off_without_touching_the_peers_in_the_status() {
     let store = store_with(&path, &["x"]);
     // The service's own identity is the key claim turned sync on with.
     let key = load_key(SERVICE, &path_str(&path)).unwrap();
-    crate::sync::client::claim(&store, SERVICE, &url, SECRET).unwrap();
+    crate::client::claim(&store, SERVICE, &url, SECRET).unwrap();
     let other = SecretKey::generate().public().to_string();
     add_peer(&store.connection(), &other, "Other PC").unwrap();
     let o = Options {

@@ -46,7 +46,7 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $stage 'node_modules') | Out-Null
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $stage 'node.exe')
-    Copy-Item -LiteralPath '..\..\core\target\debug\openboard.exe' -Destination $stage
+    Copy-Item -LiteralPath '..\..\full\target\debug\openboard.exe' -Destination $stage
     Copy-Item -LiteralPath 'dist' -Destination $stage -Recurse
     foreach ($module in @('playwright', 'playwright-core')) { Copy-Item -LiteralPath "node_modules\$module" -Destination (Join-Path $stage 'node_modules') -Recurse }
     Copy-Item -Path 'two-vm-*.ps1', 'two-vm-*.mjs' -Destination $stage

@@ -18,41 +18,9 @@ path = "src/bin/openboard.rs"
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
-[features]
-# Sync over iroh (sync/net.rs, `openboard sync`). Off by default: a plain build has no network code.
-# The HTTP binding of the sync protocol (sync/http.rs, `openboard sync http`): server and client logic with no network
-# code of its own. Builds for wasm too.
-sync-http = ["dep:hmac", "dep:sha1", "dep:sha2", "dep:data-encoding", "dep:subtle"]
-# The desktop as a client of an HTTP sync server (sync/client.rs, `openboard sync server`). Implies sync-net: the
-# credential store, the background loop and the CLI it plugs into live there. Not for wasm (the browser uses fetch).
-sync-http-client = ["sync-http", "sync-net", "dep:ureq", "dep:rustls"]
-sync-net = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:tokio", "dep:windows-sys"]
-serve = ["sync-http", "dep:axum", "dep:tokio"]
-# Optional desktop-peer transport for the web server.
-serve-iroh = ["serve", "sync-net"]
-
-[dev-dependencies]
-tokio-tungstenite = "0.29"
-futures-util = "0.3"
-
 [dependencies]
-iroh = { version = "1.6", optional = true, default-features = false, features = ["tls-ring"] }
-# Local-network-only sync: finds the other PCs by mDNS when relays and n0's DNS are off.
-iroh-mdns-address-lookup = { version = "0.6", optional = true }
-tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "time", "sync", "io-util", "net", "signal", "macros"] }
-axum = { version = "0.8.9", optional = true, default-features = false, features = ["http1", "tokio", "ws"] }
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
 # compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
-# sync-http: TOTP (RFC 6238) and token hashing.
-hmac = { version = "0.13", optional = true }
-sha1 = { version = "0.11", optional = true }
-sha2 = { version = "0.11", optional = true }
-data-encoding = { version = "2", optional = true }
-subtle = { version = "2", optional = true }
-# sync-http-client: ureq's default rustls feature would add aws-lc-rs, a second crypto library; "rustls-no-provider" plus
-# the ring provider that iroh already uses keeps one.
-ureq = { version = "3", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
 rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -68,13 +36,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "js"] }
 web-time = "1"
 
-# The OS password store: connector secrets (connector/secrets.rs) and, on Windows and macOS, the sync key (sync/net.rs).
+# The OS password store: connector secrets (connector/secrets.rs).
 # Not for the browser build; there the connector modules are left out.
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
 keyring = "4.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 [profile.release]
 codegen-units = 1

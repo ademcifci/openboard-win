@@ -7,9 +7,9 @@ use super::{
     ChangeSet, ORDERS, RELAY_PREFIX, Stamp, TABLES, Tomb, bump, cell_cols, in_tx, keys, own_device, require_enabled,
     stamp, where_keys,
 };
-use crate::db;
-use crate::error::CoreError;
-use crate::model::{TaskItem, TaskStatus};
+use openboard_core::CoreError;
+use openboard_core::plugin_api as db;
+use openboard_core::{TaskItem, TaskStatus};
 
 #[derive(Default, Serialize)]
 struct Summary {
@@ -48,8 +48,7 @@ struct Conflict {
 type Columns = BTreeMap<&'static str, Vec<String>>;
 
 pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> {
-    let set: ChangeSet =
-        serde_json::from_str(json).map_err(|e| CoreError::invalid(format!("Not a change set: {e}")))?;
+    let set: ChangeSet = serde_json::from_str(json).map_err(|e| crate::invalid(format!("Not a change set: {e}")))?;
     require_enabled(conn)?;
     if set
         .cells
@@ -59,12 +58,12 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
         .chain(set.tombstones.iter().map(|t| &t.d))
         .any(|d| d.starts_with(RELAY_PREFIX))
     {
-        return Err(CoreError::invalid("The other PC sent a reserved sync device id."));
+        return Err(crate::invalid("The other PC sent a reserved sync device id."));
     }
     if set.through.as_ref().is_some_and(|v| {
         v.iter().any(|(d, n)| !d.starts_with(RELAY_PREFIX) || *n < 0 || *n > set.vector.get(d).copied().unwrap_or(0))
     }) {
-        return Err(CoreError::invalid("The sync page receipt exceeds the sender's known changes."));
+        return Err(crate::invalid("The sync page receipt exceeds the sender's known changes."));
     }
     // Names go into SQL below, so a change set from another device must name only what this store has.
     let mut columns = Columns::new();
@@ -74,11 +73,11 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
     let row_ok = |t: &str, r: &str| r.split('|').count() == keys(t).len();
     for c in &set.cells {
         if c.seen.iter().any(|(device, counter)| device.starts_with(RELAY_PREFIX) || *counter < 0) {
-            return Err(CoreError::invalid("The other PC sent invalid cell history."));
+            return Err(crate::invalid("The other PC sent invalid cell history."));
         }
         let known = columns.get(c.t.as_str()).is_some_and(|cols| cols.contains(&c.c));
         if !known || !row_ok(&c.t, &c.r) {
-            return Err(CoreError::invalid(format!(
+            return Err(crate::invalid(format!(
                 "The other PC has a newer OpenBoard (it sends {}.{}, which this one does not know). Update OpenBoard on this PC.",
                 c.t, c.c
             )));
@@ -86,14 +85,14 @@ pub(crate) fn apply(conn: &Connection, json: &str) -> Result<String, CoreError> 
     }
     for t in &set.tombstones {
         if !TABLES.contains(&t.t.as_str()) || !row_ok(&t.t, &t.r) {
-            return Err(CoreError::invalid(format!(
+            return Err(crate::invalid(format!(
                 "The other PC has a newer OpenBoard (it sends the table {}, which this one does not know). Update OpenBoard on this PC.",
                 t.t
             )));
         }
     }
     if let Some(o) = set.orders.iter().find(|o| !ORDERS.contains(&o.t.as_str())) {
-        return Err(CoreError::invalid(format!(
+        return Err(crate::invalid(format!(
             "The other PC has a newer OpenBoard (it sends the order {}, which this one does not know). Update OpenBoard on this PC.",
             o.t
         )));
@@ -181,7 +180,7 @@ fn to_sql(v: &serde_json::Value) -> Result<Value, CoreError> {
         J::Bool(b) => Value::Integer(i64::from(*b)),
         J::Number(n) => n.as_i64().map_or_else(|| Value::Real(n.as_f64().unwrap_or_default()), Value::Integer),
         J::String(s) => Value::Text(s.clone()),
-        _ => return Err(CoreError::invalid("A cell value must be null, a number or a string.")),
+        _ => return Err(crate::invalid("A cell value must be null, a number or a string.")),
     })
 }
 
@@ -349,7 +348,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
     }
 
     if s.incomplete || !s.failed.is_empty() {
-        return Err(CoreError::invalid(format!(
+        return Err(crate::invalid(format!(
             "The sync page could not be applied safely (missing data: {}, removed orphans: {}, errors: {:?}). No changes from this page were saved. Sync the other PCs, then try again.",
             s.incomplete, s.orphans_removed, s.failed
         )));
@@ -370,7 +369,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
             tx.query_row(&format!("SELECT {field} FROM task WHERE id = ?1"), [task], |r| r.get(0)).unwrap_or_default();
         db::record_change(
             tx,
-            &crate::TaskChange {
+            &openboard_core::TaskChange {
                 task_id: task.clone(),
                 at: db::now_millis(),
                 field: format!("{field} replaced by sync"),
@@ -613,7 +612,10 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
             tx.query_row("SELECT coalesce(max(sort_order), 0) + 1 FROM task WHERE lane_id = ?1", [backlog], |r| {
                 r.get(0)
             })?;
-        db::upsert_task(tx, &TaskItem { lane_id: backlog.clone(), sort_order: next, ..item }.with_status(lane.status))?;
+        db::upsert_task(
+            tx,
+            &db::with_status(TaskItem { lane_id: backlog.clone(), sort_order: next, ..item }, lane.status),
+        )?;
         // The other side may have dropped it, or its history, labels, links and pins, with no word: send them all again.
         let mut family: Vec<(&str, String)> = vec![("task", task.clone())];
         let ids = |sql: &str| -> Result<Vec<String>, CoreError> {
@@ -719,14 +721,14 @@ fn fix_status(tx: &Connection) -> Result<(), CoreError> {
         .collect::<Result<_, _>>()?;
     for (task, lane) in ids {
         let status = db::lane(tx, &lane)?.status;
-        db::upsert_task(tx, &db::task(tx, &task)?.with_status(status))?;
+        db::upsert_task(tx, &db::with_status(db::task(tx, &task)?, status))?;
     }
     let finished: Vec<String> = tx
         .prepare("SELECT id FROM task WHERE (status = 'done' OR archived_at IS NOT NULL) AND agent_session != ''")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     for id in finished {
-        crate::store::end_claim_if_finished(tx, &db::task(tx, &id)?, "sync")?;
+        db::end_claim_if_finished(tx, &db::task(tx, &id)?, "sync")?;
     }
     Ok(())
 }
@@ -758,7 +760,7 @@ fn renumber(tx: &Connection, own: &str, s: &mut Summary) -> Result<(), CoreError
             let key = db::project(tx, &project)?.key;
             db::record_change(
                 tx,
-                &crate::TaskChange {
+                &openboard_core::TaskChange {
                     task_id: id.clone(),
                     at: db::now_millis(),
                     field: format!("renumbered from {key}-{number}"),

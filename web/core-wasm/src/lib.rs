@@ -4,13 +4,14 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use openboard_core::ProjectStore;
+use openboard_sync::SyncStore as _;
 use rsqlite_vfs::VfsFilesManager;
 use serde_json::{Value, json};
 use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, OpfsSAHPoolUtil, install};
 use wasm_bindgen::prelude::*;
 
 thread_local! { static STORE: RefCell<Option<Arc<ProjectStore>>> = const { RefCell::new(None) }; }
-thread_local! { static SYNC: RefCell<Option<openboard_core::sync_http::ClientSync>> = const { RefCell::new(None) }; }
+thread_local! { static SYNC: RefCell<Option<openboard_sync::http::ClientSync>> = const { RefCell::new(None) }; }
 thread_local! { static POOL: RefCell<Option<OpfsSAHPoolUtil>> = const { RefCell::new(None) }; }
 thread_local! { static ERASE_FAILED: RefCell<bool> = const { RefCell::new(false) }; }
 
@@ -25,6 +26,7 @@ pub async fn open(name: String) -> Result<(), JsError> {
         .await
         .map_err(err)?;
     POOL.with(|p| *p.borrow_mut() = Some(pool));
+    openboard_sync::register(); // before the first store opens
     let store = ProjectStore::open(name).map_err(err)?;
     STORE.with(|s| *s.borrow_mut() = Some(store));
     Ok(())
@@ -725,7 +727,7 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             serde_json::to_string(&id)
         }
         "sync_begin" => {
-            let session = openboard_core::sync_http::ClientSync::new(
+            let session = openboard_sync::http::ClientSync::new(
                 &store,
                 text(&args, "server")?,
                 text(&args, "token")?,

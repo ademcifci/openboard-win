@@ -2,7 +2,7 @@
 
 ## Local sync listener (under development)
 
-From `core/`, run `cargo run --features serve -- --store <store-path> serve`. The listener defaults to
+From `full/` (the core with the sync plugin), run `cargo run --features serve -- --store <store-path> serve`. The listener defaults to
 `127.0.0.1:8787`; `--bind` accepts another loopback address and port. Set `OPENBOARD_SETUP_SECRET` to a secret of at
 least 20 characters, or copy the generated secret printed on first startup. Keep the store outside the web root.
 Use an HTTPS reverse proxy for access from another device. Pass `--web-root <directory>` to serve built web files from
@@ -123,11 +123,11 @@ npm run preview     # http://localhost:4173, plain static server
 `vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
 Edge (installed) and Firefox (Playwright's).
 
-For the sync check, build the native server (`cargo build --features serve` in `core/`), run `npm run wasm` and
+For the sync check, build the native server (`cargo build --features serve` in `full/`), run `npm run wasm` and
 `npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
 stores, setup, sign-in, synchronization in both directions and persistence after reload.
 
-For a Windows Hyper-V cross-machine check, build `core/` with `cargo build --features serve,sync-http-client`, build
+For a Windows Hyper-V cross-machine check, build `full/` with `cargo build --features serve,sync-http-client`, build
 the web assets, and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\two-vm-check.ps1` from `web/app/`.
 It defaults to VMs `Win 11 Dev VM` and `Win 11 Dev VM 2` (override with `-BrowserVmName` and `-DesktopVmName`). Both
 need signed-in desktops, Hyper-V PowerShell Direct access and the saved VM credential at

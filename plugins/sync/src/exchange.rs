@@ -5,11 +5,13 @@
 //! `check_done` on theirs. The acceptor reads the first frame before it knows it is a session (it may be an unpair),
 //! so `check_hello` takes it as it arrived.
 
+#[allow(unused_imports)]
+use crate::{StoreAccess as _, SyncStore as _};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreError, ProjectStore};
+use openboard_core::{CoreError, ProjectStore};
 
 pub(crate) const PROTOCOL: u32 = 5;
 
@@ -31,7 +33,7 @@ pub(crate) struct Head {
 }
 
 fn err(e: impl std::fmt::Display) -> CoreError {
-    CoreError::invalid(e.to_string())
+    crate::invalid(e.to_string())
 }
 
 pub(crate) fn parse<T: for<'a> Deserialize<'a>>(frame: &[u8]) -> Result<T, CoreError> {

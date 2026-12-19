@@ -8,7 +8,7 @@ import { chromium, firefox } from "playwright";
 const dir = await mkdtemp(join(tmpdir(), "openboard-web-sync-"));
 const secret = "a sufficiently long setup secret";
 const port = 18787;
-const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../core/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
+const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../full/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
 const webroot = resolve(process.env.OPENBOARD_TEST_WEB_ROOT || "dist");
 const router = resolve(process.env.OPENBOARD_TEST_ROUTER || "../shared-hosting/dev-router.php");
 const phpHost = process.env.OPENBOARD_TEST_HOST === "php";
