@@ -24,6 +24,7 @@ namespace OpenBoard.Core;
 [JsonSerializable(typeof(ConnectorAnswer))]
 [JsonSerializable(typeof(List<ConnectorOption>))]
 [JsonSerializable(typeof(ConnectorUntidy))]
+[JsonSerializable(typeof(ConnectorProjectInfo))]
 [JsonSerializable(typeof(ConnectorStart))]
 [JsonSerializable(typeof(ConnectorGeneration))]
 [JsonSerializable(typeof(ConnectorLog))]

@@ -11,6 +11,10 @@ namespace OpenBoard_Win;
 internal sealed record ConnectorFieldContext(
     ConnectorInfo Connector,
     ConnectorField Field,
+    /// <summary>The saved value: the connector's own, or the project's in Project Settings.</summary>
+    ConnectorValue? Value,
+    /// <summary>In Project Settings: the project's lane, label or module names for those kinds; null for a typed name.</summary>
+    IReadOnlyList<string>? Names,
     /// <summary>A refusal from the core, or what Validate or the last run said about this setting.</summary>
     string? Error,
     IReadOnlyList<ProjectSummary> Projects,
@@ -30,7 +34,7 @@ internal static class ConnectorFields
     public static UIElement Build(ConnectorFieldContext c)
     {
         var field = c.Field;
-        var value = c.Connector.ValueOf(field.Key);
+        var value = c.Value;
         var tag = $"{c.Connector.Id}:f:{field.Key}";
         var panel = new StackPanel { Spacing = 4 };
         UIElement? control = field.Kind switch
@@ -43,6 +47,8 @@ internal static class ConnectorFields
             "number" => Typed(c, tag, ConnectorForm.TextOf(field, value), ConnectorForm.JsonNumber),
             "folder" or "file" => PathField(c, value, tag),
             "mapping" => Mapping(c, value, tag),
+            "lane" or "label" or "module" when c.Names is not null =>
+                DialogChrome.EnsureLabeled(Combo(c, tag, c.Names.Select(n => (n, n)), ConnectorForm.TextOf(field, value), withNone: true)),
             _ => Typed(c, tag, ConnectorForm.TextOf(field, value), ConnectorForm.JsonText), // text, url, duration, and lane, label, module (typed: project-level ones are a later update)
         };
         panel.Children.Add(control);

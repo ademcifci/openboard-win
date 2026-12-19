@@ -353,6 +353,27 @@ fn proposal(p: &ConnectorProposal) -> Value {
         "installed_version": installed_version, "permissions": many(permissions, permission) })
 }
 
+/// What the connector holds for one project: `{"enabled":bool,"values":[ConnectorValue]}` (its project settings).
+///
+/// # Safety
+/// All pointers must be valid UTF-8 null-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_connector_project_json(
+    path: *const c_char,
+    id: *const c_char,
+    project_id: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(project) = string_from_raw(project_id) else {
+            return super::pass_string(r#"{"error":"invalid argument"}"#);
+        };
+        with_hub(path, id, |hub, id| {
+            let ConnectorProjectInfo { enabled, values } = hub.project(id, project)?;
+            json_string(&json!({ "enabled": enabled, "values": many(&values, value) }))
+        })
+    }))
+}
+
 /// Starts running connectors by their mode. `{"running_here":false}` when another process runs them.
 ///
 /// # Safety
@@ -495,6 +516,17 @@ mod tests {
             saved["values"][0],
             json!({ "key": "token", "value_json": null, "secret_saved": true }),
             "a secret is never sent back"
+        );
+        let none = call(unsafe {
+            openboard_connector_project_json(
+                path.as_ptr(),
+                echo.as_ptr(),
+                CString::new("no-such-project").unwrap().as_ptr(),
+            )
+        });
+        assert!(
+            none["error"].is_string() || none["enabled"] == json!(false),
+            "an unknown project is refused or off: {none}"
         );
         assert_eq!(call(unsafe { openboard_connector_reset(path.as_ptr(), echo.as_ptr()) })["untidy"], json!(""));
         assert_eq!(

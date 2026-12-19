@@ -254,7 +254,8 @@ public sealed class ConnectorsDialog : ContentDialog
         on.Toggled += async (_, _) =>
         {
             if (on.IsOn == connector.Enabled) return;
-            await RunAsync(() => StoreClient.ConnectorSetEnabled(_store, id, on.IsOn));
+            var enabled = on.IsOn; // WinUI controls are read on the UI thread only, never inside Task.Run
+            await RunAsync(() => StoreClient.ConnectorSetEnabled(_store, id, enabled));
         };
         section.Children.Add(on);
         section.Children.Add(DialogChrome.Hint(ConnectorText.ModeTitle(connector)));
@@ -364,7 +365,7 @@ public sealed class ConnectorsDialog : ContentDialog
         if (error is null && _answers.GetValueOrDefault(id) is { Ok: false } answer && answer.Setting == field.Key) error = answer.Message;
         if (error is null && connector.LastRun is { Error.Length: > 0 } run && run.Setting == field.Key) error = run.Error;
         return new ConnectorFieldContext(
-            connector, field, error, _projects,
+            connector, field, connector.ValueOf(field.Key), null, error, _projects,
             _options.GetValueOrDefault(optionsKey), _loadingOptions.Contains(optionsKey), _optionsError.GetValueOrDefault(optionsKey),
             _replacing.Contains(key),
             Save: async json =>

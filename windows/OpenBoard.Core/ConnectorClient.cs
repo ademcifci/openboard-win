@@ -86,6 +86,12 @@ public static partial class StoreClient
             InvokeRead(storePath, path => NativeMethods.openboard_connector_run_action(path, idUtf8, actionUtf8, inputUtf8))))),
             StoreJsonContext.Default.ConnectorAnswer);
 
+    /// <summary>What the connector holds for one project: whether it is on there, and its project settings.</summary>
+    public static ConnectorProjectInfo ConnectorProject(string storePath, string id, string projectId) =>
+        DeserializeSync(WithOne(id, idUtf8 => WithOne(projectId, projectUtf8 =>
+            InvokeRead(storePath, path => NativeMethods.openboard_connector_project_json(path, idUtf8, projectUtf8)))),
+            StoreJsonContext.Default.ConnectorProjectInfo);
+
     private static void ConnectorCall(string storePath, string id, Func<nint, nint, nint> native) =>
         WithOne(id, idUtf8 =>
         {

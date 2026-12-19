@@ -118,6 +118,8 @@ public sealed class ConnectorInfo
     [JsonPropertyName("check")] public bool Check { get; set; }
     [JsonPropertyName("on_remove")] public bool OnRemove { get; set; }
     [JsonPropertyName("settings")] public List<ConnectorField> Settings { get; set; } = [];
+    /// <summary>Settings kept per project; a connector with none does not appear in Project Settings.</summary>
+    [JsonPropertyName("project_settings")] public List<ConnectorField> ProjectSettings { get; set; } = [];
     [JsonPropertyName("values")] public List<ConnectorValue> Values { get; set; } = [];
     [JsonPropertyName("actions")] public List<ConnectorActionInfo> Actions { get; set; } = [];
     [JsonPropertyName("missing")] public List<string> Missing { get; set; } = [];
@@ -132,6 +134,13 @@ public sealed class ConnectorInfo
     [JsonPropertyName("folder")] public string Folder { get; set; } = string.Empty;
 
     public ConnectorValue? ValueOf(string key) => Values.FirstOrDefault(v => v.Key == key);
+}
+
+/// <summary>What a connector holds for one project.</summary>
+public sealed class ConnectorProjectInfo
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("values")] public List<ConnectorValue> Values { get; set; } = [];
 }
 
 public sealed class ConnectorStart

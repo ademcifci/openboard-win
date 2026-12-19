@@ -1130,6 +1130,11 @@ try {
             if (-not (Find-Text "Echo 1.0.0" 6000)) { throw "The installed connector is not listed." }
             Invoke-ConfirmButton "Run Echo now"
             if (-not (Find-TextContains "Ran" 10000)) { throw "Run now did not finish with its status." }
+            $switch = Find-ByNameAndType "Turn Echo on" ([Windows.Automation.ControlType]::Button) 3000
+            if (-not $switch) { throw "No on/off switch for the connector." }
+            $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Start-Sleep -Milliseconds 1500
+            if ((& $cli --store $store connector show echo | Out-String) -notmatch '"enabled":\s*true') { throw "The on/off switch did not turn the connector on." }
             # Open its settings, type a greeting, and leave the box so it saves.
             $expander = Find-ByNameAndType "Settings and options of Echo" ([Windows.Automation.ControlType]::Group) 3000
             if (-not $expander) { $expander = Find-ByNameAndType "Settings and options of Echo" ([Windows.Automation.ControlType]::Button) 3000 }
@@ -1150,6 +1155,70 @@ try {
         } finally {
             Close-Settings
             & $cli --store $store connector remove echo --yes | Out-Null
+            Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
+        }
+    }
+
+    Step "A per-project connector shows in Project settings with its switch and setting, and the palette opens Connectors" {
+        $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory $folder | Out-Null
+        $manifest = '{"id":"perproject","name":"Per Project","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1,"project_settings":[{"key":"lane","label":"Target lane","type":"lane"}]}'
+        [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+        [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""status"": ""Ran""}`r`n")
+        try {
+            & $cli --store $store connector add $folder --yes | Out-Null
+            Dismiss-Overlays
+            Invoke-Palette "project-settings" $null
+            if (-not (Find-Text "Connector: Per Project" 6000)) { throw "Project settings does not list the per-project connector." }
+            $on = Find-ByNameAndType "Turn Per Project on for this project" ([Windows.Automation.ControlType]::Button) 3000
+            if (-not $on) { $on = Find-ByNameAndType "Turn Per Project on for this project" ([Windows.Automation.ControlType]::CheckBox) 3000 }
+            if (-not $on) { throw "No switch for the connector." }
+            $toggle = $null
+            $hasToggle = $on.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref] $toggle)
+            $before = if ($hasToggle) { $toggle.Current.ToggleState } else { "no pattern" }
+            if ($hasToggle) { $toggle.Toggle() } else { $on.SetFocus(); Send " " }
+            Start-Sleep -Milliseconds 1500
+            $after = if ($hasToggle) { $toggle.Current.ToggleState } else { "no pattern" }
+            Write-Host "    per-project switch: $($on.Current.ControlType.ProgrammaticName), toggle $before -> $after"
+            if (-not (Find-ByNameAndType "Target lane" ([Windows.Automation.ControlType]::ComboBox) 6000)) {
+                $shown = (& $cli --store $store connector show perproject | Out-String)
+                $texts = (Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match "roject|lane|Could|Off" }) -join " | "
+                throw "Turning it on did not show its Target lane setting (switch $before -> $after). Screen: $texts. Core: $($shown -replace '\s+', ' ')"
+            }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 500
+            Invoke-Palette "connectors" $null
+            if (-not (Find-Text "Per Project 1.0.0" 6000)) { throw "The palette did not open Connectors with the connector listed." }
+            Send "{ESC}"
+        } finally {
+            Dismiss-Overlays
+            & $cli --store $store connector remove perproject --yes | Out-Null
+            Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
+        }
+    }
+
+    Step "A connector whose run fails raises a notice that names it" {
+        $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory $folder | Out-Null
+        $manifest = '{"id":"broken","name":"Broken","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1}'
+        [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+        [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""error"": ""Boom happened""}`r`nexit /b 1`r`n")
+        try {
+            & $cli --store $store connector add $folder --yes | Out-Null
+            & $cli --store $store connector enable broken | Out-Null
+            Send "^,"
+            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            Invoke-ConfirmButton "Connectors"
+            if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
+            Invoke-ConfirmButton "Run Broken now"
+            if (-not (Find-TextContains "Boom happened" 10000)) { throw "The failed run did not show its error." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 400
+            Close-Settings
+            if (-not (Find-NameContains "A connector needs a look" 12000)) { throw "No notice named the failing connector." }
+        } finally {
+            Close-Settings
+            & $cli --store $store connector remove broken --yes | Out-Null
             Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
         }
     }

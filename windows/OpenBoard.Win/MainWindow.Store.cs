@@ -184,6 +184,7 @@ public sealed partial class MainWindow
         try
         {
             await Task.Run(() => StoreClient.ConnectorsStart(path));
+            StartConnectorWatch();
         }
         catch (Exception error)
         {
