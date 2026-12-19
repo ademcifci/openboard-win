@@ -1031,6 +1031,17 @@ pub unsafe extern "C" fn openboard_task_history_json(path: *const c_char, task_i
     }))
 }
 
+/// A task's links to items outside OpenBoard (made by connectors), oldest first.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_outside_links_json(path: *const c_char, task_id: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store2(path, task_id, |store, task_id| json_string(&store.outside_links(Some(task_id), None)?))
+    }))
+}
+
 /// Brings back the value a task's History entry set, as a new edit (`change` is `t<seq>`); returns `true`.
 ///
 /// # Safety
@@ -1790,6 +1801,30 @@ mod tests {
         assert_eq!(state["agent_session"], "blocked");
         let released = call(unsafe { openboard_release_task(path.as_ptr(), id.as_ptr(), null, null) });
         assert_eq!((released["agent"].as_str(), released["agent_session"].as_str()), (Some("claude"), Some("idle")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn outside_links_lists_what_a_connector_tied_to_the_task() {
+        let (dir, path) = temp_store();
+        let store = open_store(path.to_str().unwrap()).unwrap();
+        let project = store.create_project("Outside".to_string()).unwrap();
+        let lane_id = store.lanes(project.id.clone()).unwrap()[0].id.clone();
+        let task = store.create_task(lane_id, "Mirror".to_string(), true).unwrap();
+        let other = CString::new("nothing").unwrap();
+        let id = CString::new(task.id.clone()).unwrap();
+        let read = |id: &CString| {
+            let raw = unsafe { openboard_outside_links_json(path.as_ptr(), id.as_ptr()) };
+            let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+            unsafe { openboard_string_free(raw) };
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        assert_eq!(read(&id), serde_json::json!([]));
+        store.connect_task(task.id, "github".to_string(), "owner/repo#24".to_string(), "https://example.com/24".to_string()).unwrap();
+        let links = read(&id);
+        assert_eq!((links[0]["connector"].as_str(), links[0]["outside_id"].as_str()), (Some("github"), Some("owner/repo#24")));
+        assert_eq!(links[0]["url"], "https://example.com/24");
+        assert_eq!(read(&other), serde_json::json!([]));
         let _ = std::fs::remove_dir_all(dir);
     }
 

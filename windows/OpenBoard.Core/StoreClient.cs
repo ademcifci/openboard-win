@@ -624,6 +624,15 @@ public static class StoreClient
         ThrowIfError(WithOne("t" + seq, changeUtf8 =>
             Invoke(storePath, path => NativeMethods.openboard_restore_change(path, changeUtf8))));
 
+    /// <summary>The task's links to items in other tools (connectors make them), oldest first.</summary>
+    public static IReadOnlyList<OutsideLink> LoadOutsideLinks(string storePath, string taskId) =>
+        WithOne(taskId, taskIdUtf8 =>
+        {
+            var json = InvokeRead(storePath, path => NativeMethods.openboard_outside_links_json(path, taskIdUtf8));
+            ThrowIfError(json);
+            return JsonSerializer.Deserialize(json, StoreJsonContext.Default.ListOutsideLink) ?? [];
+        });
+
     /// <summary>The task's links in both directions, oldest first.</summary>
     public static IReadOnlyList<LinkSummary> LoadLinks(string storePath, string taskId) =>
         WithOne(taskId, taskIdUtf8 =>
