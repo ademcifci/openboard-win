@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use openboard_core::{CoreError, ProjectStore};
 
-pub(crate) const PROTOCOL: u32 = 5;
+pub(crate) const PROTOCOL: u32 = 6;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Hello {

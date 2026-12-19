@@ -216,6 +216,14 @@ fn clash_with(tx: &Connection, t: &str, id: &str, v: &BTreeMap<&str, Value>) -> 
                 |r| r.get(0),
             )
             .optional()?,
+        // Two PCs that each imported the same outside issue (or linked the same task to one connector) made two rows.
+        "outside_link" => tx
+            .query_row(
+                "SELECT id FROM outside_link WHERE id <> ?3 AND ((connector = ?1 AND outside_id = ?2) OR (task_id = ?4 AND connector = ?1))",
+                params![get("connector"), get("outside_id"), id, get("task_id")],
+                |r| r.get(0),
+            )
+            .optional()?,
         _ => None,
     };
     Ok(found)
@@ -625,6 +633,7 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
             ("task_change", "SELECT sync_id FROM task_change WHERE task_id = ?1"),
             ("task_label", "SELECT task_id || '|' || label_id FROM task_label WHERE task_id = ?1"),
             ("item_link", "SELECT id FROM item_link WHERE source_item = ?1 OR target_item = ?1"),
+            ("outside_link", "SELECT id FROM outside_link WHERE task_id = ?1"),
             ("pin", "SELECT id FROM pin WHERE task_id = ?1"),
         ] {
             family.extend(ids(sql)?.into_iter().map(|id| (t, id)));
@@ -650,6 +659,8 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
                  UNION ALL SELECT 'pin', id FROM pin WHERE project_id = ?1 UNION ALL SELECT 'task', id FROM task WHERE project_id = ?1
                  UNION ALL SELECT 'task_label', task_id || '|' || label_id FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
                  UNION ALL SELECT 'item_link', id FROM item_link WHERE source_item IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'outside_link', id FROM outside_link WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'entity_change', sync_id FROM entity_change WHERE project_id = ?1
                  UNION ALL SELECT 'task_change', sync_id FROM task_change WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)",
             )?
             .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?

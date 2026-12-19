@@ -144,7 +144,7 @@ pub(super) fn dump(s: &ProjectStore) -> Vec<String> {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        cols.retain(|c| c != "seq" && !(t == "task_change" && super::LOCAL_HISTORY.contains(&c.as_str())));
+        cols.retain(|c| c != "seq" && !(super::is_history(t) && super::LOCAL_HISTORY.contains(&c.as_str())));
         let exprs: Vec<String> = cols
             .iter()
             .map(|c| match (t, c.as_str()) {
@@ -380,7 +380,9 @@ fn rule4_deletes_win_over_edits_and_cascades_are_captured() {
     tick();
     p.a.delete_project(project).unwrap();
     converge(&p.a, &p.b, "rule 4 project");
-    for table in ["project", "lane", "task", "label", "cycle", "module", "pin", "item_link", "task_change"] {
+    for table in
+        ["project", "lane", "task", "label", "cycle", "module", "pin", "item_link", "outside_link", "task_change"]
+    {
         assert_eq!(count(&p.b, &format!("SELECT count(*) FROM {table}")), 0, "{table}");
     }
 }
@@ -434,6 +436,100 @@ fn rule6_unique_clashes_keep_the_lower_id() {
     let other: String =
         p.b.connection().query_row(&format!("SELECT id FROM pin WHERE task_id = '{x}'"), [], |r| r.get(0)).unwrap();
     assert_eq!(lowest, other);
+}
+
+#[test]
+fn outside_links_sync_and_a_double_import_keeps_the_lower_id() {
+    let p = pair();
+    let tasks = p.a.tasks(first_project(&p.a)).unwrap();
+    let (x, y) = (tasks[3].id.clone(), tasks[4].id.clone());
+    p.a.connect_task(x.clone(), "github".into(), "o/r#1".into(), "https://x/1".into()).unwrap();
+    converge(&p.a, &p.b, "outside link arrives");
+    assert_eq!(p.b.outside_links(None, None).unwrap(), p.a.outside_links(None, None).unwrap());
+    assert_eq!(count(&p.b, "SELECT count(*) FROM outside_link"), 1);
+
+    // Both PCs import the same outside item for the same task at once: one row survives, the same one on both.
+    p.a.connect_task(y.clone(), "github".into(), "o/r#2".into(), String::new()).unwrap();
+    p.b.connect_task(y.clone(), "github".into(), "o/r#2".into(), String::new()).unwrap();
+    converge(&p.a, &p.b, "outside link clash");
+    for s in [&p.a, &p.b] {
+        assert_eq!(count(s, &format!("SELECT count(*) FROM outside_link WHERE task_id = '{y}'")), 1);
+    }
+
+    p.a.disconnect_task(x.clone(), "github".into()).unwrap();
+    converge(&p.a, &p.b, "outside link removed");
+    assert!(p.b.outside_links(Some(x), None).unwrap().is_empty());
+}
+
+#[test]
+fn history_of_modules_and_other_items_syncs_and_pairing_does_not_double_it() {
+    let p = pair();
+    let project = first_project(&p.a);
+    // Core writes these when an agent or connector acts; a row here stands for that.
+    let add = |s: &ProjectStore, field: &str| {
+        s.connection()
+            .execute(
+                "INSERT INTO entity_change (entity, entity_id, project_id, at, field, new_value, actor, device, clock)
+                 VALUES ('module', 'm', ?1, 1, ?2, 'x', 'agent', 'local-device', 'local-clock')",
+                [&project, field],
+            )
+            .unwrap();
+    };
+    add(&p.a, "archived");
+    converge(&p.a, &p.b, "entity history");
+    let sql = "SELECT count(*) FROM entity_change WHERE entity = 'module'";
+    assert_eq!((count(&p.a, sql), count(&p.b, sql)), (1, 1));
+    // The columns that describe how this PC saw the edit stay here.
+    let device: String = p.b.connection().query_row("SELECT device FROM entity_change", [], |r| r.get(0)).unwrap();
+    assert_ne!(device, "local-device");
+    add(&p.b, "restored");
+    converge(&p.a, &p.b, "entity history again");
+    assert_eq!((count(&p.a, sql), count(&p.b, sql)), (2, 2));
+}
+
+#[test]
+fn a_store_synced_before_protocol_6_gets_history_and_outside_links_on_open() {
+    let path = fresh_path();
+    std::fs::copy(template(), &path).unwrap();
+    {
+        let a = open(&path);
+        a.connect_task(
+            a.tasks(first_project(&a)).unwrap()[0].id.clone(),
+            "github".into(),
+            "o/r#9".into(),
+            String::new(),
+        )
+        .unwrap();
+        let c = a.connection();
+        c.execute("INSERT INTO entity_change (entity, entity_id, at, field) VALUES ('module', 'm', 1, 'archived')", [])
+            .unwrap();
+        // Back to what 0.9.6 wrote: no sync_id, no cells and no triggers for the two tables.
+        let triggers: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'obsync_entity_change%' OR name LIKE 'obsync_outside_link%')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for t in triggers {
+            c.execute_batch(&format!("DROP TRIGGER {t}")).unwrap();
+        }
+        c.execute_batch(
+            "DELETE FROM obsync_cell WHERE tbl IN ('entity_change', 'outside_link');
+             DROP INDEX entity_change_sync_id; ALTER TABLE entity_change DROP COLUMN sync_id;",
+        )
+        .unwrap();
+    }
+    let a = open(&path);
+    assert_eq!(count(&a, "SELECT count(*) FROM entity_change WHERE sync_id IS NOT NULL"), 1);
+    for t in ["entity_change", "outside_link"] {
+        assert_eq!(
+            count(&a, &format!("SELECT count(*) FROM obsync_cell WHERE tbl = '{t}' AND col = 'present'")),
+            1,
+            "{t}"
+        );
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
@@ -1131,7 +1227,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order,archived);order:lane_tasks;order:project_lanes;pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);entity_change(present,entity,entity_id,project_id,at,field,old_value,new_value,actor,old_raw,new_raw);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order,archived);order:lane_tasks;order:project_lanes;outside_link(present,task_id,connector,outside_id,url,agreed,created_at,updated_at);pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -1146,24 +1242,18 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (5, EXPECTED.to_string()),
+        (6, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in plugins/sync/src/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
 
 /// Tables that stay on each device, with why.
-const NOT_SYNCED: [(&str, &str); 7] = [
+const NOT_SYNCED: [(&str, &str); 5] = [
     ("change_feed", "upstream's own sync feed (S3 Sync, connectors); per device by design"),
     ("device", "upstream's feed device registry; per device"),
     ("field_clock", "upstream's per-field clocks for its feed; per device"),
     ("connector_state", "a connector's cursors on this device"),
     ("project_repository", "a folder path on this PC"),
-    // Open questions, not decisions: both are content a second PC would want. Syncing either is a PROTOCOL bump.
-    (
-        "entity_change",
-        "OPEN: History of modules and other non-task items (module archiving); task History syncs as task_change",
-    ),
-    ("outside_link", "OPEN: a task's link to an outside issue (connector imports); a second PC would import it again"),
 ];
 
 #[test]
@@ -1219,7 +1309,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 5);
+    assert_eq!(v["protocol"], 6);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1228,7 +1318,7 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
     let e = x::check_hello(br#"{"protocol":3,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(3), this one speaks 5"), "{e}");
+    assert!(e.contains("speaks sync protocol Some(3), this one speaks 6"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");

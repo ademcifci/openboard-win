@@ -91,7 +91,7 @@ exceed `MAX_MESSAGE` cannot sync (a known shortcut; see the paging question in p
 One bidirectional stream. The dialing side opens it; both sides then behave the same, so each can send before the
 other has finished reading.
 
-1. Each side sends `{"protocol": 5, "vector": {...}}` (Hello) with its vector.
+1. Each side sends `{"protocol": 6, "vector": {...}}` (Hello) with its vector.
 2. Each side reads the other's first frame and checks it (below). On failure the session ends with an error.
 3. Each side sends the change set for the other's vector, and reads the other's change set, at the same time
    (otherwise two large sets could fill each other's stream windows and both wait).
@@ -147,7 +147,7 @@ Names from a peer are stripped of control characters and cut to 64 characters; a
 
 ### Version policy today
 
-`PROTOCOL` is 4 (3 added the agent claim fields; 4 renames `item_link.source_id` to `source_item` and adds `task.commit_id`, `task.commit_date` and `task_change.actor`, `old_raw`, `new_raw`. History's `device`, `clock`, `origin`, `outcome` and `reason` stay on each device). A different number is refused by both sides with the update message above. The wire format has no
+`PROTOCOL` is 6 (6 adds the `outside_link` and `entity_change` tables, the latter keyed by a `sync_id` like `task_change`, and a clash on an outside item keeps the lower id like a pin; 3 added the agent claim fields; 4 renames `item_link.source_id` to `source_item` and adds `task.commit_id`, `task.commit_date` and `task_change.actor`, `old_raw`, `new_raw`. History's `device`, `clock`, `origin`, `outcome` and `reason` stay on each device). A different number is refused by both sides with the update message above. The wire format has no
 other negotiation.
 
 ### Rust version
@@ -243,13 +243,13 @@ server on the same schedule as iroh peers (after a local change, every 60 s, bac
 `POST /v1/sync`
 
 ```json
-{ "protocol": 5, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
+{ "protocol": 6, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
 ```
 
 reply:
 
 ```json
-{ "protocol": 5, "vector": {"<device>": 15}, "changes": { ...change set... } }
+{ "protocol": 6, "vector": {"<device>": 15}, "changes": { ...change set... } }
 ```
 
 The server (1) checks `protocol` and that `device` is the token's device, (2) computes

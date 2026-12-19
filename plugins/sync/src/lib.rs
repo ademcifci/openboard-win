@@ -44,8 +44,21 @@ pub(crate) use apply::apply;
 pub(crate) use changes::{changes_since, vector};
 
 /// Parents first.
-const TABLES: [&str; 10] =
-    ["project", "lane", "label", "module", "cycle", "task", "task_label", "item_link", "pin", "task_change"];
+const TABLES: [&str; 12] = [
+    "project",
+    "lane",
+    "label",
+    "module",
+    "cycle",
+    "task",
+    "task_label",
+    "item_link",
+    "outside_link",
+    "pin",
+    "task_change",
+    "entity_change",
+];
+const HISTORY: [&str; 2] = ["task_change", "entity_change"];
 const ORDERS: [&str; 2] = ["lane_tasks", "project_lanes"];
 /// History columns that stay on each device: how, and from where, upstream's sync and connectors saw an edit.
 const LOCAL_HISTORY: [&str; 5] = ["device", "clock", "origin", "outcome", "reason"];
@@ -200,11 +213,22 @@ pub(crate) struct Tomb {
     pub n: i64,
 }
 
+/// The synced tables this store has. A store from before a table was added lacks it until the migrations run;
+/// the schema stamp changes then and the next open installs it.
+fn existing(conn: &Connection, tables: &[&'static str]) -> Vec<&'static str> {
+    tables.iter().copied().filter(|t| conn.prepare(&format!("SELECT 1 FROM {t} LIMIT 0")).is_ok()).collect()
+}
+
+/// History tables: rows core edits and deletes, so each gets a `sync_id` of its own (`seq` is local).
+fn is_history(t: &str) -> bool {
+    HISTORY.contains(&t)
+}
+
 fn keys(t: &str) -> &'static [&'static str] {
     match t {
         "task_label" => &["task_id", "label_id"],
         // History rows are edited and deleted by core (typing coalesces), so they need an id of their own.
-        "task_change" => &["sync_id"],
+        "task_change" | "entity_change" => &["sync_id"],
         _ => &["id"],
     }
 }
@@ -223,7 +247,7 @@ fn cell_cols(conn: &Connection, t: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({t})"))?;
     for name in statement.query_map([], |row| row.get::<_, String>(1))? {
         let name = name?;
-        let local = t == "task_change" && LOCAL_HISTORY.contains(&name.as_str());
+        let local = is_history(t) && LOCAL_HISTORY.contains(&name.as_str());
         let skipped = keys(t).contains(&name.as_str())
             || name == "seq"
             || local
@@ -583,7 +607,7 @@ fn trigger_diff(conn: &Connection) -> Result<TriggerDiff, CoreError> {
 }
 
 fn has_sync_id(conn: &Connection) -> bool {
-    conn.prepare("SELECT sync_id FROM task_change LIMIT 0").is_ok()
+    existing(conn, &HISTORY).iter().all(|t| conn.prepare(&format!("SELECT sync_id FROM {t} LIMIT 0")).is_ok())
 }
 
 fn stale(conn: &Connection) -> Result<bool, CoreError> {
@@ -591,11 +615,11 @@ fn stale(conn: &Connection) -> Result<bool, CoreError> {
     if !create.is_empty() || !drop.is_empty() || !has_sync_id(conn) {
         return Ok(true);
     }
-    for t in TABLES {
+    for t in existing(conn, &TABLES) {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM {t} x WHERE {} NOT EXISTS
                (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = 'present'))",
-            if t == "task_change" { "x.sync_id IS NULL OR" } else { "" },
+            if is_history(t) { "x.sync_id IS NULL OR" } else { "" },
             rid(t, "x")
         );
         if conn.query_row(&sql, [], |r| r.get::<_, bool>(0))? {
@@ -617,14 +641,13 @@ fn missing_orders(conn: &Connection) -> Result<bool, CoreError> {
 }
 
 fn install(conn: &Connection) -> Result<(), CoreError> {
-    if !has_sync_id(conn) {
-        conn.execute_batch("ALTER TABLE task_change ADD COLUMN sync_id TEXT")?;
+    for t in existing(conn, &HISTORY) {
+        if conn.prepare(&format!("SELECT sync_id FROM {t} LIMIT 0")).is_err() {
+            conn.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN sync_id TEXT"))?;
+        }
+        conn.execute_batch(&format!("CREATE UNIQUE INDEX IF NOT EXISTS {t}_sync_id ON {t} (sync_id)"))?;
+        history_ids(conn, t)?;
     }
-    conn.execute_batch(
-        "CREATE UNIQUE INDEX IF NOT EXISTS task_change_sync_id ON task_change (sync_id);
-         ",
-    )?;
-    history_ids(conn)?;
     let (create, drop) = trigger_diff(conn)?;
     for name in drop {
         conn.execute_batch(&format!("DROP TRIGGER {name}"))?;
@@ -640,7 +663,7 @@ fn install(conn: &Connection) -> Result<(), CoreError> {
 /// Ids for history rows from before sync come from their content (not at random), so two copies of one store
 /// give the same id to the same row and pairing them does not double the history. Identical rows are told apart
 /// by their order of appearance, which copies share.
-fn history_ids(conn: &Connection) -> Result<(), CoreError> {
+fn history_ids(conn: &Connection, t: &str) -> Result<(), CoreError> {
     // FNV-1a: stable on every platform and build, unlike std's hasher.
     fn fnv(parts: &[&str], mut h: u64) -> u64 {
         for part in parts {
@@ -650,16 +673,32 @@ fn history_ids(conn: &Connection) -> Result<(), CoreError> {
         }
         h
     }
-    let mut statement = conn.prepare(
-        "SELECT seq, task_id, at, field, old_value, new_value FROM task_change WHERE sync_id IS NULL ORDER BY seq",
-    )?;
-    let rows: Vec<(i64, [String; 5])> = statement
+    // What identifies a row: the same columns task_change always hashed, and for entity_change its entity too.
+    let columns = if t == "task_change" {
+        "task_id, at, field, old_value, new_value"
+    } else {
+        "entity, entity_id, at, field, old_value, new_value"
+    };
+    let mut statement = conn.prepare(&format!("SELECT seq, {columns} FROM {t} WHERE sync_id IS NULL ORDER BY seq"))?;
+    let width = statement.column_count() - 1;
+    let rows: Vec<(i64, Vec<String>)> = statement
         .query_map([], |r| {
-            Ok((r.get(0)?, [r.get(1)?, r.get::<_, i64>(2)?.to_string(), r.get(3)?, r.get(4)?, r.get(5)?]))
+            let content = (1..=width)
+                .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+            let content = content
+                .into_iter()
+                .map(|v| match v {
+                    rusqlite::types::Value::Integer(n) => n.to_string(),
+                    rusqlite::types::Value::Text(s) => s,
+                    _ => String::new(),
+                })
+                .collect();
+            Ok((r.get(0)?, content))
         })?
         .collect::<Result<_, _>>()?;
-    let mut seen: BTreeMap<[String; 5], u32> = BTreeMap::new();
-    let mut set = conn.prepare("UPDATE task_change SET sync_id = ?2 WHERE seq = ?1")?;
+    let mut seen: BTreeMap<Vec<String>, u32> = BTreeMap::new();
+    let mut set = conn.prepare(&format!("UPDATE {t} SET sync_id = ?2 WHERE seq = ?1"))?;
     for (seq, content) in rows {
         let nth = seen.entry(content.clone()).and_modify(|n| *n += 1).or_insert(0).to_string();
         let mut parts: Vec<&str> = content.iter().map(String::as_str).collect();
@@ -680,7 +719,7 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
     let task_cols = cell_cols(conn, "task")?;
     let claim_cols = ["agent", "agent_session", "agent_claim"];
     let grouped_claim = claim_cols.iter().all(|name| task_cols.iter().any(|col| col == name));
-    for t in TABLES {
+    for t in existing(conn, &TABLES) {
         for c in cell_cols(conn, t)? {
             if t == "task" && grouped_claim && claim_cols.contains(&c.as_str()) {
                 continue;
@@ -793,7 +832,7 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
     };
     let upsert = "ON CONFLICT (tbl, row_id, col) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter";
     let idle = "WHEN (SELECT applying FROM obsync_self) = 0";
-    for t in TABLES {
+    for t in existing(conn, &TABLES) {
         let cols = cell_cols(conn, t)?;
         let n = cols.len();
         let values = cols
@@ -802,13 +841,15 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
             .map(|(i, c)| format!("SELECT '{c}' AS col, {} AS i", i + 1))
             .collect::<Vec<_>>()
             .join(" UNION ALL ");
-        let (prefix, row) = if t == "task_change" {
+        let (prefix, row) = if is_history(t) {
             (
-                "UPDATE task_change SET sync_id = lower(hex(randomblob(16))) WHERE seq = NEW.seq AND sync_id IS NULL; ",
-                "(SELECT sync_id FROM task_change WHERE seq = NEW.seq)".to_string(),
+                format!(
+                    "UPDATE {t} SET sync_id = lower(hex(randomblob(16))) WHERE seq = NEW.seq AND sync_id IS NULL; "
+                ),
+                format!("(SELECT sync_id FROM {t} WHERE seq = NEW.seq)"),
             )
         } else {
-            ("", rid(t, "NEW"))
+            (String::new(), rid(t, "NEW"))
         };
         out.push((
             format!("obsync_{t}_i"),
@@ -848,7 +889,11 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
             ));
         }
         // A history row removed by a cascade is covered by its task's tombstone; only an explicit delete needs one.
-        let only_if = if t == "task_change" { " AND EXISTS (SELECT 1 FROM task WHERE id = OLD.task_id)" } else { "" };
+        let only_if = if t == "task_change" || t == "outside_link" {
+            " AND EXISTS (SELECT 1 FROM task WHERE id = OLD.task_id)"
+        } else {
+            ""
+        };
         let orders = match t {
             "lane" => "DELETE FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = OLD.id; ",
             "project" => "DELETE FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = OLD.id; ",
