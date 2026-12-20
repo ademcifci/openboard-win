@@ -187,7 +187,11 @@ function Set-SwimlanesSetting([bool] $on) {
     Send "^,"
     if (-not (Find-Text "Command line")) { throw "Settings did not open." }
     try {
-        $t = Find-NameContains "Swimlanes: offer rows" 4000
+        # The header text has the same name but no Toggle pattern: take the switch itself by its automation id.
+        $idCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, "SwimlanesToggle")
+        $t = $null
+        $end = [DateTime]::Now.AddSeconds(4)
+        while (-not $t -and [DateTime]::Now -lt $end) { $t = @(Find-AllSafe $idCond)[0]; if (-not $t) { Start-Sleep -Milliseconds 200 } }
         if (-not $t) { throw "No Swimlanes switch in Settings." }
         $p = $t.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         if (($p.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $on) { $p.Toggle(); Start-Sleep -Milliseconds 300 }
@@ -1409,7 +1413,7 @@ try {
         $runScript = 'if "%1"=="check" goto check' + "`r`n" + 'if "%1"=="options" goto options' + "`r`n" + 'if "%1"=="action" goto action' + "`r`n" +
             'echo {"status": "Ran"}' + "`r`nexit /b 0`r`n:check`r`n" + 'echo {"ok": true, "message": "Signed in as kitchen"}' + "`r`nexit /b 0`r`n:options`r`n" +
             'echo {"options": [{"value": "r1", "label": "Repo One"}]}' + "`r`nexit /b 0`r`n:action`r`n" + 'echo {"status": "Action %2 done"}' + "`r`nexit /b 0"
-        $extra = ',"check":true,"settings":[{"key":"token","label":"Token","type":"secret"},{"key":"repo","label":"Repo","type":"choice","options_from":"repos"},{"key":"states","label":"Status map","type":"mapping"}],"actions":[{"id":"ping","label":"Ping"}]'
+        $extra = ',"check":true,"settings":[{"key":"token","label":"Token","type":"secret"},{"key":"repo","label":"Repo","type":"choice","options_from":"repos"},{"key":"states","label":"Status map","type":"mapping","options_from":"statuses"}],"actions":[{"id":"ping","label":"Ping"}]'
         try {
             $folder = Install-TestConnector "kitchen" "Kitchen" $extra $runScript
             Open-ConnectorsDialog
