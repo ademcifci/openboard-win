@@ -2166,6 +2166,34 @@ try {
         Send "{ESC}"
     }
 
+    Step "The command palette sets priority, moves a task to a named lane and toggles a priority filter" {
+        Stabilize-BoardHarness
+        $title = "Palette commands task"
+        $task = Add-BoardTask $title
+        try {
+            Click-Card $title
+            Wait-ForBoardFocus
+            Invoke-Palette "task-priority-urgent" "Set task priority to Urgent"
+            $priority = $null
+            for ($i = 0; $i -lt 20 -and $priority -ne "urgent"; $i++) {
+                Start-Sleep -Milliseconds 400
+                $priority = (& $cli --store $store show $task.id | ConvertFrom-Json).priority
+            }
+            if ($priority -ne "urgent") { throw "Palette did not set the priority (now '$priority')." }
+            $before = (& $cli --store $store show $task.id | ConvertFrom-Json).lane
+            $target = if ($before -eq "Doing") { "To do" } else { "Doing" }
+            Invoke-Palette "Move task to $target" "Move task to $target"
+            $after = Wait-LaneChange $task.id $before
+            if ($after -ne $target) { throw "Palette moved the task to '$after', expected '$target'." }
+            Invoke-Palette "filter-priority-low" "Filter by Low priority"
+            $hidden = $false
+            for ($i = 0; $i -lt 20 -and -not $hidden; $i++) { Start-Sleep -Milliseconds 300; $hidden = -not (Find-CardTitleElement $title) }
+            if (-not $hidden) { throw "The low-priority filter left the urgent task on the board." }
+            Invoke-Palette "filter-clear" "Clear all filters"
+            if ((Wait-ForCard $title) -lt 0) { throw "Clear all filters did not bring the task back." }
+        } finally { Clear-AllFilters }
+    }
+
     Step "The ... button on a card opens the task menu" {
         Stabilize-BoardHarness
         $name = [Windows.Automation.AutomationElement]::NameProperty

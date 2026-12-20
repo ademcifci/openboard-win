@@ -780,7 +780,20 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
         }
         finally { dialog.Hide(); await showing; }
-        return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores.";
+        var picked = new AppSettingsDialog(_storePath, "dark", "appearance") { XamlRoot = Content.XamlRoot };
+        var pickedOpened = new TaskCompletionSource();
+        picked.Opened += (_, _) => pickedOpened.TrySetResult();
+        var pickedShowing = ShellDialogs.ShowAsync(picked);
+        if (await Task.WhenAny(pickedOpened.Task, Task.Delay(5000)) != pickedOpened.Task)
+            throw new InvalidOperationException("Settings dialog (palette pick) did not open.");
+        try
+        {
+            await Task.Delay(300);
+            if (picked.Rows["appearance"].BorderThickness.Left != 2)
+                throw new InvalidOperationException("The Settings row picked from the palette is not highlighted.");
+        }
+        finally { picked.Hide(); await pickedShowing; }
+        return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores, a palette pick is highlighted.";
     }
 
     private async Task<string> CheckNewModuleCommandAsync()

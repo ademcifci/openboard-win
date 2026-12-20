@@ -13,8 +13,8 @@ public sealed class CommandPaletteDialog : ContentDialog
 {
     private readonly string _storePath;
     private readonly bool _onBoard;
-    private readonly bool _hasTask;
-    private readonly bool _taskHeld;
+    private readonly TaskSummary? _task;
+    private readonly IReadOnlyList<LaneSummary> _lanes;
     private readonly IReadOnlyList<ProjectSummary> _projects;
     private readonly TextBox _queryBox;
     private readonly ListView _results;
@@ -23,12 +23,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
     public PaletteSelection? Selection { get; private set; }
 
-    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false, bool taskHeld = false, IReadOnlyList<ProjectSummary>? projects = null)
+    public CommandPaletteDialog(string storePath, bool onBoard, TaskSummary? task = null, IReadOnlyList<LaneSummary>? lanes = null, IReadOnlyList<ProjectSummary>? projects = null)
     {
         _storePath = storePath;
         _onBoard = onBoard;
-        _hasTask = hasTask;
-        _taskHeld = taskHeld;
+        _task = task;
+        _lanes = lanes ?? [];
         _projects = projects ?? [];
         Title = string.Empty;
         PrimaryButtonText = "Run";
@@ -254,7 +254,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         var taskRows = new List<PaletteRow>();
         var moduleRows = new List<PaletteRow>();
         var settingRows = new List<PaletteRow>();
-        foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask, _taskHeld))
+        foreach (var command in PaletteCommands.ForContext(_onBoard, _task, _lanes))
         {
             // Empty query: the projects (below) plus the two ways to make something; everything else is a typed word away.
             if (query.Length == 0 ? command.Id is "new-task" or "new-project" : PaletteCommands.Matches(query, command))
@@ -430,13 +430,20 @@ internal static class PaletteCommands
             "shortcuts" => "\ue765",
             "task-next-lane" => "\ue141",
             "task-prev-lane" => "\ue115",
+            _ when Id.StartsWith("task-lane-", StringComparison.Ordinal) => "\ue141",
+            _ when Id.StartsWith("task-priority-", StringComparison.Ordinal) => "\ue7c1",
+            _ when Id.StartsWith("filter-", StringComparison.Ordinal) => "\ue8a7",
             _ when Id.StartsWith("tab-", StringComparison.Ordinal) => "\uea32",
             _ => string.Empty,
         };
     }
 
+    internal static readonly string[] Priorities = ["none", "low", "medium", "high", "urgent"];
+
+    internal static string Title(string value) => char.ToUpperInvariant(value[0]) + value[1..];
+
     /// <summary>Commands for the current page; task commands show only while a task is selected.</summary>
-    internal static IReadOnlyList<Entry> ForContext(bool onBoard, bool hasTask = false, bool taskHeld = false)
+    internal static IReadOnlyList<Entry> ForContext(bool onBoard, TaskSummary? task = null, IReadOnlyList<LaneSummary>? lanes = null)
     {
         var list = new List<Entry>
         {
@@ -474,10 +481,10 @@ internal static class PaletteCommands
             }
         }
 
-        if (onBoard && hasTask)
+        if (onBoard && task is not null)
         {
             list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true));
-            if (taskHeld) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true));
+            if (task.HeldByAgent) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true));
             list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
             list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true));
@@ -485,6 +492,32 @@ internal static class PaletteCommands
             list.Add(new("task-prev-lane", "Move task to previous lane", "Task", BoardOnly: true));
             list.Add(new("task-archive", "Archive task", "Task", BoardOnly: true));
             list.Add(new("task-delete", "Delete task…", "Task", BoardOnly: true));
+        }
+
+        // Appended last so Enter on a short query still picks the long-standing commands first.
+        if (onBoard)
+        {
+            if (task is not null)
+            {
+                foreach (var lane in (lanes ?? []).OrderBy(lane => lane.SortOrder).Where(lane => lane.Id != task.LaneId))
+                {
+                    list.Add(new($"task-lane-{lane.Id}", $"Move task to {lane.Name}", "Task", BoardOnly: true));
+                }
+
+                foreach (var p in Priorities.Where(p => p != task.Priority))
+                {
+                    list.Add(new($"task-priority-{p}", $"Set task priority to {Title(p)}", "Task", BoardOnly: true));
+                }
+            }
+
+            foreach (var p in Priorities)
+            {
+                list.Add(new($"filter-priority-{p}", $"Filter by {Title(p)} priority", "Filter", BoardOnly: true));
+            }
+
+            list.Add(new("filter-hide-done", "Filter: hide done", "Filter", BoardOnly: true));
+            list.Add(new("filter-due-soon", "Filter: due soon", "Filter", BoardOnly: true));
+            list.Add(new("filter-clear", "Clear all filters", "Filter", BoardOnly: true));
         }
 
         return list.Where(entry => onBoard ? !entry.HomeOnly : !entry.BoardOnly).ToList();
