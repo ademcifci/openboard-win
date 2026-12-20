@@ -1563,9 +1563,8 @@ try {
         $heldKey = Add-BoardTask "Release via keys"
         & $cli --store $store claim $heldKey.id --agent claude | Out-Null
         Start-Sleep -Milliseconds 1500
-        Click-Card "Release via keys"
-        Start-Sleep -Milliseconds 400
-        Send-CtrlAltChordKey 0x4C
+        Focus-KbCard "Release via keys" | Out-Null  # a click would leave focus in the panel's title box, where the chord is ignored
+        Send "^%l"
         Start-Sleep -Milliseconds 1000
         if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
     }
