@@ -1523,7 +1523,10 @@ try {
             $folder = Install-TestConnector "outsidekit" "Outside Kit" "" "echo {}"
             $task = Add-BoardTask "Outside link task"
             & $cli --store $store connect $task.id outsidekit "GH-42" --url "https://example.com/gh/42" | Out-Null
-            Click-Card "Outside link task"
+            # The board redraws the card after the link lands, so a found element can go stale; look it up again.
+            for ($try = 1; $try -le 3; $try++) {
+                try { Click-Card "Outside link task"; break } catch { if ($try -eq 3) { throw }; Start-Sleep -Milliseconds 700 }
+            }
             if (-not (Find-Text "Outside" 6000)) { throw "The task panel has no Outside section." }
             $copy = Find-ByNameAndType "Copy ID GH-42" ([Windows.Automation.ControlType]::Button) 4000
             if (-not $copy) { throw "No Copy ID button for GH-42." }
