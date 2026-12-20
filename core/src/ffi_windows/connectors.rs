@@ -540,4 +540,36 @@ mod tests {
         assert!(call(unsafe { openboard_connector_json(path.as_ptr(), missing.as_ptr()) })["error"].is_string());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn stopping_a_run_ends_what_its_script_started() {
+        let dir = std::env::temp_dir().join(format!("openboard-ffi-stop-{}", crate::db::new_id()));
+        let source = dir.join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        let manifest = json!({ "id": "slow", "name": "Slow", "version": "1.0.0", "run": { "windows": "run.cmd" },
+            "mode": "manual", "permissions": ["read"], "contract": 1 });
+        std::fs::write(source.join("connector.json"), manifest.to_string()).unwrap();
+        // The script starts a child that writes late.txt after 3 s, then waits: stopping must end that child too.
+        let late = dir.join("late.txt");
+        let script = format!(
+            "@echo off\r\nstart \"\" /b cmd /c \"ping -n 4 127.0.0.1 >nul & echo late> \"{}\"\"\r\nping -n 30 127.0.0.1 >nul\r\n",
+            late.display()
+        );
+        std::fs::write(source.join("run.cmd"), script).unwrap();
+        let store = dir.join("OpenBoard.sqlite");
+        let store = store.to_str().unwrap();
+        let path = CString::new(store).unwrap();
+        let slow = CString::new("slow").unwrap();
+        hub_for(store).unwrap().add(source.to_str().unwrap().to_string()).unwrap();
+        call(unsafe { openboard_connectors_start(path.as_ptr()) });
+        assert_eq!(call(unsafe { openboard_connector_run_now(path.as_ptr(), slow.as_ptr()) })["ok"], json!(true));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        call(unsafe { openboard_connector_stop_run(path.as_ptr(), slow.as_ptr()) });
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let started = late.exists();
+        call(unsafe { openboard_connectors_stop(path.as_ptr()) });
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(!started, "what the script started kept running after the stop");
+    }
 }
