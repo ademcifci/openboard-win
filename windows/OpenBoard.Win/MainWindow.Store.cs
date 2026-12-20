@@ -134,6 +134,20 @@ public sealed partial class MainWindow
             {
                 ShowShellError("Automatic backup failed", backupError.Message);
             }
+            // Hourly re-check so a long-running (tray) session still gets its daily backup; at most one notice per tick.
+            var backupTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+            backupTimer.Tick += async (_, _) =>
+            {
+                try
+                {
+                    await Task.Run(() => Backups.CreateIfDue(_storePath));
+                }
+                catch (Exception backupError)
+                {
+                    ShowShellError("Automatic backup failed", backupError.Message);
+                }
+            };
+            backupTimer.Start();
             StartSync();
             StartConnectors();
             RebuildGoToProjectMenu();
