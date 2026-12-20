@@ -88,7 +88,7 @@ app's idle CPU and memory haven't been measured yet.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list, add,
   edit, move, and archive work items. The app shows each change within a few seconds. See
   [AGENTS.md](AGENTS.md).
-- **Keyboard first**: every action has a menu item, and most have a shortcut.
+- **Keyboard first**: every action has a menu item, and most have a shortcut, shown on the menu. Ctrl+/ lists them all.
 
 Try it with test data: File › Import… and pick `samples/sample-data.json`.
 
@@ -147,7 +147,8 @@ claude mcp add openboard -- openboard mcp       # or any MCP client
 
 `openboard.exe` is installed next to the app. In Settings, under Command line, choose **Add openboard
 to PATH** and open a new terminal. Agents use the same names and rules as the app, and archive instead
-of delete. The full guide is [AGENTS.md](AGENTS.md).
+of delete. In Settings, **Copy MCP command** (or **Copy MCP command for WSL**) puts the `claude mcp add` line
+for your install on the clipboard. The full guide is [AGENTS.md](AGENTS.md).
 
 ## How it's built
 
