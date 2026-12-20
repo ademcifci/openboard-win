@@ -1541,10 +1541,11 @@ try {
         if (-not (Find-Text "Delete task" 4000)) { throw "Delete for good did not ask a second time." }
         Invoke-ConfirmButton "Delete"
         Start-Sleep -Milliseconds 1000
-        & $cli --store $store show $gone.id *> $null
-        if ($LASTEXITCODE -eq 0) { throw "The task still exists after Delete for good." }
+        # List, never a failing `show`: a console process that exits non-zero leaves a Windows Terminal window over the app.
+        $stillArchived = @((& $cli --store $store tasks $key --archived | ConvertFrom-Json) | Where-Object { $_.id -eq $gone.id }).Count
+        if ($stillArchived -ne 0) { throw "The task still exists after Delete for good." }
         if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not reopen after the delete (D4)." }
-        Invoke-ConfirmButton "Close"
+        Send "{ESC}"  # not the "Close" button: the window's own caption button has that name and closes the app
         Start-Sleep -Milliseconds 500
     }
 
@@ -2233,6 +2234,14 @@ try {
         $exact = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Archive Me")
         $btn = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
         if (@(Find-AllSafe (New-Object Windows.Automation.AndCondition($exact, $btn))).Count -gt 0) { throw "The archived module is still a button in the sidebar." }
+        $group = Find-Text "Archived (1)" 3000
+        # the label is a child of the Expander header: walk up to the element that can expand
+        for ($up = 0; $group -and $up -lt 4; $up++) {
+            $p = $null
+            if ($group.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand(); break }
+            $group = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($group)
+        }
+        Start-Sleep -Milliseconds 500
         Invoke-ConfirmButton "Actions for Archive Me"
         Invoke-DesktopMenuItem "Unarchive"
         if (-not (Find-Text "Restored Archive Me." 5000)) { throw "The status did not say the module was restored." }

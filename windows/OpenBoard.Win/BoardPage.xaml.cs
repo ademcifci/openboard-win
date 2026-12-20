@@ -1059,7 +1059,12 @@ public sealed partial class BoardPage : Page, IContentPage
 
                 break;
             case "archived":
-                await ShowArchivedTasksAsync();
+                // One path with the File menu: it also handles Delete for good.
+                if (Shell is { } archivedShell)
+                {
+                    await archivedShell.ShowArchivedTasksForActiveProjectAsync();
+                }
+
                 break;
             case "refresh-board":
                 await ReloadBoardAsync();
@@ -1085,47 +1090,6 @@ public sealed partial class BoardPage : Page, IContentPage
                 }
 
                 break;
-        }
-    }
-
-    private async Task ShowArchivedTasksAsync()
-    {
-        if (_args is null)
-        {
-            return;
-        }
-
-        var dialog = new ArchivedTasksDialog(_args.StorePath, _args.Project.Id, _args.Project.Key)
-        {
-            XamlRoot = XamlRoot,
-        };
-        var result = await ShellDialogs.ShowAsync(dialog);
-        if (result != ContentDialogResult.Primary || string.IsNullOrEmpty(dialog.RestoredTaskId))
-        {
-            return;
-        }
-
-        try
-        {
-            var snapshot = await Task.Run(() =>
-                StoreClient.RestoreTask(_args.StorePath, _args.Project.Id, dialog.RestoredTaskId!));
-            await UiThread.InvokeAsync(DispatcherQueue, () =>
-            {
-                ResetFilterToAll();
-                ExpectBoardFocus(BoardFocus.Show, dialog.RestoredTaskId);
-                ApplyBoard(snapshot, reselect: false);
-                var task = snapshot.Tasks.FirstOrDefault(task => task.Id == dialog.RestoredTaskId);
-                if (task is not null)
-                {
-                    SelectTask(task);
-                }
-
-                ShowBoardStatus("Task restored.", error: false);
-            });
-        }
-        catch (Exception error)
-        {
-            ShowBoardStatus(error.Message, error: true);
         }
     }
 
