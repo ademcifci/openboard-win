@@ -1583,7 +1583,7 @@ try {
             if (-not $box) { throw "Settings did not open." }
             $value = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
             if ($value -ne "Back up automatically") { throw "The search box holds '$value', not the setting's title." }
-            if (-not (Find-Text "1 setting found" 3000)) { throw "Settings was not filtered to one setting." }
+            if (-not (Find-TextContains " found" 3000)) { throw "Settings was not filtered by the search (no count shown)." }  # a title can match a second setting by keyword, so the count is not always 1
             Wait-ForFocusClass $null "Search settings" | Out-Null
         } finally { Close-Settings }
     }

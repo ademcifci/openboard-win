@@ -269,7 +269,11 @@ public sealed class AppSettingsDialog : ContentDialog
         var search = DialogChrome.EnsureLabeled(_searchBox);
         _searchBox.TabIndex = 0; // ContentDialog's initial-focus pass picks the first tab stop; otherwise it lands on the chrome's Close button
         Opened += (_, _) => _searchBox.Focus(FocusState.Programmatic); // as NewTaskDialog does
-        if (!string.IsNullOrEmpty(query)) _searchBox.Text = query; // TextChanged filters the list before the dialog opens
+        if (!string.IsNullOrEmpty(query))
+        {
+            _searchBox.Text = query;
+            ApplySearch(); // TextChanged does not fire before the dialog is loaded
+        }
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
         Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
