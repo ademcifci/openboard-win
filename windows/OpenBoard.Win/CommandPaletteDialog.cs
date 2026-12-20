@@ -313,7 +313,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         }
 
         var rows = new List<PaletteRow>();
-        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Settings", settingRows), ("Actions", actions) })
+        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions), ("Settings", settingRows) })
         {
             if (group.Count > 0)
             {

@@ -1527,9 +1527,17 @@ try {
         Start-Sleep -Milliseconds 500
         $tab = Find-ByNameAndType "History" ([Windows.Automation.ControlType]::Button) 4000
         if (-not $tab) { throw "No History tab in the task panel." }
-        $tab.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Invoke-ClickCardElement $tab  # a real click: UIA Toggle() flips IsChecked without raising the Click the tab switch listens to
         Start-Sleep -Milliseconds 800
-        if (-not (Find-Text "cli" 4000)) { throw "History did not show the actor 'cli' under the CLI edit." }
+        $sawActor = Find-Text "cli" 4000
+        # The tabs behave like radio buttons and the choice stays for every later task: switch back to Details.
+        $details = Find-ByNameAndType "Details" ([Windows.Automation.ControlType]::Button) 4000
+        if ($details) { Invoke-ClickCardElement $details }
+        Start-Sleep -Milliseconds 500
+        if (-not $sawActor) { throw "History did not show the actor 'cli' under the CLI edit." }
+        Dismiss-TaskPanel
+        Try-ClearUnsavedNotice
+        & $cli --store $store delete $hist.id --yes | Out-Null  # a card left behind crowds the lane for the Board keyboard steps
     }
 
     Step "The card menu releases a held task" {
