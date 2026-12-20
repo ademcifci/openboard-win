@@ -1705,7 +1705,9 @@ try {
         Start-Sleep -Milliseconds 600
         if (Find-TextContains "You can restore it from Manage projects" 1500) { throw "Esc did not close the Archive project question." }
         # PowerShell 5.1 hands a JSON array down the pipeline as one object: enumerate it, or two projects make the filter match nothing.
-        if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $key -and -not $_.archived })) { throw "Esc archived the project anyway." }
+        # In seedtwo $key holds both keys ("ST SP"): the first one is the board's project.
+        $boardKey = @($key)[0]
+        if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $boardKey -and -not $_.archived })) { throw "Esc archived the project anyway." }
     }
 
     Step "Ctrl+Alt+M opens the new-module field" {
