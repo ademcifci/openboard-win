@@ -184,6 +184,9 @@ public sealed partial class MainWindow
 
     private readonly List<Windows.Graphics.RectInt32> _noticeRegions = [];
 
+    private void QueueNoticePlacement() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateNoticePlacement);
+
     /// <summary>
     /// Keeps the notice in the title bar's free middle (clear of the menu and the window buttons) and, while it
     /// is open, marks its area clickable; the rest of the title bar keeps dragging the window. The area is removed
@@ -197,8 +200,8 @@ public sealed partial class MainWindow
         }
 
         var scale = RootGrid.XamlRoot.RasterizationScale;
-        var menuRight = ShellMenuBar.TransformToVisual(RootGrid)
-            .TransformPoint(new Windows.Foundation.Point(ShellMenuBar.ActualWidth, 0)).X;
+        var menuRight = TitleLeftHeader.TransformToVisual(RootGrid)
+            .TransformPoint(new Windows.Foundation.Point(TitleLeftHeader.ActualWidth, 0)).X;
         var windowButtons = AppWindow.TitleBar.RightInset / scale;
         ShellNotice.Margin = new Thickness(menuRight + 12, 0, windowButtons + 12, 0);
 
@@ -207,6 +210,17 @@ public sealed partial class MainWindow
         var regions = source.GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough)
             .Where(rect => !_noticeRegions.Contains(rect)).ToList();
         _noticeRegions.Clear();
+        if (ConnectorAttentionButton.Visibility == Visibility.Visible && ConnectorAttentionButton.ActualWidth > 0)
+        {
+            var b = ConnectorAttentionButton.TransformToVisual(RootGrid).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, ConnectorAttentionButton.ActualWidth, ConnectorAttentionButton.ActualHeight));
+            var buttonRegion = new Windows.Graphics.RectInt32(
+                (int)Math.Floor(b.X * scale), (int)Math.Floor(b.Y * scale),
+                (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale));
+            _noticeRegions.Add(buttonRegion);
+            regions.Add(buttonRegion);
+        }
+
         if (ShellNotice.IsOpen && ShellNotice.ActualWidth > 0)
         {
             var bounds = ShellNotice.TransformToVisual(RootGrid).TransformBounds(

@@ -14,7 +14,7 @@ public static class SettingsCatalog
         new("auto-backup", "Back up automatically", "Data", ["backup", "daily", "every", "day", "copy"]),
         new("backups", "Backups", "Data", ["backup", "now", "restore", "copy", "last", "show", "folder"]),
         new("import-export", "Import and export", "Data", ["json", "merge", "replace", "file", "menu"]),
-        new("cli", "Command line", "Command line", ["openboard", "path", "scripts", "agents", "ai", "terminal", "mcp"]),
+        new("cli", "Command line", "Command line", ["openboard", "path", "scripts", "agents", "ai", "terminal", "mcp", "claude", "copy", "wsl"]),
         new("connectors", "Connectors", "Connectors", ["connector", "run", "schedule", "integration", "s3", "inbox", "automation", "services", "plugin"]),
         new("sync", "Sync", "Sync", ["devices", "pc", "pair", "peers", "network", "computers"]),
         new("start-with-windows", "Start with Windows", "Launch", ["startup", "login", "sign", "tray", "minimised", "minimized", "boot"]),
@@ -29,10 +29,9 @@ public static class SettingsCatalog
         new("confirm-deletes", "Confirm before deleting", "Safety", ["delete", "tasks", "warning", "ask", "prompt"]),
         new("shortcuts", "Keyboard shortcuts", "Shortcuts",
         [
-            "keys", "hotkeys", "ctrl+k", "search", "ctrl+shift+p", "projects", "ctrl+0", "home", "ctrl+1", "tabs", "alt+1", "jump",
-            "ctrl+n", "new", "task", "ctrl+alt+o", "ctrl+shift+i", "ctrl+shift+e", "export", "f11", "full", "screen", "fullscreen",
-            "ctrl+alt+f", "ctrl+\\", "ctrl+j", "ctrl+shift+j", "ctrl+[", "ctrl+]", "lane", "ctrl+shift+l", "link", "ctrl+alt+l", "release", "ctrl+s", "save",
-            "ctrl+enter", "done", "ctrl+o", "f2", "rename", "delete", "ctrl+,", "arrows", "enter", "esc",
+            "keys", "hotkeys", "search", "projects", "home", "tabs", "jump", "new", "task", "export", "full", "screen", "fullscreen",
+            "lane", "link", "release", "save", "done", "rename", "delete", "arrows", "enter", "esc",
+            .. ShellShortcuts.All.Select(s => s.Keys),
         ]),
         new("board-display", "Board display", "Shortcuts", ["column", "columns", "done", "window", "card", "fields", "tab"]),
     ];

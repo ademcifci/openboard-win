@@ -319,13 +319,6 @@ public sealed partial class MainPage : Page
             case "export":
                 OnExportClick(this, new Microsoft.UI.Xaml.RoutedEventArgs());
                 break;
-            case "new-project":
-                if (Shell is not null)
-                {
-                    Shell.FocusNewProjectComposer();
-                }
-
-                break;
             case "manage-projects":
                 if (Shell is not null)
                 {

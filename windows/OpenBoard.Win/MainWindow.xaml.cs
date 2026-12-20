@@ -53,8 +53,6 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         // Placement and clickable region follow the notice opening, closing and resizing, and the window resizing
         // (the title bar re-publishes its own regions then). Queued low so they run after the title bar has.
-        void QueueNoticePlacement() =>
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateNoticePlacement);
         ShellNotice.OpenChanged += (_, _) => QueueNoticePlacement();
         ShellNotice.SizeChanged += (_, _) => QueueNoticePlacement();
         RootGrid.SizeChanged += (_, _) => QueueNoticePlacement();
@@ -167,18 +165,6 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(hideSidebar);
 
-        var newProject = new KeyboardAccelerator
-        {
-            Key = VirtualKey.O,
-            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu,
-        };
-        newProject.Invoked += (_, _) =>
-        {
-            FocusNewProjectComposer();
-            return;
-        };
-        RootGrid.KeyboardAccelerators.Add(newProject);
-
         var homeKey = new KeyboardAccelerator { Key = VirtualKey.Number0, Modifiers = VirtualKeyModifiers.Control };
         homeKey.Invoked += (_, _) =>
         {
@@ -190,15 +176,8 @@ public sealed partial class MainWindow : Window
         AddShellAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
         AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ImportDataAsync());
         AddShellAccelerator(VirtualKey.E, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ExportAllDataAsync());
-        AddShellAccelerator(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () =>
-        {
-            TogglePageFrame();
-            SyncPageFrameMenuLabel();
-        });
-        AddShellAccelerator(VirtualKey.P, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = ShowManageProjectsAsync());
+        // Ctrl+Alt chords (new project, frame, manage, icon, rename and the project actions) live in ShellKeys.Route so AltGr and typing never fire them.
         AddShellAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = OpenThemeEditorAsync());
-        AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = OpenChangeIconAsync());
-        AddShellAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = BeginRenameProjectAsync());
         AddShellAccelerator((VirtualKey)0xBC /* VK_OEM_COMMA */, VirtualKeyModifiers.Control, () =>
         {
             if (!ShellDialogs.IsDialogOpen)
@@ -214,6 +193,12 @@ public sealed partial class MainWindow : Window
         {
             if (!IsTyping() && !ShellDialogs.IsDialogOpen && TryGetBoardPage(out var page)) page.ToggleDoneLane();
         });
+        // shortcut: Ctrl+/ is VK_OEM_2 (the "#" key on a German layout); the View menu and palette reach the dialog too.
+        AddShellAccelerator((VirtualKey)0xBF, VirtualKeyModifiers.Control, () =>
+        {
+            if (!ShellDialogs.IsDialogOpen) _ = ShowShortcutsAsync();
+        });
+        ApplyMenuShortcutText();
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
         // handledEventsToo: the project list may mark the press handled.
         SidebarHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnSidebarPointerPressed), true);

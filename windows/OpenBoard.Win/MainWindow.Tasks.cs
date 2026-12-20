@@ -160,11 +160,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task ArchiveSelectedTaskAsync()
+    internal async Task ArchiveSelectedTaskAsync(TaskSummary? target = null)
     {
         var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
-        if (Session.Project is not { } project || Session.SelectedTask is not { } task)
+        if (Session.Project is not { } project || (target ?? Session.SelectedTask) is not { } task)
         {
             return;
         }
@@ -176,7 +176,8 @@ public sealed partial class MainWindow
             ResetInspectorDirty();
             ExpectFocus(BoardFocus.Leave, task.Id, focus);
             Session.SetBoard(snapshot);
-            Session.SelectTask(null);
+            if (Session.SelectedTask?.Id == task.Id) Session.SelectTask(null);
+            ShowShellNotice("Archived", $"Archived {task.Label(project.Project.Key)}.");
         }
         catch (Exception error)
         {

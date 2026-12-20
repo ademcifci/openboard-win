@@ -130,6 +130,23 @@ public sealed class AppSettingsDialog : ContentDialog
             try { pathStatus.Text = CliPath.AddToUserPath(); }
             catch (Exception error) { pathStatus.Text = $"Could not change PATH: {error.Message}"; }
         };
+        var mcpStatus = DialogChrome.LiveHint();
+        Button McpButton(string label, Func<string, string> command)
+        {
+            var button = new Button { Content = label, IsEnabled = CliPath.CliPresent };
+            button.Click += (_, _) =>
+            {
+                var text = command(Path.Combine(CliPath.Folder, "openboard.exe"));
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(text);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                mcpStatus.Text = $"Copied: {text}";
+            };
+            return button;
+        }
+        var copyMcp = McpButton("Copy MCP command", OpenBoard.Shell.McpCommand.Windows);
+        var copyMcpWsl = McpButton("Copy MCP command for WSL", OpenBoard.Shell.McpCommand.Wsl);
+        if (!CliPath.CliPresent) mcpStatus.Text = "openboard.exe was not found next to the app. Run windows\\build.ps1 first.";
         SyncStatus syncStatus;
         try { syncStatus = OpenBoard.Core.StoreClient.SyncStatus(storePath); }
         catch { syncStatus = new(); } // a DLL without sync, or a store that will not open: show "Off"
@@ -214,7 +231,7 @@ public sealed class AppSettingsDialog : ContentDialog
                 Row("backups", backupNow, showBackups, lastBackup, backupStatus),
                 Row("import-export", DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON.")),
                 Heading("Command line"),
-                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus),
+                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus, copyMcp, copyMcpWsl, mcpStatus),
                 Heading("Sync"),
                 Row("sync", syncSummary, openSync),
                 Heading("Connectors"),
@@ -242,19 +259,10 @@ public sealed class AppSettingsDialog : ContentDialog
                 Heading("Safety"),
                 Row("confirm-deletes", DialogChrome.EnsureLabeled(confirmDeletes)),
                 Heading("Shortcuts"),
-                Row("shortcuts", DialogChrome.Mono(
-                    "Ctrl+K  Search · Ctrl+Shift+P  Projects · Ctrl+0  Home\n" +
-                    "Ctrl+1–4  Tabs · Alt+1–9  Jump to project\n" +
-                    "Ctrl+N  New task · Ctrl+Alt+O  New project\n" +
-                    "Ctrl+Shift+I/E  Import / Export · F11  Full screen\n" +
-                    "Ctrl+Alt+←/→  Previous / next project\n" +
-                    "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
-                    "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
-                    "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
-                    "Ctrl+Shift+L  Add link to task · Ctrl+Alt+L  Release task from agent\n" +
-                    "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
-                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
-                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back")),
+                Row("shortcuts",
+                    DialogChrome.Mono(string.Join("\n\n", ShellShortcuts.All.GroupBy(s => s.Group).Select(g =>
+                        g.Key + "\n" + string.Join("\n", g.Select(s => $"{s.Keys}  {s.Action}"))))),
+                    DialogChrome.Hint("Ctrl+/ shows this list anywhere.")),
                 Row("board-display", DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display.")),
             },
         };

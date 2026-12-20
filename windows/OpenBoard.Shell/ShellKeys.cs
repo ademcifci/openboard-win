@@ -1,6 +1,7 @@
 namespace OpenBoard.Shell;
 
-public enum ShellKeyAction { None, NextProject, PreviousProject, NextLane, PreviousLane, ReleaseTask }
+public enum ShellKeyAction { None, NextProject, PreviousProject, NextLane, PreviousLane, ReleaseTask,
+    ArchiveTask, ArchiveProject, ExportProject, NewModule, ProjectSettings, NewProject, TogglePageFrame, ManageProjects, ChangeIcon, RenameProject }
 
 /// <summary>Maps Ctrl-chorded keys the shell handles itself (no WinUI types, so it is unit-testable).</summary>
 public static class ShellKeys
@@ -8,13 +9,23 @@ public static class ShellKeys
     public static ShellKeyAction Route(int vk, bool ctrl, bool alt, bool shift, bool rightAlt, bool typing, bool dialogOpen, bool taskOnBoard)
     {
         // rightAlt is AltGr, which arrives as Ctrl+RightAlt and must not trigger shortcuts.
-        if (dialogOpen || typing || rightAlt || shift || !ctrl) return ShellKeyAction.None;
+        if (dialogOpen || typing || rightAlt || !ctrl) return ShellKeyAction.None;
+        if (shift) return !alt && vk == 0x41 && taskOnBoard ? ShellKeyAction.ArchiveTask : ShellKeyAction.None;
         if (alt)
             return vk switch
             {
                 0x27 => ShellKeyAction.NextProject,
                 0x25 => ShellKeyAction.PreviousProject,
                 0x4C when taskOnBoard => ShellKeyAction.ReleaseTask,
+                0x4F => ShellKeyAction.NewProject,
+                0x46 => ShellKeyAction.TogglePageFrame,
+                0x50 => ShellKeyAction.ManageProjects,
+                0x49 => ShellKeyAction.ChangeIcon,
+                0x52 => ShellKeyAction.RenameProject,
+                0x41 => ShellKeyAction.ArchiveProject,
+                0x45 => ShellKeyAction.ExportProject,
+                0x4D => ShellKeyAction.NewModule,
+                0xBC => ShellKeyAction.ProjectSettings,
                 _ => ShellKeyAction.None,
             };
         if (!taskOnBoard) return ShellKeyAction.None;

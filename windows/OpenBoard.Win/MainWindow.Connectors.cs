@@ -68,6 +68,7 @@ public sealed partial class MainWindow
 
             // A failed run or a missing setting; a pending question is offered below instead.
             var needing = list.Where(c => c.Attention.Length > 0 && (c.Question is null || c.Attention != c.Question.Title)).ToList();
+            UpdateConnectorAttention(list.Where(c => c.Attention.Length > 0).ToList());
             var signature = string.Join('\n', needing.Select(c => $"{c.Id}|{c.Attention}"));
             if (signature != _attentionSeen)
             {
@@ -99,6 +100,25 @@ public sealed partial class MainWindow
         {
             _connectorBusy = false;
         }
+    }
+
+    private void OnConnectorAttentionClick(object sender, RoutedEventArgs e) => _ = ShowConnectorsAsync();
+
+    /// <summary>The persistent title-bar button (upstream's rule: questions count too); the notice above announces once.</summary>
+    private void UpdateConnectorAttention(IReadOnlyList<ConnectorInfo> needing)
+    {
+        var label = OpenBoard.Shell.ConnectorText.AttentionLabel(needing);
+        var visibility = label is null ? Visibility.Collapsed : Visibility.Visible;
+        if (label is not null)
+        {
+            var name = label + " Opens Connectors.";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ConnectorAttentionButton, name);
+            ToolTipService.SetToolTip(ConnectorAttentionButton, name);
+        }
+
+        if (ConnectorAttentionButton.Visibility == visibility) return;
+        ConnectorAttentionButton.Visibility = visibility;
+        QueueNoticePlacement();
     }
 
     private async Task AskConnectorAsync(ConnectorInfo connector)

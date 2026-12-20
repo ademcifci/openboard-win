@@ -118,6 +118,36 @@ function Close-Settings() {
     }
 }
 
+# A connector whose run fails, added, turned on and run once from Settings > Connectors so it needs attention. Returns its folder.
+function Add-BrokenConnector() {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory $folder | Out-Null
+    $manifest = '{"id":"broken","name":"Broken","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1}'
+    [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+    [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""error"": ""Boom happened""}`r`nexit /b 1`r`n")
+    & $script:cli --store $script:store connector add $folder --yes | Out-Null
+    & $script:cli --store $script:store connector enable broken | Out-Null
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    Invoke-ConfirmButton "Connectors"
+    if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
+    Invoke-ConfirmButton "Run Broken now"
+    if (-not (Find-TextContains "Boom happened" 10000)) { throw "The failed run did not show its error." }
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 400
+    Close-Settings
+    return $folder
+}
+
+# Removes it again (only when still installed: a failing console exit leaves a terminal window over the app).
+function Remove-BrokenConnector([string] $folder) {
+    Close-Settings
+    if (& $script:cli --store $script:store connector list | ConvertFrom-Json | Where-Object { $_.id -eq "broken" }) {
+        & $script:cli --store $script:store connector remove broken --yes | Out-Null
+    }
+    if ($folder) { Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue }
+}
+
 $RelayName = "Relay server (leave empty for the default)"
 $LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
 
@@ -386,7 +416,9 @@ function Get-TaskActionsButtonForCard($cardTitleElement) {
 
 function Invoke-TaskActionsForCard([string] $cardTitle) {
     Ensure-BoardOpen
-    $card = Find-CardTitleElement $cardTitle
+    # The board can rebuild just after a card appears: wait for the card instead of looking once.
+    $card = $null; $cardEnd = [DateTime]::Now.AddSeconds(5)
+    while (-not ($card = Find-CardTitleElement $cardTitle) -and [DateTime]::Now -lt $cardEnd) { Start-Sleep -Milliseconds 250 }
     if (-not $card) { throw "Card '$cardTitle' not found for the task menu." }
     Scroll-ElementIntoView $card
     Invoke-ClickCardElement $card
@@ -988,6 +1020,26 @@ try {
             } finally { Clear-AllFilters }
         }
 
+        Step "At 800x600 the Connectors button sits beside the menu, clear of the notice" {
+            Dismiss-Overlays
+            $folder = $null
+            try {
+                $folder = Add-BrokenConnector
+                $notice = Find-NameContains "A connector needs a look" 12000
+                if (-not $notice) { throw "No notice named the failing connector." }
+                $button = Find-NameContains "Broken needs a look" 5000
+                if (-not $button) { throw "No Connectors button in the title bar." }
+                $menu = (Find-ByNameAndType "View" ([Windows.Automation.ControlType]::MenuItem) 3000)
+                if (-not $menu) { throw "No View menu item." }
+                $win = $main.Current.BoundingRectangle
+                $b = $button.Current.BoundingRectangle; $m = $menu.Current.BoundingRectangle; $n = $notice.Current.BoundingRectangle
+                if ($b.Left -lt $m.Right - 1) { throw "The button ($([int]$b.Left)) overlaps the menu (right edge $([int]$m.Right))." }
+                if ($b.Right -gt $win.Right + 1) { throw "The button is outside the window." }
+                if ($n.Left -lt $b.Right - 1) { throw "The notice ($([int]$n.Left)) overlaps the button (right edge $([int]$b.Right))." }
+                if ($n.Right -gt $win.Right + 1) { throw "The notice is outside the window." }
+            } finally { Remove-BrokenConnector $folder; Dismiss-Overlays }
+        }
+
         Step "The Sync dialog fits at 800x600 and every control is on screen" {
             Dismiss-Overlays
             Open-SyncDialog
@@ -1029,7 +1081,7 @@ try {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000
                 if (-not $box) { throw "Settings did not open with a search box." }
                 $win = $main.Current.BoundingRectangle
-                foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
+                foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Copy MCP command", "Copy MCP command for WSL", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
                     $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $label))
                     if ($hits.Count -eq 0) { throw "No '$label' control." }
                     $control = $hits[-1] # a labelled control comes after its visible label
@@ -1042,6 +1094,26 @@ try {
                 $r = $box.Current.BoundingRectangle
                 if ($r.Top -lt $win.Top - 1 -or $r.Bottom -gt $win.Bottom + 1) { throw "The search box scrolled out of the window." }
             } finally { Close-Settings }
+        }
+
+        Step "The Keyboard shortcuts dialog fits at 800x600 and Tab reaches every group" {
+            Dismiss-Overlays
+            Send "^/"
+            try {
+                if (-not (Find-Text "Search, Ctrl+K" 4000)) { throw "Keyboard shortcuts did not open." }
+                $win = $main.Current.BoundingRectangle
+                $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+                if ($close.Bottom -gt $win.Bottom + 1 -or $close.Right -gt $win.Right + 1) { throw "The dialog's Close button is outside the window." }
+                # The first row of each group; Tab must land on every group's list in turn.
+                $wanted = "Search, Ctrl+K", "All projects, Ctrl+Shift+P", "New project, Ctrl+Alt+O", "New work item, Ctrl+N", "Next work item, Ctrl+J", "Bold, Ctrl+B"
+                $reached = @((Get-FocusedInfo).Name)
+                for ($i = 0; $i -lt 8; $i++) { Send "{TAB}"; $reached += (Get-FocusedInfo).Name }
+                foreach ($name in $wanted) {
+                    if ($reached -notcontains $name) { throw "Tab never reached '$name'. Focus went through: $($reached -join ' | ')" }
+                    $r = (Find-Text $name 2000).Current.BoundingRectangle
+                    if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$name' is outside the window horizontally." }
+                }
+            } finally { Send "{ESC}" }
         }
 
         if ($app.HasExited) { $failures += "app exited during the run" }
@@ -1065,6 +1137,22 @@ try {
         Send "^,"
         Send "{ESC}"
         if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+    }
+
+    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
+        Dismiss-Overlays
+        $row = "Search, Ctrl+K"  # a row only the dialog has; the title alone also matches the palette and menu entries
+        $opens = @(
+            @("Ctrl+/", { Send "^/" }),
+            @("the palette", { Invoke-Palette "shortcuts" $null }),
+            @("the View menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" }))
+        foreach ($open in $opens) {
+            & $open[1]
+            if (-not (Find-Text "Keyboard shortcuts" 4000) -or -not (Find-Text $row 4000)) { throw "Keyboard shortcuts did not open from $($open[0])." }
+            Send "{ESC}"  # never Invoke-ConfirmButton "Close": by name it finds the window's caption button and closes the app
+            Start-Sleep -Milliseconds 600
+            if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
+        }
     }
 
     Step "Settings search narrows the list, counts the matches, and Esc clears before it closes" {
@@ -1197,30 +1285,46 @@ try {
         }
     }
 
-    Step "A connector whose run fails raises a notice that names it" {
-        $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory $folder | Out-Null
-        $manifest = '{"id":"broken","name":"Broken","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1}'
-        [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
-        [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""error"": ""Boom happened""}`r`nexit /b 1`r`n")
+    Step "A connector whose run fails raises a notice and a Connectors button that names it; the button opens Connectors and clears when the connector runs cleanly" {
+        $folder = $null
         try {
+            $folder = Add-BrokenConnector
+            if (-not (Find-NameContains "A connector needs a look" 12000)) { throw "No notice named the failing connector." }
+            $button = Find-NameContains "Broken needs a look" 12000
+            if (-not $button) { throw "No Connectors button in the title bar named the failing connector." }
+            if ($button.Current.ControlType -ne [Windows.Automation.ControlType]::Button) { throw "'$($button.Current.Name)' is not a button." }
+            if (-not $button.Current.Name.EndsWith("Opens Connectors.")) { throw "The button's name does not say what it opens: $($button.Current.Name)" }
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The Connectors button did not open Connectors." }
+            # The command line runs in another process, so removing a connector never changes the hub generation the
+            # app polls; reinstall a run that works and run it from the open dialog instead.
+            [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {}`r`nexit /b 0`r`n")
             & $cli --store $store connector add $folder --yes | Out-Null
-            & $cli --store $store connector enable broken | Out-Null
-            Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
-            Invoke-ConfirmButton "Connectors"
-            if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
             Invoke-ConfirmButton "Run Broken now"
-            if (-not (Find-TextContains "Boom happened" 10000)) { throw "The failed run did not show its error." }
+            Start-Sleep -Milliseconds 1500
             Send "{ESC}"
             Start-Sleep -Milliseconds 400
-            Close-Settings
-            if (-not (Find-NameContains "A connector needs a look" 12000)) { throw "No notice named the failing connector." }
-        } finally {
-            Close-Settings
-            & $cli --store $store connector remove broken --yes | Out-Null
-            Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
-        }
+            $end = [DateTime]::Now.AddSeconds(12)
+            while ((Find-NameContains "Broken needs a look" 500) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 400 }
+            if (Find-NameContains "Broken needs a look" 500) { throw "The Connectors button stayed after the connector ran cleanly." }
+        } finally { Remove-BrokenConnector $folder }
+    }
+
+    Step "Settings copies the MCP command for Windows and WSL" {
+        try {
+            Send "^,"
+            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            Send "mcp"
+            foreach ($case in @(@("Copy MCP command", '^claude mcp add openboard -- "(.+\\openboard\.exe)" mcp$'),
+                    @("Copy MCP command for WSL", '^claude mcp add openboard -- "?/mnt/[a-z]/.+/openboard\.exe"? mcp$'))) {
+                Set-Clipboard -Value "stale"
+                Invoke-ConfirmButton $case[0]
+                Start-Sleep -Milliseconds 500
+                $copied = (Get-Clipboard -Raw).Trim()
+                if ($copied -notmatch $case[1]) { throw "'$($case[0])' put '$copied' on the clipboard." }
+                if ($case[0] -eq "Copy MCP command" -and -not (Test-Path $Matches[1])) { throw "The copied path does not exist: $($Matches[1])" }
+            }
+        } finally { Close-Settings }
     }
 
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
@@ -1511,10 +1615,13 @@ try {
     Step "The card menu can archive a task" {
         Ensure-BoardOpen
         $archiveMenu = Add-BoardTask "Archive via menu"
-        Invoke-TaskActionsForCard "Archive via menu"
-        Invoke-DesktopMenuItem "Archive"
-        Start-Sleep -Milliseconds 1000
-        if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
+        try {
+            Invoke-TaskActionsForCard "Archive via menu"
+            Invoke-DesktopMenuItem "Archive"
+            Start-Sleep -Milliseconds 1000
+            if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
+        }
+        finally { & $cli --store $store delete $archiveMenu.id --yes | Out-Null }  # a card left behind crowds the lane for the Board keyboard steps
     }
 
     Step "History shows who made a change: an edit by the CLI says cli" {
@@ -1575,6 +1682,69 @@ try {
         Send "^%l"
         Start-Sleep -Milliseconds 1000
         if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
+    }
+
+    Step "Ctrl+Shift+A archives the focused task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $kbArchive = Add-BoardTask "Archive via keys"
+        Focus-KbCard "Archive via keys" | Out-Null
+        Send "^+a"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $kbArchive.id)) { throw "Ctrl+Shift+A did not archive the focused task." }
+        & $cli --store $store delete $kbArchive.id --yes | Out-Null  # a card left behind crowds the lane for the Board keyboard steps
+    } -Retry
+
+    Step "Ctrl+Alt+A asks before archiving the project, and Esc keeps it" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%a"
+        if (-not (Find-TextContains "You can restore it from Manage projects" 4000)) { throw "Ctrl+Alt+A did not ask before archiving the project." }
+        Send "{ESC}"  # never Invoke-ConfirmButton "Close": by name it finds the window's caption button and closes the app
+        Start-Sleep -Milliseconds 600
+        if (Find-TextContains "You can restore it from Manage projects" 1500) { throw "Esc did not close the Archive project question." }
+        # PowerShell 5.1 hands a JSON array down the pipeline as one object: enumerate it, or two projects make the filter match nothing.
+        # In seedtwo $key holds both keys ("ST SP"): the first one is the board's project.
+        $boardKey = @($key)[0]
+        if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $boardKey -and -not $_.archived })) { throw "Esc archived the project anyway." }
+    }
+
+    Step "Ctrl+Alt+M opens the new-module field" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%m"
+        try { Wait-ForFocusClass "TextBox" "New module" 5000 | Out-Null }
+        finally { Send "^2"; Start-Sleep -Milliseconds 600 }  # Ctrl+2 works from the field; back to the Board for later steps
+    }
+
+    Step "Ctrl+Alt+comma opens Project settings" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%,"
+        if (-not (Find-Text "Project settings" 4000)) { throw "Ctrl+Alt+comma did not open Project settings." }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 600
+        if (Find-Text "Project settings" 1500) { throw "Esc did not close Project settings." }
+    }
+
+    Step "The Task menu shows Ctrl+Enter beside Mark as done" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $taskMenu = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.AndCondition(
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task")),
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)))))
+        if (-not $taskMenu) { throw "Task menu not found." }
+        try {
+            try { $taskMenu.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
+            catch { $taskMenu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            Start-Sleep -Milliseconds 500
+            $done = Find-ByNameAndType "Mark as done" ([Windows.Automation.ControlType]::MenuItem) 4000
+            if (-not $done) { throw "Mark as done not found in the Task menu." }
+            if ($done.Current.AcceleratorKey -notlike "*Ctrl+Enter*" -and -not (Find-Text "Ctrl+Enter" 1500)) { throw "The Task menu does not show Ctrl+Enter beside Mark as done." }
+        } finally { Send "{ESC}" }
     }
 
     Step "The command palette finds a setting and opens Settings filtered to it" {
@@ -2232,6 +2402,26 @@ try {
             }
         }
 
+        Step "An empty command palette lists the projects and opens the one picked" {
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            $all = & $cli --store $store projects | ConvertFrom-Json  # PowerShell 5.1 hands an array over as one object: enumerate it
+            $projects = @(foreach ($p in $all) { if (-not $p.archived) { $p } })
+            if ($projects.Count -lt 2) { throw "The test store needs two projects." }
+            $dash = [string][char]0x2014
+            Send "^k"
+            try {
+                foreach ($p in $projects[0..1]) {
+                    if (-not (Find-Text "$($p.key) $dash $($p.name)" 4000)) { throw "The empty palette did not list '$($p.key) $dash $($p.name)'." }
+                }
+                if (-not (Find-Text "New project" 1000)) { throw "The empty palette has no New project command." }
+                if (Find-Text "Go to home" 500) { throw "The empty palette still lists every command." }
+                Send "{DOWN}{DOWN}{ENTER}"
+                Start-Sleep -Milliseconds 1000
+                $app.Refresh()
+                if ($app.MainWindowTitle -notmatch [regex]::Escape($projects[1].name)) { throw "Picking the second project did not open '$($projects[1].name)' (title '$($app.MainWindowTitle)')." }
+            } finally { Send "{ESC}"; Start-Sleep -Milliseconds 300; Send "%1"; Start-Sleep -Milliseconds 700 }
+        }
     }
 
     Step "Ctrl+N creates a new task from the keyboard" {
@@ -2269,7 +2459,7 @@ try {
         Start-Sleep -Milliseconds 700
         $showSidebar = Find-NameContains "Show sidebar" 1500
         if ($showSidebar) { $showSidebar.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 500 }
-        Invoke-Palette "new-project" "Create project"
+        Invoke-Palette "new-project" "New project"
         Start-Sleep -Milliseconds 600
         $composer = Find-NameContains "Create project" 5000
         if (-not $composer) { throw "Create project palette command did not open the composer." }

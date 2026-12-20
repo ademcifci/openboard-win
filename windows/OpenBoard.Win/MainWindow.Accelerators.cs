@@ -61,6 +61,48 @@ public sealed partial class MainWindow
                 }
 
                 break;
+            case ShellKeyAction.ArchiveTask:
+                e.Handled = true;
+                _ = ArchiveSelectedTaskAsync(CommandTarget());
+                break;
+            case ShellKeyAction.NewProject:
+                e.Handled = true;
+                FocusNewProjectComposer();
+                break;
+            case ShellKeyAction.TogglePageFrame:
+                e.Handled = true;
+                TogglePageFrame();
+                SyncPageFrameMenuLabel();
+                break;
+            case ShellKeyAction.ManageProjects:
+                e.Handled = true;
+                _ = ShowManageProjectsAsync();
+                break;
+            // Project actions need an open project; otherwise the key stays unhandled.
+            case ShellKeyAction.ChangeIcon when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                _ = OpenChangeIconAsync();
+                break;
+            case ShellKeyAction.RenameProject when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                _ = BeginRenameProjectAsync();
+                break;
+            case ShellKeyAction.ProjectSettings when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                _ = OpenProjectSettingsAsync();
+                break;
+            case ShellKeyAction.NewModule when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                OnMenuNewModuleClick(this, new RoutedEventArgs());
+                break;
+            case ShellKeyAction.ExportProject when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                OnMenuExportProjectClick(this, new RoutedEventArgs());
+                break;
+            case ShellKeyAction.ArchiveProject when ShellNav.ActiveProject is not null:
+                e.Handled = true;
+                OnMenuArchiveProjectClick(this, new RoutedEventArgs());
+                break;
             case ShellKeyAction.NextLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(1);
