@@ -5,6 +5,74 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:OpenBoard_Win"
     Background="Transparent">
+    <Page.Resources>
+        <DataTemplate x:Key="ModuleRowTemplate" x:DataType="local:ModuleListRow">
+            <Border Margin="0,0,0,8" Padding="0" Style="{StaticResource OpenBoardStatCardStyle}">
+                <Border.ContextFlyout>
+                    <MenuFlyout>
+                    <MenuFlyoutItem Click="OnModuleArchiveClick" Tag="{x:Bind Id}" Text="{x:Bind ArchiveLabel}" />
+                    <MenuFlyoutItem Click="OnModulePinClick" Tag="{x:Bind Id}" Text="{x:Bind PinLabel}" Visibility="{x:Bind PinVisibility}" />
+                    <MenuFlyoutItem Click="OnEditModuleClick" Tag="{x:Bind}" Text="Edit…" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Click="OnDeleteModuleClick" Tag="{x:Bind Id}" Text="Delete…" />
+                </MenuFlyout>
+                </Border.ContextFlyout>
+                <Grid ColumnDefinitions="*,Auto">
+            <Button
+                Padding="16,14"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="OnModuleClick"
+                Tag="{x:Bind Id}">
+                <StackPanel Spacing="6">
+                    <TextBlock
+                        FontSize="14"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource OpenBoardPageTextBrush}"
+                        Text="{x:Bind Name}" />
+                    <Grid Width="240" Height="4" HorizontalAlignment="Left">
+                        <Border CornerRadius="2" Background="{StaticResource OpenBoardMutedBrush}" Opacity="0.25" />
+                        <ProgressBar
+                            Height="4"
+                            MinHeight="4"
+                            Background="Transparent"
+                            CornerRadius="2"
+                            Maximum="1"
+                            Value="{x:Bind Progress}" />
+                    </Grid>
+                    <TextBlock
+                        Style="{StaticResource OpenBoardStatLabelStyle}"
+                        Text="{x:Bind Summary}"
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </Button>
+            <Button
+                Grid.Column="1"
+                Width="32"
+                Height="32"
+                Margin="0,0,10,0"
+                Padding="0"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{x:Bind ActionsName}"
+                Style="{StaticResource ObSubtleButtonStyle}"
+                ToolTipService.ToolTip="More actions">
+                <FontIcon Style="{StaticResource ObIconStyle}" FontSize="14" Glyph="&#xec72;" />
+                <Button.Flyout>
+                    <MenuFlyout>
+                    <MenuFlyoutItem Click="OnModuleArchiveClick" Tag="{x:Bind Id}" Text="{x:Bind ArchiveLabel}" />
+                    <MenuFlyoutItem Click="OnModulePinClick" Tag="{x:Bind Id}" Text="{x:Bind PinLabel}" Visibility="{x:Bind PinVisibility}" />
+                    <MenuFlyoutItem Click="OnEditModuleClick" Tag="{x:Bind}" Text="Edit…" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Click="OnDeleteModuleClick" Tag="{x:Bind Id}" Text="Delete…" />
+                </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Page.Resources>
     <ScrollViewer x:Name="PageScroll" Padding="28,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
         <StackPanel
             HorizontalAlignment="Left"
@@ -29,76 +97,13 @@
             </Grid>
             <TextBlock
                 x:Name="ModulesStatus"
+                AutomationProperties.LiveSetting="Polite"
                 Foreground="{StaticResource OpenBoardMutedBrush}"
                 TextWrapping="WrapWholeWords" />
-            <ItemsControl x:Name="ModuleList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="local:ModuleListRow">
-                        <Border Margin="0,0,0,8" Padding="0" Style="{StaticResource OpenBoardStatCardStyle}">
-                            <Border.ContextFlyout>
-                                <MenuFlyout>
-                                <MenuFlyoutItem Click="OnModulePinClick" Tag="{x:Bind Id}" Text="{x:Bind PinLabel}" />
-                                <MenuFlyoutItem Click="OnEditModuleClick" Tag="{x:Bind}" Text="Edit…" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Click="OnDeleteModuleClick" Tag="{x:Bind Id}" Text="Delete…" />
-                            </MenuFlyout>
-                            </Border.ContextFlyout>
-                            <Grid ColumnDefinitions="*,Auto">
-                        <Button
-                            Padding="16,14"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Click="OnModuleClick"
-                            Tag="{x:Bind Id}">
-                            <StackPanel Spacing="6">
-                                <TextBlock
-                                    FontSize="14"
-                                    FontWeight="SemiBold"
-                                    Foreground="{StaticResource OpenBoardPageTextBrush}"
-                                    Text="{x:Bind Name}" />
-                                <Grid Width="240" Height="4" HorizontalAlignment="Left">
-                                    <Border CornerRadius="2" Background="{StaticResource OpenBoardMutedBrush}" Opacity="0.25" />
-                                    <ProgressBar
-                                        Height="4"
-                                        MinHeight="4"
-                                        Background="Transparent"
-                                        CornerRadius="2"
-                                        Maximum="1"
-                                        Value="{x:Bind Progress}" />
-                                </Grid>
-                                <TextBlock
-                                    Style="{StaticResource OpenBoardStatLabelStyle}"
-                                    Text="{x:Bind Summary}"
-                                    TextWrapping="WrapWholeWords" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            Grid.Column="1"
-                            Width="32"
-                            Height="32"
-                            Margin="0,0,10,0"
-                            Padding="0"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="Module actions"
-                            Style="{StaticResource ObSubtleButtonStyle}"
-                            ToolTipService.ToolTip="More actions">
-                            <FontIcon Style="{StaticResource ObIconStyle}" FontSize="14" Glyph="&#xec72;" />
-                            <Button.Flyout>
-                                <MenuFlyout>
-                                <MenuFlyoutItem Click="OnModulePinClick" Tag="{x:Bind Id}" Text="{x:Bind PinLabel}" />
-                                <MenuFlyoutItem Click="OnEditModuleClick" Tag="{x:Bind}" Text="Edit…" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Click="OnDeleteModuleClick" Tag="{x:Bind Id}" Text="Delete…" />
-                            </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <ItemsControl x:Name="ModuleList" ItemTemplate="{StaticResource ModuleRowTemplate}" />
+            <Expander x:Name="ArchivedExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                <ItemsControl x:Name="ArchivedList" ItemTemplate="{StaticResource ModuleRowTemplate}" />
+            </Expander>
         </StackPanel>
     </ScrollViewer>
 </Page>

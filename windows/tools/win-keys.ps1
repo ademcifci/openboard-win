@@ -1517,6 +1517,37 @@ try {
         if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
     }
 
+    Step "Archived tasks: Delete for good asks first and removes the task for good" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $gone = Add-BoardTask "Delete for good via keys"
+        Click-Card "Delete for good via keys"
+        Start-Sleep -Milliseconds 400
+        Invoke-Palette "task-archive" "Archive task"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $gone.id)) { throw "The task was not archived." }
+        Invoke-Palette "archived" $null
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not open." }
+        $row = Find-NameContains "Delete for good via keys" 4000
+        if (-not $row) { throw "The archived task is not listed." }
+        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Invoke-ConfirmButton "Delete for good..."
+        if (-not (Find-Text "Delete task" 4000)) { throw "Delete for good did not ask first." }
+        Invoke-ConfirmButton "Cancel"
+        & $cli --store $store show $gone.id *> $null
+        if ($LASTEXITCODE -ne 0) { throw "Cancelling the confirmation deleted the task." }
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not come back after Cancel." }
+        Invoke-ConfirmButton "Delete for good..."
+        if (-not (Find-Text "Delete task" 4000)) { throw "Delete for good did not ask a second time." }
+        Invoke-ConfirmButton "Delete"
+        Start-Sleep -Milliseconds 1000
+        & $cli --store $store show $gone.id *> $null
+        if ($LASTEXITCODE -eq 0) { throw "The task still exists after Delete for good." }
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not reopen after the delete (D4)." }
+        Invoke-ConfirmButton "Close"
+        Start-Sleep -Milliseconds 500
+    }
+
     Step "The command palette can rename a task" {
         Ensure-BoardOpen
         $renamePalette = Add-BoardTask "Rename via palette"
@@ -2185,6 +2216,31 @@ try {
         Invoke-Palette "new-module" $newModuleLabel
         Start-Sleep -Milliseconds 800
         if (-not (Find-Text "Modules" 5000)) { throw "New module palette command did not open the Modules tab." }
+        Send "^2"
+        Ensure-BoardOpen
+    }
+
+    Step "Modules: Archive moves a module under Archived and off the sidebar, Unarchive brings it back" {
+        Ensure-BoardOpen
+        Invoke-Palette "new-module" $newModuleLabel
+        Start-Sleep -Milliseconds 800
+        Send "Archive Me{ENTER}"
+        if (-not (Find-Text "Archive Me" 5000)) { throw "The new module did not appear on the Modules page." }
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Archive"
+        if (-not (Find-Text "Archived Archive Me." 5000)) { throw "The status did not say the module was archived." }
+        if (-not (Find-Text "Archived (1)" 3000)) { throw "The Archived group did not appear with one module." }
+        $exact = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Archive Me")
+        $btn = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+        if (@(Find-AllSafe (New-Object Windows.Automation.AndCondition($exact, $btn))).Count -gt 0) { throw "The archived module is still a button in the sidebar." }
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Unarchive"
+        if (-not (Find-Text "Restored Archive Me." 5000)) { throw "The status did not say the module was restored." }
+        if (Find-Text "Archived (1)" 1500) { throw "The Archived group stayed after Unarchive." }
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Delete$([char]0x2026)"
+        Invoke-ConfirmButton "Delete"
+        Start-Sleep -Milliseconds 800
         Send "^2"
         Ensure-BoardOpen
     }

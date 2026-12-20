@@ -608,6 +608,25 @@ public static partial class StoreClient
         }
     }
 
+    public static ProjectContext SetModuleArchived(string storePath, string projectId, string moduleId, bool archived)
+    {
+        NativeUtf8.Pin(moduleId, out var idHandle);
+        try
+        {
+            return WithOne(projectId, projectIdUtf8 =>
+                DeserializeContext(Invoke(storePath, path =>
+                    NativeMethods.openboard_set_module_archived(
+                        path,
+                        projectIdUtf8,
+                        idHandle.AddrOfPinnedObject(),
+                        archived))));
+        }
+        finally
+        {
+            idHandle.Free();
+        }
+    }
+
     public static string ExportProjectJson(string storePath, string projectId)
     {
         var json = WithOne(projectId, projectIdUtf8 =>

@@ -26,6 +26,9 @@ public sealed class ModuleSummary
 
     [JsonPropertyName("description")]
     public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("archived")]
+    public bool Archived { get; set; }
 }
 
 public sealed class ImportSummary

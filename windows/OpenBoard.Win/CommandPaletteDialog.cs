@@ -298,7 +298,7 @@ public sealed class CommandPaletteDialog : ContentDialog
             foreach (var module in snapshot.Modules)
             {
                 var key = keys.GetValueOrDefault(module.ProjectId, "???");
-                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\ueadb"));
+                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", module.Archived ? "Archived module" : "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\ueadb"));
             }
         }
 

@@ -155,6 +155,13 @@ internal static class NativeMethods
         nint moduleIdUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_set_module_archived(
+        nint pathUtf8,
+        nint projectIdUtf8,
+        nint moduleIdUtf8,
+        [MarshalAs(UnmanagedType.I1)] bool archived);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_export_project_json(nint pathUtf8, nint projectIdUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

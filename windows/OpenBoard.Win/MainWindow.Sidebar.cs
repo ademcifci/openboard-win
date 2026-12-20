@@ -152,6 +152,13 @@ public sealed partial class MainWindow
             SidebarNavList.Children.RemoveAt(baseCount);
         }
 
+        if (context is not null)
+        {
+            // Pins to archived modules stay in the store but leave the sidebar.
+            pins = pins.Where(pin => !pin.Kind.Equals("module", StringComparison.OrdinalIgnoreCase)
+                || context.Modules.All(m => m.Id != pin.ItemId || !m.Archived)).ToList();
+        }
+
         if (pins.Count > 0 && board is not null && context is not null)
         {
             AddSidebarPinsSection(pins, board, context);
@@ -159,7 +166,7 @@ public sealed partial class MainWindow
 
         if (context is not null && AppPreferences.ShowSidebarModulesAndLabels)
         {
-            var modules = context.Modules.OrderBy(module => module.Name).Take(12).ToList();
+            var modules = context.Modules.Where(m => !m.Archived).OrderBy(module => module.Name).Take(12).ToList();
             if (modules.Count > 0)
             {
                 AddSidebarFoldableScopeSection(

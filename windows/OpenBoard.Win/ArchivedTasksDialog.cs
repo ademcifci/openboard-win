@@ -10,12 +10,18 @@ public sealed class ArchivedTasksDialog : ContentDialog
     private readonly string _projectId;
     private readonly string _projectKey;
     private readonly ListView _list;
+    private readonly string? _initialStatus;
     private readonly TextBlock _status = DialogChrome.Hint(string.Empty);
 
-    public string? RestoredTaskId { get; private set; }
+    private readonly string? _selectId;
 
-    public ArchivedTasksDialog(string storePath, string projectId, string projectKey)
+    public string? RestoredTaskId { get; private set; }
+    public string? DeleteTaskId { get; private set; }
+
+    public ArchivedTasksDialog(string storePath, string projectId, string projectKey, string? selectId = null, string? status = null)
     {
+        _selectId = selectId;
+        _initialStatus = status;
         _storePath = storePath;
         _projectId = projectId;
         _projectKey = projectKey;
@@ -23,7 +29,9 @@ public sealed class ArchivedTasksDialog : ContentDialog
         PrimaryButtonText = "Restore";
         CloseButtonText = "Close";
         DefaultButton = ContentDialogButton.Primary;
+        SecondaryButtonText = "Delete for good...";
         IsPrimaryButtonEnabled = false;
+        IsSecondaryButtonEnabled = false;
 
         _list = new ListView
         {
@@ -31,7 +39,7 @@ public sealed class ArchivedTasksDialog : ContentDialog
             SelectionMode = ListViewSelectionMode.Single,
             DisplayMemberPath = nameof(ArchivedRow.Label),
         };
-        _list.SelectionChanged += (_, _) => IsPrimaryButtonEnabled = _list.SelectedItem is ArchivedRow;
+        _list.SelectionChanged += (_, _) => IsPrimaryButtonEnabled = IsSecondaryButtonEnabled = _list.SelectedItem is ArchivedRow;
 
         Content = DialogChrome.Scroll(DialogChrome.Panel(new StackPanel { Spacing = 8, Children = { _status, _list } }));
 
@@ -44,6 +52,18 @@ public sealed class ArchivedTasksDialog : ContentDialog
             }
 
             RestoredTaskId = (_list.SelectedItem as ArchivedRow)!.Task.Id;
+        };
+
+        SecondaryButtonClick += (_, args) =>
+        {
+            if (_list.SelectedItem is ArchivedRow row)
+            {
+                DeleteTaskId = row.Task.Id;
+            }
+            else
+            {
+                args.Cancel = true;
+            }
         };
 
         Loaded += async (_, _) => await LoadAsync();
@@ -59,7 +79,12 @@ public sealed class ArchivedTasksDialog : ContentDialog
                 .Select(task => new ArchivedRow(_projectKey, task))
                 .ToList();
             _list.ItemsSource = rows;
-            _status.Text = rows.Count == 0 ? "No archived work items." : "Select a work item to restore.";
+            _status.Text = _initialStatus ?? (rows.Count == 0 ? "No archived work items." : "Select a work item to restore.");
+            if (rows.FirstOrDefault(row => row.Task.Id == _selectId) is { } keep)
+            {
+                _list.SelectedItem = keep;
+            }
+            _list.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
         }
         catch (Exception error)
         {

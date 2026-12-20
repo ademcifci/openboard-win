@@ -581,11 +581,64 @@ public sealed partial class MainWindow
 
         EnsureStorePath();
         var projectId = ShellNav.ActiveProject.Id;
-        var dialog = new ArchivedTasksDialog(_storePath, projectId, ShellNav.ActiveProject.Key)
+        var key = ShellNav.ActiveProject.Key;
+        string? selectId = null;
+        string? status = null;
+        ArchivedTasksDialog dialog;
+        ContentDialogResult result;
+        // One modal at a time: the dialog closes to confirm a delete, then comes back.
+        while (true)
         {
-            XamlRoot = Content.XamlRoot,
-        };
-        if (await ShellDialogs.ShowAsync(dialog) == ContentDialogResult.Primary && dialog.RestoredTaskId is { } taskId)
+            dialog = new ArchivedTasksDialog(_storePath, projectId, key, selectId, status)
+            {
+                XamlRoot = Content.XamlRoot,
+            };
+            result = await ShellDialogs.ShowAsync(dialog);
+            if (result != ContentDialogResult.Secondary || dialog.DeleteTaskId is not { } deleteId)
+            {
+                break;
+            }
+
+            selectId = deleteId;
+            status = null;
+            try
+            {
+                var task = (await Task.Run(() => StoreClient.LoadArchivedTasks(_storePath, projectId)))
+                    .FirstOrDefault(t => t.Id == deleteId);
+                if (task is null)
+                {
+                    continue;
+                }
+
+                // Always asks, whatever "Confirm before deleting" says: an archived task is not on the board to undo from.
+                var confirm = DialogChrome.Confirm(
+                    "Delete task",
+                    $"Delete \"{task.Title}\" permanently? This cannot be undone.",
+                    "Delete",
+                    destructive: true);
+                confirm.XamlRoot = Content.XamlRoot;
+                if (await ShellDialogs.ShowAsync(confirm) != ContentDialogResult.Primary)
+                {
+                    continue;
+                }
+
+                var snapshot = await Task.Run(() => StoreClient.DeleteTask(_storePath, projectId, deleteId));
+                if (ShellNav.ActiveProject?.Id == projectId)
+                {
+                    Session.SetBoard(snapshot);
+                }
+
+                selectId = null;
+                status = $"Deleted {key}-{task.Number}.";
+            }
+            catch (Exception error)
+            {
+                ShowShellError("Could not delete work item", error.Message);
+                break;
+            }
+        }
+
+        if (result == ContentDialogResult.Primary && dialog.RestoredTaskId is { } taskId)
         {
             try
             {

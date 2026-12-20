@@ -2914,7 +2914,9 @@ public sealed partial class MainWindow
             {
                 await Task.Delay(100);
                 if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } p && Session.SelectedTask?.Id == blocked
-                    && Descendants(p).OfType<Button>().Any(b => Name(b).StartsWith("Remove link: blocked by ", StringComparison.Ordinal))) panel = p;
+                    && Descendants(p).OfType<Button>().Any(b => Name(b).StartsWith("Remove link: blocked by ", StringComparison.Ordinal))
+                    // the blocker-title row can load after the Remove button at 800 px
+                    && Descendants(p).OfType<Button>().Any(b => b.IsLoaded && Name(b).Contains($"LK blocker {suffix}") && !Name(b).StartsWith("Remove", StringComparison.Ordinal))) panel = p;
             }
 
             if (panel is null) throw new InvalidOperationException("The panel did not list the blocked-by row.");
