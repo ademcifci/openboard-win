@@ -21,6 +21,36 @@ public sealed class ShellKeysTests
 
     private const int L = 0x4C;
 
+    [Theory]
+    [InlineData(0x4F, ShellKeyAction.NewProject)]
+    [InlineData(0x46, ShellKeyAction.TogglePageFrame)]
+    [InlineData(0x50, ShellKeyAction.ManageProjects)]
+    [InlineData(0x49, ShellKeyAction.ChangeIcon)]
+    [InlineData(0x52, ShellKeyAction.RenameProject)]
+    [InlineData(0x41, ShellKeyAction.ArchiveProject)]
+    [InlineData(0x45, ShellKeyAction.ExportProject)]
+    [InlineData(0x4D, ShellKeyAction.NewModule)]
+    [InlineData(0xBC, ShellKeyAction.ProjectSettings)]
+    public void Ctrl_Alt_project_chords_map_and_need_no_task(int vk, ShellKeyAction expected)
+    {
+        Assert.Equal(expected, Route(vk, alt: true, taskOnBoard: false));
+        Assert.Equal(ShellKeyAction.None, Route(vk, alt: true, rightAlt: true));
+        Assert.Equal(ShellKeyAction.None, Route(vk, alt: true, typing: true));
+        Assert.Equal(ShellKeyAction.None, Route(vk, alt: true, dialogOpen: true));
+    }
+
+    [Fact]
+    public void CtrlShiftA_archives_the_task_only_with_a_task_and_no_guard()
+    {
+        Assert.Equal(ShellKeyAction.ArchiveTask, Route(0x41, shift: true));
+        Assert.Equal(ShellKeyAction.None, Route(0x41, shift: true, taskOnBoard: false));
+        Assert.Equal(ShellKeyAction.None, Route(0x41, shift: true, rightAlt: true));
+        Assert.Equal(ShellKeyAction.None, Route(0x41, shift: true, typing: true));
+        Assert.Equal(ShellKeyAction.None, Route(0x41, shift: true, dialogOpen: true));
+        Assert.Equal(ShellKeyAction.None, Route(0x41, shift: true, alt: true));
+    }
+
+
     [Fact]
     public void CtrlAltL_releases_the_task() => Assert.Equal(ShellKeyAction.ReleaseTask, Route(L, alt: true));
 

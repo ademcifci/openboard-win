@@ -51,26 +51,13 @@ public sealed partial class MainWindow
         foreach (var project in _projects.Take(9))
         {
             var copy = project;
-            foreach (var modifiers in new[] { VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, VirtualKeyModifiers.Menu })
+            var accel = new KeyboardAccelerator { Key = (VirtualKey)((int)VirtualKey.Number1 + index), Modifiers = VirtualKeyModifiers.Menu };
+            accel.Invoked += (_, _) =>
             {
-                var plainAlt = modifiers == VirtualKeyModifiers.Menu;
-                var accel = new KeyboardAccelerator
-                {
-                    Key = (VirtualKey)((int)VirtualKey.Number1 + index),
-                    Modifiers = modifiers,
-                };
-                accel.Invoked += (_, _) =>
-                {
-                    if (!plainAlt || !IsTyping())
-                    {
-                        OpenProject(copy, tab: ProjectPageTab.Board);
-                    }
-
-                    return;
-                };
-                RootGrid.KeyboardAccelerators.Add(accel);
-                _projectJumpAccelerators.Add(accel);
-            }
+                if (!IsTyping()) OpenProject(copy, tab: ProjectPageTab.Board);
+            };
+            RootGrid.KeyboardAccelerators.Add(accel);
+            _projectJumpAccelerators.Add(accel);
 
             index++;
         }

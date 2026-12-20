@@ -1613,6 +1613,66 @@ try {
         if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
     }
 
+    Step "Ctrl+Shift+A archives the focused task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $kbArchive = Add-BoardTask "Archive via keys"
+        Focus-KbCard "Archive via keys" | Out-Null
+        Send "^+a"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $kbArchive.id)) { throw "Ctrl+Shift+A did not archive the focused task." }
+        & $cli --store $store delete $kbArchive.id --yes | Out-Null  # a card left behind crowds the lane for the Board keyboard steps
+    } -Retry
+
+    Step "Ctrl+Alt+A asks before archiving the project, and Esc keeps it" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%a"
+        if (-not (Find-TextContains "You can restore it from Manage projects" 4000)) { throw "Ctrl+Alt+A did not ask before archiving the project." }
+        Send "{ESC}"  # never Invoke-ConfirmButton "Close": by name it finds the window's caption button and closes the app
+        Start-Sleep -Milliseconds 600
+        if (Find-TextContains "You can restore it from Manage projects" 1500) { throw "Esc did not close the Archive project question." }
+        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq $key -and -not $_.archived })) { throw "Esc archived the project anyway." }
+    }
+
+    Step "Ctrl+Alt+M opens the new-module field" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%m"
+        try { Wait-ForFocusClass "TextBox" "New module" 5000 | Out-Null }
+        finally { Send "^2"; Start-Sleep -Milliseconds 600 }  # Ctrl+2 works from the field; back to the Board for later steps
+    }
+
+    Step "Ctrl+Alt+comma opens Project settings" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Enter-Board
+        Send "^%,"
+        if (-not (Find-Text "Project settings" 4000)) { throw "Ctrl+Alt+comma did not open Project settings." }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 600
+        if (Find-Text "Project settings" 1500) { throw "Esc did not close Project settings." }
+    }
+
+    Step "The Task menu shows Ctrl+Enter beside Mark as done" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $taskMenu = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.AndCondition(
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task")),
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)))))
+        if (-not $taskMenu) { throw "Task menu not found." }
+        try {
+            try { $taskMenu.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
+            catch { $taskMenu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            Start-Sleep -Milliseconds 500
+            $done = Find-ByNameAndType "Mark as done" ([Windows.Automation.ControlType]::MenuItem) 4000
+            if (-not $done) { throw "Mark as done not found in the Task menu." }
+            if ($done.Current.AcceleratorKey -notlike "*Ctrl+Enter*" -and -not (Find-Text "Ctrl+Enter" 1500)) { throw "The Task menu does not show Ctrl+Enter beside Mark as done." }
+        } finally { Send "{ESC}" }
+    }
+
     Step "The command palette finds a setting and opens Settings filtered to it" {
         Dismiss-Overlays
         Ensure-Foreground

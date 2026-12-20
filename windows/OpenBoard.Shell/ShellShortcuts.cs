@@ -33,6 +33,10 @@ public static class ShellShortcuts
         new("change-icon", "Project", "Change project icon", "Ctrl+Alt+I"),
         new("rename-project", "Project", "Rename project", "Ctrl+Alt+R"),
         new("theme", "Project", "Edit theme", "Ctrl+Shift+T"),
+        new("project-settings", "Project", "Project settings", "Ctrl+Alt+,"),
+        new("new-module", "Project", "New module", "Ctrl+Alt+M"),
+        new("export-project", "Project", "Export project", "Ctrl+Alt+E"),
+        new("archive-project", "Project", "Archive project", "Ctrl+Alt+A"),
 
         new("new-task", "Work items", "New work item", "Ctrl+N"),
         new("open-task", "Work items", "Open work item", "Ctrl+O"),
@@ -43,6 +47,7 @@ public static class ShellShortcuts
         new("task-release", "Work items", "Release from agent", "Ctrl+Alt+L"),
         new("task-next-lane", "Work items", "Move to next lane", "Ctrl+]"),
         new("task-prev-lane", "Work items", "Move to previous lane", "Ctrl+["),
+        new("task-archive", "Work items", "Archive work item", "Ctrl+Shift+A"),
         new("task-delete", "Work items", "Delete work item", "Del"),
 
         new("next-task", "Board", "Next work item", "Ctrl+J"),

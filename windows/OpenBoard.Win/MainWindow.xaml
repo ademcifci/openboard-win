@@ -61,16 +61,16 @@
                     <MenuBarItem x:Name="ProjectMenuBarItem" Title="Project" AccessKey="P">
                         <MenuFlyoutItem Tag="change-icon" Click="OnMenuChangeIconClick" Text="Change icon…" />
                         <MenuFlyoutItem Tag="rename-project" Click="OnMenuRenameProjectClick" Text="Rename…" />
-                        <MenuFlyoutItem Click="OnMenuProjectSettingsClick" Text="Project settings…" />
+                        <MenuFlyoutItem Tag="project-settings" Click="OnMenuProjectSettingsClick" Text="Project settings…" />
                         <MenuFlyoutItem Tag="theme" Click="OnMenuEditThemeClick" Text="Edit theme…" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Click="OnMenuNewModuleClick" Text="New module…" />
+                        <MenuFlyoutItem Tag="new-module" Click="OnMenuNewModuleClick" Text="New module…" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Click="OnMenuExportProjectClick" Text="Export project…" />
+                        <MenuFlyoutItem Tag="export-project" Click="OnMenuExportProjectClick" Text="Export project…" />
                         <MenuFlyoutItem Click="OnMenuArchivedTasksClick" Text="Archived work items…" />
                         <MenuFlyoutItem x:Name="ManageProjectsMenuItem" Tag="manage-projects" Click="OnMenuManageProjectsClick" Text="Manage projects…" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Click="OnMenuArchiveProjectClick" Text="Archive project" />
+                        <MenuFlyoutItem Tag="archive-project" Click="OnMenuArchiveProjectClick" Text="Archive project" />
                         <MenuFlyoutItem Click="OnMenuDeleteProjectClick" Text="Delete project…" />
                     </MenuBarItem>
                     <MenuBarItem x:Name="TaskMenuBarItem" Title="Task" AccessKey="T">
@@ -83,7 +83,7 @@
                         <MenuFlyoutItem Tag="task-add-link" Click="OnMenuTaskAddLinkClick" Text="Add link…" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="TaskReleaseMenuItem" Tag="task-release" Click="OnMenuTaskReleaseClick" Text="Release from agent" />
-                        <MenuFlyoutItem Click="OnMenuTaskArchiveClick" Text="Archive task" />
+                        <MenuFlyoutItem Tag="task-archive" Click="OnMenuTaskArchiveClick" Text="Archive task" />
                         <MenuFlyoutItem Tag="task-delete" Click="OnMenuTaskDeleteClick" Text="Delete task…" />
                     </MenuBarItem>
                     <MenuBarItem x:Name="ViewMenuBarItem" Title="View" AccessKey="V">

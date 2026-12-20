@@ -73,7 +73,10 @@ public sealed partial class BoardPage
             if (Shell is { } shell) await shell.ReleaseTaskAsync(task);
         };
         var archive = new MenuFlyoutItem { Text = "Archive" };
-        archive.Click += async (_, _) => await ArchiveTaskAsync(task);
+        archive.Click += async (_, _) =>
+        {
+            if (Shell is { } shell) await shell.ArchiveSelectedTaskAsync(task);
+        };
         var copyId = new MenuFlyoutItem { Text = "Copy ID" };
         copyId.Click += (_, _) =>
         {
@@ -140,6 +143,9 @@ public sealed partial class BoardPage
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(archive);
         flyout.Items.Add(delete);
+        foreach (var (item, id) in new[] { (open, "open-task"), (rename, "task-rename"), (done, "task-done"), (release, "task-release"),
+                     (addLink, "task-add-link"), (archive, "task-archive"), (delete, "task-delete") })
+            item.KeyboardAcceleratorTextOverride = ShellShortcuts.Keys(id);
         return flyout;
     }
 
@@ -217,36 +223,5 @@ public sealed partial class BoardPage
         }
 
         return sub;
-    }
-
-    private async Task ArchiveTaskAsync(TaskSummary task)
-    {
-        if (_args is null) return;
-        var origin = FocusOrigin();
-        var inPanel = Shell?.FocusInTaskPanel == true && task.Id == SelectedTaskId;
-        if (Shell is { } shell && !await shell.FlushInspectorAsync()) return;
-
-        try
-        {
-            BeginStoreMutation();
-            var snapshot = await Task.Run(() =>
-                StoreClient.ArchiveTask(_args.StorePath, _args.Project.Id, task.Id));
-            await UiThread.InvokeAsync(DispatcherQueue, () =>
-            {
-                ExpectBoardFocus(BoardFocus.Leave, task.Id, fromPanel: inPanel, origin: origin);
-                Shell?.ResetInspectorDirty();
-                ClearTaskSelection();
-                ApplyBoard(snapshot, reselect: false);
-                ShowBoardStatus($"{task.Label(_args.Project.Key)} archived.", error: false);
-            });
-        }
-        catch (Exception error)
-        {
-            ShowBoardStatus(error.Message, error: true);
-        }
-        finally
-        {
-            EndStoreMutation();
-        }
     }
 }

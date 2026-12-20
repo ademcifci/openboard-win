@@ -167,18 +167,6 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(hideSidebar);
 
-        var newProject = new KeyboardAccelerator
-        {
-            Key = VirtualKey.O,
-            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu,
-        };
-        newProject.Invoked += (_, _) =>
-        {
-            FocusNewProjectComposer();
-            return;
-        };
-        RootGrid.KeyboardAccelerators.Add(newProject);
-
         var homeKey = new KeyboardAccelerator { Key = VirtualKey.Number0, Modifiers = VirtualKeyModifiers.Control };
         homeKey.Invoked += (_, _) =>
         {
@@ -190,15 +178,8 @@ public sealed partial class MainWindow : Window
         AddShellAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
         AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ImportDataAsync());
         AddShellAccelerator(VirtualKey.E, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = ExportAllDataAsync());
-        AddShellAccelerator(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () =>
-        {
-            TogglePageFrame();
-            SyncPageFrameMenuLabel();
-        });
-        AddShellAccelerator(VirtualKey.P, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = ShowManageProjectsAsync());
+        // Ctrl+Alt chords (new project, frame, manage, icon, rename and the project actions) live in ShellKeys.Route so AltGr and typing never fire them.
         AddShellAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = OpenThemeEditorAsync());
-        AddShellAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = OpenChangeIconAsync());
-        AddShellAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _ = BeginRenameProjectAsync());
         AddShellAccelerator((VirtualKey)0xBC /* VK_OEM_COMMA */, VirtualKeyModifiers.Control, () =>
         {
             if (!ShellDialogs.IsDialogOpen)
