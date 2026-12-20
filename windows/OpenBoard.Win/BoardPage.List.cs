@@ -78,7 +78,7 @@ public sealed partial class BoardPage
         var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
-            meta.Children.Add(TaskChrome.CreateTextChip(priority));
+            meta.Children.Add(TaskChrome.CreatePriorityChip(task.Priority, done));
         }
 
         if (Display.ShowDueDate && !string.IsNullOrEmpty(task.DueDate))
