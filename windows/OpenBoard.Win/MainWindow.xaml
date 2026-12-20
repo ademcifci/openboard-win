@@ -309,7 +309,23 @@
                             x:Name="NewProjectBox"
                             KeyDown="OnNewProjectKeyDown"
                             PlaceholderText="New project"
+                            TextChanged="OnNewProjectNameChanged"
                             Style="{StaticResource SidebarTextBoxStyle}" />
+                        <TextBox
+                            x:Name="NewProjectKeyBox"
+                            AutomationProperties.Name="Project key"
+                            CharacterCasing="Upper"
+                            KeyDown="OnNewProjectKeyDown"
+                            MaxLength="5"
+                            PlaceholderText="Key"
+                            TextChanged="OnNewProjectKeyChanged"
+                            Style="{StaticResource SidebarTextBoxStyle}" />
+                        <TextBlock
+                            x:Name="NewProjectKeyHint"
+                            FontSize="12"
+                            Foreground="{StaticResource SidebarSecondaryBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
                         <Button
                             x:Name="CreateProjectButton"
                             Click="OnCreateProjectClick"

@@ -25,6 +25,12 @@ internal static class NativeMethods
     public static extern nint openboard_create_project(nint pathUtf8, nint nameUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_suggest_project_key(nint pathUtf8, nint nameUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint openboard_create_project_with_key(nint pathUtf8, nint nameUtf8, nint keyUtf8);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static extern nint openboard_update_project_json(nint pathUtf8, nint jsonUtf8);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

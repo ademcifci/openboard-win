@@ -32,6 +32,13 @@ public class SettingsCatalogTests
     }
 
     [Fact]
+    public void Every_title_finds_its_own_entry()
+    {
+        foreach (var entry in SettingsCatalog.Entries)
+            Assert.Contains(entry.Key, SettingsCatalog.Search(entry.Title));
+    }
+
+    [Fact]
     public void Keys_are_unique() =>
         Assert.Equal(SettingsCatalog.Entries.Count, SettingsCatalog.Entries.Select(entry => entry.Key).Distinct().Count());
 }

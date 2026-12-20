@@ -1569,6 +1569,44 @@ try {
         if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
     }
 
+    Step "The command palette finds a setting and opens Settings filtered to it" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^k"
+        Start-Sleep -Milliseconds 400
+        Send "back up automatically"
+        if (-not (Find-Text "Back up automatically" 4000)) { throw "The palette did not list the setting." }
+        Start-Sleep -Milliseconds 600
+        Send "{ENTER}"
+        try {
+            $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 5000
+            if (-not $box) { throw "Settings did not open." }
+            $value = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($value -ne "Back up automatically") { throw "The search box holds '$value', not the setting's title." }
+            if (-not (Find-Text "1 setting found" 3000)) { throw "Settings was not filtered to one setting." }
+            Wait-ForFocusClass $null "Search settings" | Out-Null
+        } finally { Close-Settings }
+    }
+
+    Step "New project suggests a key while typing and creates the project with it" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^%o"
+        Start-Sleep -Milliseconds 600
+        Send "Garden Shed"
+        if (-not (Find-Text "Tasks show as GS-1" 5000)) { throw "The hint did not show the suggested key GS." }
+        $key = Find-ByNameAndType "Project key" ([Windows.Automation.ControlType]::Edit) 3000
+        if (-not $key) { throw "The Project key box was not found." }
+        $key.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("GDN")
+        if (-not (Find-Text "Tasks show as GDN-1" 3000)) { throw "The hint did not follow the typed key." }
+        $key.SetFocus()
+        Send "{ENTER}"
+        Start-Sleep -Milliseconds 1500
+        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq "GDN" })) { throw "No project with key GDN was created." }
+        Send "%1"  # back to the first project so later steps find their board
+        Start-Sleep -Milliseconds 800
+    }
+
     Step "Archived tasks: Delete for good asks first and removes the task for good" {
         Dismiss-Overlays
         Ensure-BoardOpen

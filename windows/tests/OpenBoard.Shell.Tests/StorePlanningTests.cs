@@ -33,6 +33,20 @@ public sealed class StorePlanningTests
     }
 
     [Fact]
+    public void SuggestProjectKey_and_CreateProject_with_key()
+    {
+        var store = TempStore(out var dir);
+        try
+        {
+            Assert.Equal("GS", StoreClient.SuggestProjectKey(store, "Garden Shed"));
+            Assert.Equal("GDN", StoreClient.CreateProject(store, "Garden Shed", "GDN").Single().Key);
+            Assert.Throws<InvalidOperationException>(() => StoreClient.CreateProject(store, "Other", "GDN"));
+            Assert.Equal("GS", StoreClient.CreateProject(store, "Garden Shed", "").Last().Key);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
     public void SetModuleArchived_round_trips_and_keeps_tasks()
     {
         var store = TempStore(out var dir);

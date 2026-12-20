@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 using Windows.System;
 
@@ -250,6 +251,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         var projectRows = new List<PaletteRow>();
         var taskRows = new List<PaletteRow>();
         var moduleRows = new List<PaletteRow>();
+        var settingRows = new List<PaletteRow>();
         foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask, _taskHeld))
         {
             if (query.Length == 0 || PaletteCommands.Matches(query, command))
@@ -260,6 +262,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
         if (query.Length > 0)
         {
+            foreach (var key in SettingsCatalog.Search(query).Take(5))
+            {
+                var entry = SettingsCatalog.Entries.First(item => item.Key == key);
+                settingRows.Add(new PaletteRow(entry.Title, "Setting", new PaletteSelection.Setting(key), "\uf00f"));
+            }
+
             (SearchSnapshot Snapshot, IReadOnlyList<ProjectSummary> Projects) result;
             try
             {
@@ -305,7 +313,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         }
 
         var rows = new List<PaletteRow>();
-        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions) })
+        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Settings", settingRows), ("Actions", actions) })
         {
             if (group.Count > 0)
             {
@@ -361,6 +369,7 @@ public abstract record PaletteSelection
     public sealed record Command(string Id) : PaletteSelection;
     public sealed record Search(string ProjectId, string? TaskId) : PaletteSelection;
     public sealed record Module(string ProjectId, string ModuleId) : PaletteSelection;
+    public sealed record Setting(string Key) : PaletteSelection;
 }
 
 public sealed record SearchHit(string Label, string Kind, string ProjectId, string? TaskId);

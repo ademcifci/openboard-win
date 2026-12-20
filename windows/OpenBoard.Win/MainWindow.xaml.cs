@@ -292,6 +292,7 @@ public sealed partial class MainWindow : Window
     {
         _spaceComposerOpen = false;
         NewProjectBox.Text = string.Empty;
+        NewProjectKeyBox.Text = string.Empty;
         if (ShellNav.ActiveProject is null)
         {
             NewSpaceRevealButton.Visibility = Visibility.Visible;

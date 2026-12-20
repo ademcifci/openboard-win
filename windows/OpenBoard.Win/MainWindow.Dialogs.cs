@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -127,6 +128,43 @@ public sealed partial class MainWindow
         }
     }
 
+    private string _suggestedKey = string.Empty;
+
+    private void OnNewProjectNameChanged(object sender, TextChangedEventArgs e) => _ = RefreshKeySuggestionAsync();
+
+    private void OnNewProjectKeyChanged(object sender, TextChangedEventArgs e) => UpdateKeyHint();
+
+    /// <summary>Asks the core for the key the name would get; a newer name makes an older answer stale.</summary>
+    private async Task RefreshKeySuggestionAsync()
+    {
+        var name = NewProjectBox.Text.Trim();
+        var suggestion = string.Empty;
+        if (name.Length > 0)
+        {
+            try
+            {
+                EnsureStorePath();
+                suggestion = await Task.Run(() => StoreClient.SuggestProjectKey(_storePath, name));
+            }
+            catch { }
+        }
+
+        if (NewProjectBox.Text.Trim() != name) return;
+        _suggestedKey = suggestion;
+        NewProjectKeyBox.PlaceholderText = suggestion.Length > 0 ? suggestion : "Key";
+        UpdateKeyHint();
+    }
+
+    private void UpdateKeyHint()
+    {
+        var key = NewProjectKeyBox.Text.Trim().Length > 0 ? NewProjectKeyBox.Text.Trim().ToUpperInvariant() : _suggestedKey;
+        var hint = key.Length > 0 && NewProjectBox.Text.Trim().Length > 0 ? $"Tasks show as {key}-1" : string.Empty;
+        NewProjectKeyHint.Text = hint;
+        NewProjectKeyHint.Visibility = hint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(NewProjectBox, hint);
+        AutomationProperties.SetHelpText(NewProjectKeyBox, hint);
+    }
+
     private async Task CreateProjectAsync()
     {
         var name = NewProjectBox.Text.Trim();
@@ -143,7 +181,8 @@ public sealed partial class MainWindow
         CreateProjectButton.IsEnabled = false;
         try
         {
-            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name))).ToList();
+            var key = NewProjectKeyBox.Text.Trim();
+            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name, key))).ToList();
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 _projects = createdList;
@@ -162,6 +201,11 @@ public sealed partial class MainWindow
                     RebuildSpaceDots();
                 }
             });
+        }
+        catch (Exception error)
+        {
+            ShowShellError("Could not create project", error.Message);
+            NewProjectKeyBox.Focus(FocusState.Programmatic);
         }
         finally
         {
@@ -292,6 +336,9 @@ public sealed partial class MainWindow
 
                 OpenProject(project, search.TaskId);
                 break;
+            case PaletteSelection.Setting setting:
+                await ShowSettingsAsync(SettingsCatalog.Entries.First(entry => entry.Key == setting.Key).Title);
+                break;
             case PaletteSelection.Module module:
                 var moduleProjects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
                 var moduleProject = moduleProjects.FirstOrDefault(item => item.Id == module.ProjectId);
@@ -396,7 +443,7 @@ public sealed partial class MainWindow
         }
     }
 
-    public async Task ShowSettingsAsync()
+    public async Task ShowSettingsAsync(string? query = null)
     {
         if (string.IsNullOrEmpty(_storePath))
         {
@@ -413,7 +460,8 @@ public sealed partial class MainWindow
         // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
         while (true)
         {
-            var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+            var dialog = new AppSettingsDialog(_storePath, query) { XamlRoot = Content.XamlRoot };
+            query = null; // only the first pass is filtered; coming back from Sync or Connectors shows everything
             await ShellDialogs.ShowAsync(dialog);
             if (dialog.ConnectorsRequested)
             {
