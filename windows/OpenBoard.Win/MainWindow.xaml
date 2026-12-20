@@ -19,7 +19,7 @@
             x:Name="AppTitleBar"
             Background="Transparent">
             <TitleBar.LeftHeader>
-            <StackPanel Orientation="Horizontal" Spacing="0">
+            <StackPanel x:Name="TitleLeftHeader" Orientation="Horizontal" Spacing="0">
             <Button
                 x:Name="ShowSidebarButton"
                 Width="36"
@@ -109,6 +109,26 @@
                         <MenuFlyoutItem Tag="shortcuts" Click="OnMenuShortcutsClick" Text="Keyboard shortcuts…" />
                     </MenuBarItem>
                 </MenuBar>
+                <Button
+                    x:Name="ConnectorAttentionButton"
+                    Width="36"
+                    Height="32"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnConnectorAttentionClick"
+                    Style="{StaticResource ObButtonChrome}">
+                    <Grid>
+                        <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe895;" FontSize="14" />
+                        <Ellipse
+                            Width="7"
+                            Height="7"
+                            Margin="0,-6,-10,0"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Fill="{ThemeResource SystemFillColorCautionBrush}" />
+                    </Grid>
+                </Button>
             </StackPanel>
             </TitleBar.LeftHeader>
         </TitleBar>

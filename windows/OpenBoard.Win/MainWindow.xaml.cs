@@ -53,8 +53,6 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         // Placement and clickable region follow the notice opening, closing and resizing, and the window resizing
         // (the title bar re-publishes its own regions then). Queued low so they run after the title bar has.
-        void QueueNoticePlacement() =>
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateNoticePlacement);
         ShellNotice.OpenChanged += (_, _) => QueueNoticePlacement();
         ShellNotice.SizeChanged += (_, _) => QueueNoticePlacement();
         RootGrid.SizeChanged += (_, _) => QueueNoticePlacement();

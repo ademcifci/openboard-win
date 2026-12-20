@@ -15,6 +15,14 @@ public static class ConnectorText
         return run.Status.Length == 0 ? $"Ran {when}" : $"{run.Status} · {when}";
     }
 
+    /// <summary>The title-bar button's name: why connectors need a look (questions included), or null when none do.</summary>
+    public static string? AttentionLabel(IReadOnlyList<ConnectorInfo> needing) => needing.Count switch
+    {
+        0 => null,
+        1 => $"{needing[0].Name} needs a look: {needing[0].Attention}",
+        var n => $"{n} connectors need a look",
+    };
+
     public static string ModeTitle(ConnectorInfo connector) => connector.Mode switch
     {
         "schedule" => connector.Every.Length == 0 ? "On a schedule"

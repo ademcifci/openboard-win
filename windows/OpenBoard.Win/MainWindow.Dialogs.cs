@@ -237,7 +237,7 @@ public sealed partial class MainWindow
         }
 
         var onBoard = ShellNav.ActiveProject is not null;
-        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null, Session.SelectedTask?.HeldByAgent == true) { XamlRoot = Content.XamlRoot };
+        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null, Session.SelectedTask?.HeldByAgent == true, _projects) { XamlRoot = Content.XamlRoot };
         await ShellDialogs.ShowAsync(dialog);
         // Enter confirms via Hide(), which returns None; only cancel leaves Selection unset.
         if (dialog.Selection is not { } selection)
@@ -358,6 +358,7 @@ public sealed partial class MainWindow
         {
             case "sidebar": ToggleSidebar(); break;
             case "shortcuts": await ShowShortcutsAsync(); break;
+            case "new-project": FocusNewProjectComposer(); break;
             case "new-module": OnMenuNewModuleClick(this, new RoutedEventArgs()); break;
             case "archive-project": OnMenuArchiveProjectClick(this, new RoutedEventArgs()); break;
             case "tab-overview": SwitchTab(ProjectPageTab.Overview); break;

@@ -118,6 +118,36 @@ function Close-Settings() {
     }
 }
 
+# A connector whose run fails, added, turned on and run once from Settings > Connectors so it needs attention. Returns its folder.
+function Add-BrokenConnector() {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory $folder | Out-Null
+    $manifest = '{"id":"broken","name":"Broken","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1}'
+    [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+    [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""error"": ""Boom happened""}`r`nexit /b 1`r`n")
+    & $script:cli --store $script:store connector add $folder --yes | Out-Null
+    & $script:cli --store $script:store connector enable broken | Out-Null
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    Invoke-ConfirmButton "Connectors"
+    if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
+    Invoke-ConfirmButton "Run Broken now"
+    if (-not (Find-TextContains "Boom happened" 10000)) { throw "The failed run did not show its error." }
+    Send "{ESC}"
+    Start-Sleep -Milliseconds 400
+    Close-Settings
+    return $folder
+}
+
+# Removes it again (only when still installed: a failing console exit leaves a terminal window over the app).
+function Remove-BrokenConnector([string] $folder) {
+    Close-Settings
+    if (& $script:cli --store $script:store connector list | ConvertFrom-Json | Where-Object { $_.id -eq "broken" }) {
+        & $script:cli --store $script:store connector remove broken --yes | Out-Null
+    }
+    if ($folder) { Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue }
+}
+
 $RelayName = "Relay server (leave empty for the default)"
 $LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
 
@@ -988,6 +1018,26 @@ try {
             } finally { Clear-AllFilters }
         }
 
+        Step "At 800x600 the Connectors button sits beside the menu, clear of the notice" {
+            Dismiss-Overlays
+            $folder = $null
+            try {
+                $folder = Add-BrokenConnector
+                $notice = Find-NameContains "A connector needs a look" 12000
+                if (-not $notice) { throw "No notice named the failing connector." }
+                $button = Find-NameContains "Broken needs a look" 5000
+                if (-not $button) { throw "No Connectors button in the title bar." }
+                $menu = (Find-ByNameAndType "View" ([Windows.Automation.ControlType]::MenuItem) 3000)
+                if (-not $menu) { throw "No View menu item." }
+                $win = $main.Current.BoundingRectangle
+                $b = $button.Current.BoundingRectangle; $m = $menu.Current.BoundingRectangle; $n = $notice.Current.BoundingRectangle
+                if ($b.Left -lt $m.Right - 1) { throw "The button ($([int]$b.Left)) overlaps the menu (right edge $([int]$m.Right))." }
+                if ($b.Right -gt $win.Right + 1) { throw "The button is outside the window." }
+                if ($n.Left -lt $b.Right - 1) { throw "The notice ($([int]$n.Left)) overlaps the button (right edge $([int]$b.Right))." }
+                if ($n.Right -gt $win.Right + 1) { throw "The notice is outside the window." }
+            } finally { Remove-BrokenConnector $folder; Dismiss-Overlays }
+        }
+
         Step "The Sync dialog fits at 800x600 and every control is on screen" {
             Dismiss-Overlays
             Open-SyncDialog
@@ -1029,7 +1079,7 @@ try {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000
                 if (-not $box) { throw "Settings did not open with a search box." }
                 $win = $main.Current.BoundingRectangle
-                foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
+                foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Copy MCP command", "Copy MCP command for WSL", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
                     $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $label))
                     if ($hits.Count -eq 0) { throw "No '$label' control." }
                     $control = $hits[-1] # a labelled control comes after its visible label
@@ -1233,30 +1283,46 @@ try {
         }
     }
 
-    Step "A connector whose run fails raises a notice that names it" {
-        $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory $folder | Out-Null
-        $manifest = '{"id":"broken","name":"Broken","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1}'
-        [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
-        [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {""error"": ""Boom happened""}`r`nexit /b 1`r`n")
+    Step "A connector whose run fails raises a notice and a Connectors button that names it; the button opens Connectors and clears when the connector runs cleanly" {
+        $folder = $null
         try {
+            $folder = Add-BrokenConnector
+            if (-not (Find-NameContains "A connector needs a look" 12000)) { throw "No notice named the failing connector." }
+            $button = Find-NameContains "Broken needs a look" 12000
+            if (-not $button) { throw "No Connectors button in the title bar named the failing connector." }
+            if ($button.Current.ControlType -ne [Windows.Automation.ControlType]::Button) { throw "'$($button.Current.Name)' is not a button." }
+            if (-not $button.Current.Name.EndsWith("Opens Connectors.")) { throw "The button's name does not say what it opens: $($button.Current.Name)" }
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The Connectors button did not open Connectors." }
+            # The command line runs in another process, so removing a connector never changes the hub generation the
+            # app polls; reinstall a run that works and run it from the open dialog instead.
+            [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`necho {}`r`nexit /b 0`r`n")
             & $cli --store $store connector add $folder --yes | Out-Null
-            & $cli --store $store connector enable broken | Out-Null
-            Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
-            Invoke-ConfirmButton "Connectors"
-            if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
             Invoke-ConfirmButton "Run Broken now"
-            if (-not (Find-TextContains "Boom happened" 10000)) { throw "The failed run did not show its error." }
+            Start-Sleep -Milliseconds 1500
             Send "{ESC}"
             Start-Sleep -Milliseconds 400
-            Close-Settings
-            if (-not (Find-NameContains "A connector needs a look" 12000)) { throw "No notice named the failing connector." }
-        } finally {
-            Close-Settings
-            & $cli --store $store connector remove broken --yes | Out-Null
-            Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
-        }
+            $end = [DateTime]::Now.AddSeconds(12)
+            while ((Find-NameContains "Broken needs a look" 500) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 400 }
+            if (Find-NameContains "Broken needs a look" 500) { throw "The Connectors button stayed after the connector ran cleanly." }
+        } finally { Remove-BrokenConnector $folder }
+    }
+
+    Step "Settings copies the MCP command for Windows and WSL" {
+        try {
+            Send "^,"
+            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            Send "mcp"
+            foreach ($case in @(@("Copy MCP command", '^claude mcp add openboard -- "(.+\\openboard\.exe)" mcp$'),
+                    @("Copy MCP command for WSL", '^claude mcp add openboard -- "?/mnt/[a-z]/.+/openboard\.exe"? mcp$'))) {
+                Set-Clipboard -Value "stale"
+                Invoke-ConfirmButton $case[0]
+                Start-Sleep -Milliseconds 500
+                $copied = (Get-Clipboard -Raw).Trim()
+                if ($copied -notmatch $case[1]) { throw "'$($case[0])' put '$copied' on the clipboard." }
+                if ($case[0] -eq "Copy MCP command" -and -not (Test-Path $Matches[1])) { throw "The copied path does not exist: $($Matches[1])" }
+            }
+        } finally { Close-Settings }
     }
 
     Step "Settings opens the Sync dialog and Turn on sync shows this PC's name" {
@@ -2328,6 +2394,26 @@ try {
             }
         }
 
+        Step "An empty command palette lists the projects and opens the one picked" {
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            $all = & $cli --store $store projects | ConvertFrom-Json  # PowerShell 5.1 hands an array over as one object: enumerate it
+            $projects = @(foreach ($p in $all) { if (-not $p.archived) { $p } })
+            if ($projects.Count -lt 2) { throw "The test store needs two projects." }
+            $dash = [string][char]0x2014
+            Send "^k"
+            try {
+                foreach ($p in $projects[0..1]) {
+                    if (-not (Find-Text "$($p.key) $dash $($p.name)" 4000)) { throw "The empty palette did not list '$($p.key) $dash $($p.name)'." }
+                }
+                if (-not (Find-Text "New project" 1000)) { throw "The empty palette has no New project command." }
+                if (Find-Text "Go to home" 500) { throw "The empty palette still lists every command." }
+                Send "{DOWN}{DOWN}{ENTER}"
+                Start-Sleep -Milliseconds 1000
+                $app.Refresh()
+                if ($app.MainWindowTitle -notmatch [regex]::Escape($projects[1].name)) { throw "Picking the second project did not open '$($projects[1].name)' (title '$($app.MainWindowTitle)')." }
+            } finally { Send "{ESC}"; Start-Sleep -Milliseconds 300; Send "%1"; Start-Sleep -Milliseconds 700 }
+        }
     }
 
     Step "Ctrl+N creates a new task from the keyboard" {
@@ -2365,7 +2451,7 @@ try {
         Start-Sleep -Milliseconds 700
         $showSidebar = Find-NameContains "Show sidebar" 1500
         if ($showSidebar) { $showSidebar.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 500 }
-        Invoke-Palette "new-project" "Create project"
+        Invoke-Palette "new-project" "New project"
         Start-Sleep -Milliseconds 600
         $composer = Find-NameContains "Create project" 5000
         if (-not $composer) { throw "Create project palette command did not open the composer." }

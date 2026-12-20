@@ -15,6 +15,7 @@ public sealed class CommandPaletteDialog : ContentDialog
     private readonly bool _onBoard;
     private readonly bool _hasTask;
     private readonly bool _taskHeld;
+    private readonly IReadOnlyList<ProjectSummary> _projects;
     private readonly TextBox _queryBox;
     private readonly ListView _results;
     private readonly TextBlock _status;
@@ -22,12 +23,13 @@ public sealed class CommandPaletteDialog : ContentDialog
 
     public PaletteSelection? Selection { get; private set; }
 
-    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false, bool taskHeld = false)
+    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false, bool taskHeld = false, IReadOnlyList<ProjectSummary>? projects = null)
     {
         _storePath = storePath;
         _onBoard = onBoard;
         _hasTask = hasTask;
         _taskHeld = taskHeld;
+        _projects = projects ?? [];
         Title = string.Empty;
         PrimaryButtonText = "Run";
         CloseButtonText = "Cancel";
@@ -254,13 +256,28 @@ public sealed class CommandPaletteDialog : ContentDialog
         var settingRows = new List<PaletteRow>();
         foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask, _taskHeld))
         {
-            if (query.Length == 0 || PaletteCommands.Matches(query, command))
+            // Empty query: the projects (below) plus the two ways to make something; everything else is a typed word away.
+            if (query.Length == 0 ? command.Id is "new-task" or "new-project" : PaletteCommands.Matches(query, command))
             {
                 actions.Add(new PaletteRow(command.Label, command.Hint, new PaletteSelection.Command(command.Id), command.Glyph, ShellShortcuts.Keys(command.Id)));
             }
         }
 
-        if (query.Length > 0)
+        if (query.Length == 0)
+        {
+            var number = 0;
+            foreach (var project in _projects)
+            {
+                number++;
+                projectRows.Add(new PaletteRow(
+                    $"{project.Key} — {project.Name}",
+                    "Project",
+                    new PaletteSelection.Search(project.Id, null),
+                    ProjectGlyph.TryGlyph(project.Icon) ?? "\ue8eb",
+                    number <= 9 ? $"Alt+{number}" : string.Empty));
+            }
+        }
+        else
         {
             foreach (var key in SettingsCatalog.Search(query).Take(5))
             {
@@ -440,7 +457,7 @@ internal static class PaletteCommands
             new("sample", "Load sample data", "Import", HomeOnly: true),
             new("import", "Import JSON…", "Data", HomeOnly: true),
             new("export", "Export JSON…", "Data", HomeOnly: true),
-            new("new-project", "Create project", "Home", HomeOnly: true),
+            new("new-project", "New project", "Home"),
         };
         if (onBoard)
         {

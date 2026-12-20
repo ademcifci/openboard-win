@@ -35,6 +35,14 @@ public sealed class ConnectorTextTests
             ConnectorText.Summary(new() { LastRun = Ended(TimeSpan.FromHours(1), "3 added") }, Now),
             ConnectorText.Summary(new() { LastRun = Ended(TimeSpan.FromSeconds(10)) }, Now)]);
 
+    [Fact]
+    public void Attention_label_names_one_or_counts_many()
+    {
+        Assert.Null(ConnectorText.AttentionLabel([]));
+        Assert.Equal("Broken needs a look: Needs Token.", ConnectorText.AttentionLabel([new() { Name = "Broken", Attention = "Needs Token." }]));
+        Assert.Equal("2 connectors need a look", ConnectorText.AttentionLabel([new() { Name = "A", Attention = "x" }, new() { Name = "B", Attention = "y" }]));
+    }
+
     [Theory]
     [InlineData("schedule", "", "On a schedule")]
     [InlineData("schedule", "5m", "Every 5m")]

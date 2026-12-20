@@ -130,6 +130,23 @@ public sealed class AppSettingsDialog : ContentDialog
             try { pathStatus.Text = CliPath.AddToUserPath(); }
             catch (Exception error) { pathStatus.Text = $"Could not change PATH: {error.Message}"; }
         };
+        var mcpStatus = DialogChrome.LiveHint();
+        Button McpButton(string label, Func<string, string> command)
+        {
+            var button = new Button { Content = label, IsEnabled = CliPath.CliPresent };
+            button.Click += (_, _) =>
+            {
+                var text = command(Path.Combine(CliPath.Folder, "openboard.exe"));
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(text);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                mcpStatus.Text = $"Copied: {text}";
+            };
+            return button;
+        }
+        var copyMcp = McpButton("Copy MCP command", OpenBoard.Shell.McpCommand.Windows);
+        var copyMcpWsl = McpButton("Copy MCP command for WSL", OpenBoard.Shell.McpCommand.Wsl);
+        if (!CliPath.CliPresent) mcpStatus.Text = "openboard.exe was not found next to the app. Run windows\\build.ps1 first.";
         SyncStatus syncStatus;
         try { syncStatus = OpenBoard.Core.StoreClient.SyncStatus(storePath); }
         catch { syncStatus = new(); } // a DLL without sync, or a store that will not open: show "Off"
@@ -214,7 +231,7 @@ public sealed class AppSettingsDialog : ContentDialog
                 Row("backups", backupNow, showBackups, lastBackup, backupStatus),
                 Row("import-export", DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON.")),
                 Heading("Command line"),
-                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus),
+                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus, copyMcp, copyMcpWsl, mcpStatus),
                 Heading("Sync"),
                 Row("sync", syncSummary, openSync),
                 Heading("Connectors"),
