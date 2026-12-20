@@ -52,6 +52,15 @@ public sealed partial class MainWindow
                 e.Handled = true;
                 CycleProject(-1);
                 break;
+            case ShellKeyAction.ReleaseTask:
+                // Only a held task: on any other the key stays unhandled.
+                if (CommandTarget() is { HeldByAgent: true } held)
+                {
+                    e.Handled = true;
+                    _ = ReleaseTaskAsync(held);
+                }
+
+                break;
             case ShellKeyAction.NextLane:
                 e.Handled = true;
                 NudgeSelectedTaskLaneFromKeyboard(1);

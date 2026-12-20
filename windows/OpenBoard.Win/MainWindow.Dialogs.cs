@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -127,6 +128,43 @@ public sealed partial class MainWindow
         }
     }
 
+    private string _suggestedKey = string.Empty;
+
+    private void OnNewProjectNameChanged(object sender, TextChangedEventArgs e) => _ = RefreshKeySuggestionAsync();
+
+    private void OnNewProjectKeyChanged(object sender, TextChangedEventArgs e) => UpdateKeyHint();
+
+    /// <summary>Asks the core for the key the name would get; a newer name makes an older answer stale.</summary>
+    private async Task RefreshKeySuggestionAsync()
+    {
+        var name = NewProjectBox.Text.Trim();
+        var suggestion = string.Empty;
+        if (name.Length > 0)
+        {
+            try
+            {
+                EnsureStorePath();
+                suggestion = await Task.Run(() => StoreClient.SuggestProjectKey(_storePath, name));
+            }
+            catch { }
+        }
+
+        if (NewProjectBox.Text.Trim() != name) return;
+        _suggestedKey = suggestion;
+        NewProjectKeyBox.PlaceholderText = suggestion.Length > 0 ? suggestion : "Key";
+        UpdateKeyHint();
+    }
+
+    private void UpdateKeyHint()
+    {
+        var key = NewProjectKeyBox.Text.Trim().Length > 0 ? NewProjectKeyBox.Text.Trim().ToUpperInvariant() : _suggestedKey;
+        var hint = key.Length > 0 && NewProjectBox.Text.Trim().Length > 0 ? $"Tasks show as {key}-1" : string.Empty;
+        NewProjectKeyHint.Text = hint;
+        NewProjectKeyHint.Visibility = hint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(NewProjectBox, hint);
+        AutomationProperties.SetHelpText(NewProjectKeyBox, hint);
+    }
+
     private async Task CreateProjectAsync()
     {
         var name = NewProjectBox.Text.Trim();
@@ -143,7 +181,8 @@ public sealed partial class MainWindow
         CreateProjectButton.IsEnabled = false;
         try
         {
-            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name))).ToList();
+            var key = NewProjectKeyBox.Text.Trim();
+            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name, key))).ToList();
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 _projects = createdList;
@@ -162,6 +201,11 @@ public sealed partial class MainWindow
                     RebuildSpaceDots();
                 }
             });
+        }
+        catch (Exception error)
+        {
+            ShowShellError("Could not create project", error.Message);
+            NewProjectKeyBox.Focus(FocusState.Programmatic);
         }
         finally
         {
@@ -193,7 +237,7 @@ public sealed partial class MainWindow
         }
 
         var onBoard = ShellNav.ActiveProject is not null;
-        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null) { XamlRoot = Content.XamlRoot };
+        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null, Session.SelectedTask?.HeldByAgent == true) { XamlRoot = Content.XamlRoot };
         await ShellDialogs.ShowAsync(dialog);
         // Enter confirms via Hide(), which returns None; only cancel leaves Selection unset.
         if (dialog.Selection is not { } selection)
@@ -292,6 +336,9 @@ public sealed partial class MainWindow
 
                 OpenProject(project, search.TaskId);
                 break;
+            case PaletteSelection.Setting setting:
+                await ShowSettingsAsync(SettingsCatalog.Entries.First(entry => entry.Key == setting.Key).Title);
+                break;
             case PaletteSelection.Module module:
                 var moduleProjects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
                 var moduleProject = moduleProjects.FirstOrDefault(item => item.Id == module.ProjectId);
@@ -323,6 +370,9 @@ public sealed partial class MainWindow
                 Session.SetBoardListView(id == "layout-list");
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
+            case "task-release":
+                if (Session.SelectedTask is { HeldByAgent: true } held) await ReleaseTaskAsync(held);
+                break;
             case "task-rename":
                 // The dialog is closing; focus the title once the panel has settled.
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () => FocusSelectedTaskTitle());
@@ -393,7 +443,7 @@ public sealed partial class MainWindow
         }
     }
 
-    public async Task ShowSettingsAsync()
+    public async Task ShowSettingsAsync(string? query = null)
     {
         if (string.IsNullOrEmpty(_storePath))
         {
@@ -410,7 +460,8 @@ public sealed partial class MainWindow
         // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
         while (true)
         {
-            var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
+            var dialog = new AppSettingsDialog(_storePath, query) { XamlRoot = Content.XamlRoot };
+            query = null; // only the first pass is filtered; coming back from Sync or Connectors shows everything
             await ShellDialogs.ShowAsync(dialog);
             if (dialog.ConnectorsRequested)
             {
@@ -581,11 +632,64 @@ public sealed partial class MainWindow
 
         EnsureStorePath();
         var projectId = ShellNav.ActiveProject.Id;
-        var dialog = new ArchivedTasksDialog(_storePath, projectId, ShellNav.ActiveProject.Key)
+        var key = ShellNav.ActiveProject.Key;
+        string? selectId = null;
+        string? status = null;
+        ArchivedTasksDialog dialog;
+        ContentDialogResult result;
+        // One modal at a time: the dialog closes to confirm a delete, then comes back.
+        while (true)
         {
-            XamlRoot = Content.XamlRoot,
-        };
-        if (await ShellDialogs.ShowAsync(dialog) == ContentDialogResult.Primary && dialog.RestoredTaskId is { } taskId)
+            dialog = new ArchivedTasksDialog(_storePath, projectId, key, selectId, status)
+            {
+                XamlRoot = Content.XamlRoot,
+            };
+            result = await ShellDialogs.ShowAsync(dialog);
+            if (result != ContentDialogResult.Secondary || dialog.DeleteTaskId is not { } deleteId)
+            {
+                break;
+            }
+
+            selectId = deleteId;
+            status = null;
+            try
+            {
+                var task = (await Task.Run(() => StoreClient.LoadArchivedTasks(_storePath, projectId)))
+                    .FirstOrDefault(t => t.Id == deleteId);
+                if (task is null)
+                {
+                    continue;
+                }
+
+                // Always asks, whatever "Confirm before deleting" says: an archived task is not on the board to undo from.
+                var confirm = DialogChrome.Confirm(
+                    "Delete task",
+                    $"Delete \"{task.Title}\" permanently? This cannot be undone.",
+                    "Delete",
+                    destructive: true);
+                confirm.XamlRoot = Content.XamlRoot;
+                if (await ShellDialogs.ShowAsync(confirm) != ContentDialogResult.Primary)
+                {
+                    continue;
+                }
+
+                var snapshot = await Task.Run(() => StoreClient.DeleteTask(_storePath, projectId, deleteId));
+                if (ShellNav.ActiveProject?.Id == projectId)
+                {
+                    Session.SetBoard(snapshot);
+                }
+
+                selectId = null;
+                status = $"Deleted {key}-{task.Number}.";
+            }
+            catch (Exception error)
+            {
+                ShowShellError("Could not delete work item", error.Message);
+                break;
+            }
+        }
+
+        if (result == ContentDialogResult.Primary && dialog.RestoredTaskId is { } taskId)
         {
             try
             {
@@ -838,6 +942,11 @@ public sealed partial class MainWindow
     private void OnMenuTaskPrevLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(-1);
 
     private void OnMenuTaskDoneClick(object sender, RoutedEventArgs e) => _ = MarkSelectedTaskDoneAsync();
+
+    private void OnMenuTaskReleaseClick(object sender, RoutedEventArgs e)
+    {
+        if (CommandTarget() is { HeldByAgent: true } held) _ = ReleaseTaskAsync(held);
+    }
 
     private void OnMenuTaskArchiveClick(object sender, RoutedEventArgs e) => _ = ArchiveSelectedTaskAsync();
 

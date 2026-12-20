@@ -84,4 +84,17 @@ public sealed class SyncTextTests
         Assert.Equal(
             $"Sync also replaces it on {who}: anything this PC has that the file does not is deleted there as well.",
             SyncText.ReplaceAlsoOnPeers(names));
+
+    [Theory]
+    [InlineData("", "", null)]
+    [InlineData("cli", "", "cli")]
+    [InlineData("", "applied", "synced")]
+    [InlineData("cli", "applied", "cli · synced")]
+    [InlineData("", "older", "not applied: a newer edit won")]
+    [InlineData("agent", "refused", "agent · refused")]
+    [InlineData("", "renumbered", "renumbered")]
+    [InlineData("cli", "mystery", "cli")]
+    [InlineData("", "mystery", null)]
+    public void HistorySource_joins_actor_and_outcome(string actor, string outcome, string? expected) =>
+        Assert.Equal(expected, SyncText.HistorySource(actor, outcome));
 }

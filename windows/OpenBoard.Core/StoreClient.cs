@@ -41,6 +41,33 @@ public static partial class StoreClient
         }
     }
 
+    /// <summary>Creates a project with this key; an empty key lets the core choose one from the name.</summary>
+    public static IReadOnlyList<ProjectSummary> CreateProject(string storePath, string name, string key)
+    {
+        NativeUtf8.Pin(name, out var nameHandle);
+        NativeUtf8.Pin(key, out var keyHandle);
+        try
+        {
+            return DeserializeList(Invoke(storePath, path =>
+                NativeMethods.openboard_create_project_with_key(
+                    path, nameHandle.AddrOfPinnedObject(), keyHandle.AddrOfPinnedObject())));
+        }
+        finally
+        {
+            nameHandle.Free();
+            keyHandle.Free();
+        }
+    }
+
+    /// <summary>The key a project with this name would get.</summary>
+    public static string SuggestProjectKey(string storePath, string name) =>
+        WithOne(name, nameUtf8 =>
+        {
+            var json = InvokeRead(storePath, path => NativeMethods.openboard_suggest_project_key(path, nameUtf8));
+            ThrowIfError(json);
+            return JsonSerializer.Deserialize(json, StoreJsonContext.Default.String) ?? string.Empty;
+        });
+
     public static IReadOnlyList<PinSummary> LoadPins(string storePath, string projectId) =>
         WithOne(projectId, projectIdUtf8 =>
             DeserializePinList(InvokeRead(storePath, path =>
@@ -601,6 +628,25 @@ public static partial class StoreClient
                         path,
                         projectIdUtf8,
                         idHandle.AddrOfPinnedObject()))));
+        }
+        finally
+        {
+            idHandle.Free();
+        }
+    }
+
+    public static ProjectContext SetModuleArchived(string storePath, string projectId, string moduleId, bool archived)
+    {
+        NativeUtf8.Pin(moduleId, out var idHandle);
+        try
+        {
+            return WithOne(projectId, projectIdUtf8 =>
+                DeserializeContext(Invoke(storePath, path =>
+                    NativeMethods.openboard_set_module_archived(
+                        path,
+                        projectIdUtf8,
+                        idHandle.AddrOfPinnedObject(),
+                        archived))));
         }
         finally
         {

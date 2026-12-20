@@ -152,10 +152,18 @@ public sealed partial class ModulesPage : Page
                     tasks.Count == 0 ? "No tasks yet" : $"{doneCount} of {tasks.Count} done",
                     module.Description,
                     pinnedModules.Contains(module.Id),
-                    tasks.Count == 0 ? 0 : (double)doneCount / tasks.Count);
+                    tasks.Count == 0 ? 0 : (double)doneCount / tasks.Count,
+                    module.Archived);
             })
             .ToList();
-        await UiThread.InvokeAsync(DispatcherQueue, () => ModuleList.ItemsSource = rows);
+        await UiThread.InvokeAsync(DispatcherQueue, () =>
+        {
+            ModuleList.ItemsSource = rows.Where(row => !row.Archived).ToList();
+            var archived = rows.Where(row => row.Archived).ToList();
+            ArchivedList.ItemsSource = archived;
+            ArchivedExpander.Header = $"Archived ({archived.Count})";
+            ArchivedExpander.Visibility = archived.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        });
     }
 
     private async void OnModulePinClick(object sender, RoutedEventArgs e)
@@ -192,6 +200,67 @@ public sealed partial class ModulesPage : Page
         catch (Exception error)
         {
             ModulesStatus.Text = error.Message;
+        }
+    }
+
+    private async void OnModuleArchiveClick(object sender, RoutedEventArgs e)
+    {
+        if (_args is null || sender is not FrameworkElement { Tag: string id })
+        {
+            return;
+        }
+
+        var module = _context?.Modules.FirstOrDefault(m => m.Id == id);
+        if (module is null)
+        {
+            return;
+        }
+
+        var archive = !module.Archived;
+        try
+        {
+            var context = await Task.Run(() =>
+                StoreClient.SetModuleArchived(_args.StorePath, _args.Project.Id, id, archive));
+            if (App.MainWindowInstance is MainWindow shell)
+            {
+                await shell.ReloadSidebarPinsAsync();
+            }
+
+            await ReloadAsync(context);
+            ModulesStatus.Text = archive ? $"Archived {module.Name}." : $"Restored {module.Name}.";
+            if (archive)
+            {
+                ArchivedExpander.Focus(FocusState.Programmatic);
+            }
+            else
+            {
+                ModuleList.UpdateLayout();
+                FocusModuleRow(id);
+            }
+        }
+        catch (Exception error)
+        {
+            ModulesStatus.Text = error.Message;
+        }
+    }
+
+    private void FocusModuleRow(string id)
+    {
+        var queue = new Queue<DependencyObject>();
+        queue.Enqueue(ModuleList);
+        while (queue.Count > 0)
+        {
+            var node = queue.Dequeue();
+            if (node is Button { Tag: string tag } button && tag == id)
+            {
+                button.Focus(FocusState.Programmatic);
+                return;
+            }
+
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+            {
+                queue.Enqueue(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
+            }
         }
     }
 

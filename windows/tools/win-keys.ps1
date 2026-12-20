@@ -1517,6 +1517,136 @@ try {
         if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
     }
 
+    Step "History shows who made a change: an edit by the CLI says cli" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $hist = Add-BoardTask "History actor via keys"
+        & $cli --store $store edit $hist.id --priority high | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Click-Card "History actor via keys"
+        Start-Sleep -Milliseconds 500
+        $tab = Find-ByNameAndType "History" ([Windows.Automation.ControlType]::Button) 4000
+        if (-not $tab) { throw "No History tab in the task panel." }
+        Invoke-ClickCardElement $tab  # a real click: UIA Toggle() flips IsChecked without raising the Click the tab switch listens to
+        Start-Sleep -Milliseconds 800
+        $sawActor = Find-Text "cli" 4000
+        # The tabs behave like radio buttons and the choice stays for every later task: switch back to Details.
+        $details = Find-ByNameAndType "Details" ([Windows.Automation.ControlType]::Button) 4000
+        if ($details) { Invoke-ClickCardElement $details }
+        Start-Sleep -Milliseconds 500
+        if (-not $sawActor) { throw "History did not show the actor 'cli' under the CLI edit." }
+        Dismiss-TaskPanel
+        Try-ClearUnsavedNotice
+        & $cli --store $store delete $hist.id --yes | Out-Null  # a card left behind crowds the lane for the Board keyboard steps
+    }
+
+    Step "The card menu releases a held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $held = Add-BoardTask "Release via menu"
+        & $cli --store $store claim $held.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Invoke-TaskActionsForCard "Release via menu"
+        Invoke-DesktopMenuItem "Release from agent"
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $held.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Card menu Release did not release the task." }
+    }
+
+    Step "The command palette can release a held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $heldPalette = Add-BoardTask "Release via palette"
+        & $cli --store $store claim $heldPalette.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Click-Card "Release via palette"
+        Start-Sleep -Milliseconds 400
+        Invoke-Palette "task-release" "Release task from agent"
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $heldPalette.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Palette Release did not release the task." }
+    }
+
+    Step "Ctrl+Alt+L releases the focused held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $heldKey = Add-BoardTask "Release via keys"
+        & $cli --store $store claim $heldKey.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Focus-KbCard "Release via keys" | Out-Null  # a click would leave focus in the panel's title box, where the chord is ignored
+        Send "^%l"
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
+    }
+
+    Step "The command palette finds a setting and opens Settings filtered to it" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^k"
+        Start-Sleep -Milliseconds 400
+        Send "back up automatically"
+        if (-not (Find-Text "Back up automatically" 4000)) { throw "The palette did not list the setting." }
+        Start-Sleep -Milliseconds 600
+        Send "{ENTER}"
+        try {
+            $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 5000
+            if (-not $box) { throw "Settings did not open." }
+            $value = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($value -ne "Back up automatically") { throw "The search box holds '$value', not the setting's title." }
+            if (-not (Find-TextContains " found" 3000)) { throw "Settings was not filtered by the search (no count shown)." }  # a title can match a second setting by keyword, so the count is not always 1
+            Wait-ForFocusClass $null "Search settings" | Out-Null
+        } finally { Close-Settings }
+    }
+
+    Step "New project suggests a key while typing and creates the project with it" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^%o"
+        Start-Sleep -Milliseconds 600
+        Send "Garden Shed"
+        if (-not (Find-Text "Tasks show as GS-1" 5000)) { throw "The hint did not show the suggested key GS." }
+        $key = Find-ByNameAndType "Project key" ([Windows.Automation.ControlType]::Edit) 3000
+        if (-not $key) { throw "The Project key box was not found." }
+        $key.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("GDN")
+        if (-not (Find-Text "Tasks show as GDN-1" 3000)) { throw "The hint did not follow the typed key." }
+        $key.SetFocus()
+        Send "{ENTER}"
+        Start-Sleep -Milliseconds 1500
+        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq "GDN" })) { throw "No project with key GDN was created." }
+        Send "%1"  # back to the first project so later steps find their board
+        Start-Sleep -Milliseconds 800
+    }
+
+    Step "Archived tasks: Delete for good asks first and removes the task for good" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $gone = Add-BoardTask "Delete for good via keys"
+        Click-Card "Delete for good via keys"
+        Start-Sleep -Milliseconds 400
+        Invoke-Palette "task-archive" "Archive task"
+        Start-Sleep -Milliseconds 1000
+        if (-not (Task-Archived $gone.id)) { throw "The task was not archived." }
+        Invoke-Palette "archived" $null
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not open." }
+        $row = Find-NameContains "Delete for good via keys" 4000
+        if (-not $row) { throw "The archived task is not listed." }
+        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Invoke-ConfirmButton "Delete for good..."
+        if (-not (Find-Text "Delete task" 4000)) { throw "Delete for good did not ask first." }
+        Invoke-ConfirmButton "Cancel"
+        & $cli --store $store show $gone.id *> $null
+        if ($LASTEXITCODE -ne 0) { throw "Cancelling the confirmation deleted the task." }
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not come back after Cancel." }
+        Invoke-ConfirmButton "Delete for good..."
+        if (-not (Find-Text "Delete task" 4000)) { throw "Delete for good did not ask a second time." }
+        Invoke-ConfirmButton "Delete"
+        Start-Sleep -Milliseconds 1000
+        # List, never a failing `show`: a console process that exits non-zero leaves a Windows Terminal window over the app.
+        $stillArchived = @((& $cli --store $store tasks $key --archived | ConvertFrom-Json) | Where-Object { $_.id -eq $gone.id }).Count
+        if ($stillArchived -ne 0) { throw "The task still exists after Delete for good." }
+        if (-not (Find-Text "Archived tasks" 4000)) { throw "The Archived tasks dialog did not reopen after the delete (D4)." }
+        Send "{ESC}"  # not the "Close" button: the window's own caption button has that name and closes the app
+        Start-Sleep -Milliseconds 500
+    }
+
     Step "The command palette can rename a task" {
         Ensure-BoardOpen
         $renamePalette = Add-BoardTask "Rename via palette"
@@ -2185,6 +2315,39 @@ try {
         Invoke-Palette "new-module" $newModuleLabel
         Start-Sleep -Milliseconds 800
         if (-not (Find-Text "Modules" 5000)) { throw "New module palette command did not open the Modules tab." }
+        Send "^2"
+        Ensure-BoardOpen
+    }
+
+    Step "Modules: Archive moves a module under Archived and off the sidebar, Unarchive brings it back" {
+        Ensure-BoardOpen
+        Invoke-Palette "new-module" $newModuleLabel
+        Start-Sleep -Milliseconds 800
+        Send "Archive Me{ENTER}"
+        if (-not (Find-Text "Archive Me" 5000)) { throw "The new module did not appear on the Modules page." }
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Archive"
+        if (-not (Find-Text "Archived Archive Me." 5000)) { throw "The status did not say the module was archived." }
+        if (-not (Find-Text "Archived (1)" 3000)) { throw "The Archived group did not appear with one module." }
+        $exact = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Archive Me")
+        $btn = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+        if (@(Find-AllSafe (New-Object Windows.Automation.AndCondition($exact, $btn))).Count -gt 0) { throw "The archived module is still a button in the sidebar." }
+        $group = Find-Text "Archived (1)" 3000
+        # the label is a child of the Expander header: walk up to the element that can expand
+        for ($up = 0; $group -and $up -lt 4; $up++) {
+            $p = $null
+            if ($group.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand(); break }
+            $group = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($group)
+        }
+        Start-Sleep -Milliseconds 500
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Unarchive"
+        if (-not (Find-Text "Restored Archive Me." 5000)) { throw "The status did not say the module was restored." }
+        if (Find-Text "Archived (1)" 1500) { throw "The Archived group stayed after Unarchive." }
+        Invoke-ConfirmButton "Actions for Archive Me"
+        Invoke-DesktopMenuItem "Delete$([char]0x2026)"
+        Invoke-ConfirmButton "Delete"
+        Start-Sleep -Milliseconds 800
         Send "^2"
         Ensure-BoardOpen
     }

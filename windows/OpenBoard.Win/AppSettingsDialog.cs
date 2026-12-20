@@ -29,7 +29,7 @@ public sealed class AppSettingsDialog : ContentDialog
     internal TextBox SearchBox => _searchBox;
     internal TextBlock SearchStatus => _searchStatus;
 
-    public AppSettingsDialog(string storePath)
+    public AppSettingsDialog(string storePath, string? query = null)
     {
         Title = "Settings";
         CloseButtonText = "Close";
@@ -251,7 +251,7 @@ public sealed class AppSettingsDialog : ContentDialog
                     "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
                     "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
                     "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
-                    "Ctrl+Shift+L  Add link to task\n" +
+                    "Ctrl+Shift+L  Add link to task · Ctrl+Alt+L  Release task from agent\n" +
                     "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
                     "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
                     "Board: Tab to enter · arrows move · Enter opens · Esc goes back")),
@@ -269,6 +269,11 @@ public sealed class AppSettingsDialog : ContentDialog
         var search = DialogChrome.EnsureLabeled(_searchBox);
         _searchBox.TabIndex = 0; // ContentDialog's initial-focus pass picks the first tab stop; otherwise it lands on the chrome's Close button
         Opened += (_, _) => _searchBox.Focus(FocusState.Programmatic); // as NewTaskDialog does
+        if (!string.IsNullOrEmpty(query))
+        {
+            _searchBox.Text = query;
+            ApplySearch(); // TextChanged does not fire before the dialog is loaded
+        }
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
         Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };

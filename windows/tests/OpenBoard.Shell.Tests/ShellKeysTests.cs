@@ -19,6 +19,20 @@ public sealed class ShellKeysTests
     public void Maps_each_chord(int vk, bool alt, ShellKeyAction expected) =>
         Assert.Equal(expected, Route(vk, alt: alt));
 
+    private const int L = 0x4C;
+
+    [Fact]
+    public void CtrlAltL_releases_the_task() => Assert.Equal(ShellKeyAction.ReleaseTask, Route(L, alt: true));
+
+    [Fact]
+    public void Release_needs_a_task_and_no_typing_dialog_or_AltGr()
+    {
+        Assert.Equal(ShellKeyAction.None, Route(L, alt: true, taskOnBoard: false));
+        Assert.Equal(ShellKeyAction.None, Route(L, alt: true, typing: true));
+        Assert.Equal(ShellKeyAction.None, Route(L, alt: true, dialogOpen: true));
+        Assert.Equal(ShellKeyAction.None, Route(L, alt: true, rightAlt: true));
+    }
+
     [Fact]
     public void AltGr_is_ignored() => Assert.Equal(ShellKeyAction.None, Route(Right, alt: true, rightAlt: true));
 

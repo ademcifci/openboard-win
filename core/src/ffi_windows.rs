@@ -294,6 +294,47 @@ pub unsafe extern "C" fn openboard_create_project(path: *const c_char, name: *co
     }))
 }
 
+/// The key a project with this name would get, as a JSON string.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_suggest_project_key(path: *const c_char, name: *const c_char) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        with_store2(path, name, |store, name| json_string(&store.suggest_project_key(name)?))
+    }))
+}
+
+/// Creates a project with the given key (empty lets the core choose one); returns the projects.
+///
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_create_project_with_key(
+    path: *const c_char,
+    name: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(path_text) = string_from_raw(path) else {
+            return pass_string(r#"{"error":"invalid path"}"#);
+        };
+        let (Ok(name), Ok(key)) = (string_from_raw(name), string_from_raw(key)) else {
+            return pass_string(r#"{"error":"invalid argument"}"#);
+        };
+        let store = match open_store(&path_text) {
+            Ok(store) => store,
+            Err(error) => return pass_string(&format!(r#"{{"error":"{}"}}"#, escape_json(&error.to_string()))),
+        };
+        let out = finish_result((|| {
+            store.create_project_from(crate::model::NewProject { key, ..crate::model::NewProject::named(name) })?;
+            json_string(&store.projects(false)?)
+        })());
+        drop(store);
+        out
+    }))
+}
+
 /// # Safety
 /// Pointers must be valid UTF-8.
 #[unsafe(no_mangle)]
@@ -1021,6 +1062,40 @@ pub unsafe extern "C" fn openboard_delete_module(
         };
         let out = finish_result((|| {
             store.delete_module(module_id)?;
+            let context =
+                ProjectContextJson { labels: store.labels(project_id.clone())?, modules: store.modules(project_id)? };
+            json_string(&context)
+        })());
+        drop(store);
+        out
+    }))
+}
+
+/// # Safety
+/// Pointers must be valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openboard_set_module_archived(
+    path: *const c_char,
+    project_id: *const c_char,
+    module_id: *const c_char,
+    archived: bool,
+) -> *mut c_char {
+    catch_store(AssertUnwindSafe(|| unsafe {
+        let Ok(path_text) = string_from_raw(path) else {
+            return pass_string(r#"{"error":"invalid path"}"#);
+        };
+        let Ok(project_id) = string_from_raw(project_id) else {
+            return pass_string(r#"{"error":"invalid project"}"#);
+        };
+        let Ok(module_id) = string_from_raw(module_id) else {
+            return pass_string(r#"{"error":"invalid module"}"#);
+        };
+        let store = match open_store(&path_text) {
+            Ok(store) => store,
+            Err(error) => return pass_string(&format!(r#"{{"error":"{}"}}"#, escape_json(&error.to_string()))),
+        };
+        let out = finish_result((|| {
+            store.set_module_archived(module_id, archived)?;
             let context =
                 ProjectContextJson { labels: store.labels(project_id.clone())?, modules: store.modules(project_id)? };
             json_string(&context)
@@ -2235,6 +2310,54 @@ mod tests {
             )
         });
         assert_eq!(board["blocked"], serde_json::json!({}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn module_archive_round_trips_through_the_c_interface() {
+        let (dir, path) = temp_store();
+        let c = |t: &str| CString::new(t).unwrap();
+        let name = c("Site");
+        unsafe { openboard_string_free(openboard_create_project(path.as_ptr(), name.as_ptr())) };
+        let projects = call_text(unsafe { openboard_projects_json(path.as_ptr()) });
+        let project_id = c(projects[0]["id"].as_str().unwrap());
+        let module = c("Release");
+        let none = CString::new("").unwrap();
+        let context = call_text(unsafe {
+            openboard_create_module(path.as_ptr(), project_id.as_ptr(), module.as_ptr(), none.as_ptr())
+        });
+        let module_id = c(context["modules"][0]["id"].as_str().unwrap());
+        assert_eq!(context["modules"][0]["archived"], false);
+        let context = call_text(unsafe {
+            openboard_set_module_archived(path.as_ptr(), project_id.as_ptr(), module_id.as_ptr(), true)
+        });
+        assert_eq!(context["modules"][0]["archived"], true);
+        let context = call_text(unsafe {
+            openboard_set_module_archived(path.as_ptr(), project_id.as_ptr(), module_id.as_ptr(), false)
+        });
+        assert_eq!(context["modules"][0]["archived"], false);
+        let missing = c("nope");
+        let error = call_text(unsafe {
+            openboard_set_module_archived(path.as_ptr(), project_id.as_ptr(), missing.as_ptr(), true)
+        });
+        assert!(error["error"].is_string());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn suggest_and_create_with_key_through_the_c_interface() {
+        let (dir, path) = temp_store();
+        let name = CString::new("Garden Shed").unwrap();
+        let suggested = call_text(unsafe { openboard_suggest_project_key(path.as_ptr(), name.as_ptr()) });
+        assert_eq!(suggested, "GS");
+        let projects = call_text(unsafe { openboard_create_project_with_key(path.as_ptr(), name.as_ptr(), CString::new("GDN").unwrap().as_ptr()) });
+        assert_eq!(projects[0]["key"], "GDN");
+        let taken = call_text(unsafe { openboard_create_project_with_key(path.as_ptr(), name.as_ptr(), CString::new("GDN").unwrap().as_ptr()) });
+        assert!(taken["error"].is_string());
+        let bad = call_text(unsafe { openboard_create_project_with_key(path.as_ptr(), name.as_ptr(), CString::new("9X").unwrap().as_ptr()) });
+        assert!(bad["error"].is_string());
+        let derived = call_text(unsafe { openboard_create_project_with_key(path.as_ptr(), name.as_ptr(), CString::new("").unwrap().as_ptr()) });
+        assert_eq!(derived.as_array().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

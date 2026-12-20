@@ -689,21 +689,9 @@ public sealed partial class TaskPanelPage : Page
 
     private async void OnReleaseClick(object sender, RoutedEventArgs e)
     {
-        var session = Shell?.Session;
-        if (session?.Project is not { } project || session.SelectedTask is not { } task)
+        if (Shell is { } shell && shell.Session.SelectedTask is { } task)
         {
-            return;
-        }
-
-        try
-        {
-            await Task.Run(() => StoreClient.ReleaseTask(project.StorePath, task.Id));
-            session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
-            SetSaveStatus($"Released from {task.Agent}.");
-        }
-        catch (Exception error)
-        {
-            SetSaveStatus(error.Message, error: true);
+            await shell.ReleaseTaskAsync(task);
         }
     }
 
@@ -865,6 +853,22 @@ public sealed partial class TaskPanelPage : Page
                         },
                     },
                 };
+                var source = SyncText.HistorySource(entry.Actor, entry.Outcome);
+                if (source is not null)
+                {
+                    ((StackPanel)card.Child).Children.Add(new TextBlock
+                    {
+                        Text = source,
+                        FontSize = 12,
+                        Foreground = entry.Outcome is "refused" or "older"
+                            ? (Brush)Application.Current.Resources["OpenBoardErrorBrush"]
+                            : muted,
+                        TextWrapping = TextWrapping.WrapWholeWords,
+                    });
+                }
+
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                    card, $"{HumanizeField(entry.Field)}, {detail}, {(source is null ? "" : source + ", ")}{when:g}");
                 if (entry.CanRestore)
                 {
                     var restore = new Button

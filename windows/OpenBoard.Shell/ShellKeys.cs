@@ -1,6 +1,6 @@
 namespace OpenBoard.Shell;
 
-public enum ShellKeyAction { None, NextProject, PreviousProject, NextLane, PreviousLane }
+public enum ShellKeyAction { None, NextProject, PreviousProject, NextLane, PreviousLane, ReleaseTask }
 
 /// <summary>Maps Ctrl-chorded keys the shell handles itself (no WinUI types, so it is unit-testable).</summary>
 public static class ShellKeys
@@ -10,7 +10,13 @@ public static class ShellKeys
         // rightAlt is AltGr, which arrives as Ctrl+RightAlt and must not trigger shortcuts.
         if (dialogOpen || typing || rightAlt || shift || !ctrl) return ShellKeyAction.None;
         if (alt)
-            return vk switch { 0x27 => ShellKeyAction.NextProject, 0x25 => ShellKeyAction.PreviousProject, _ => ShellKeyAction.None };
+            return vk switch
+            {
+                0x27 => ShellKeyAction.NextProject,
+                0x25 => ShellKeyAction.PreviousProject,
+                0x4C when taskOnBoard => ShellKeyAction.ReleaseTask,
+                _ => ShellKeyAction.None,
+            };
         if (!taskOnBoard) return ShellKeyAction.None;
         return vk switch { 0xDD => ShellKeyAction.NextLane, 0xDB => ShellKeyAction.PreviousLane, _ => ShellKeyAction.None };
     }

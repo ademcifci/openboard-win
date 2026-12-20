@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 using Windows.System;
 
@@ -13,6 +14,7 @@ public sealed class CommandPaletteDialog : ContentDialog
     private readonly string _storePath;
     private readonly bool _onBoard;
     private readonly bool _hasTask;
+    private readonly bool _taskHeld;
     private readonly TextBox _queryBox;
     private readonly ListView _results;
     private readonly TextBlock _status;
@@ -20,11 +22,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
     public PaletteSelection? Selection { get; private set; }
 
-    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false)
+    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false, bool taskHeld = false)
     {
         _storePath = storePath;
         _onBoard = onBoard;
         _hasTask = hasTask;
+        _taskHeld = taskHeld;
         Title = string.Empty;
         PrimaryButtonText = "Run";
         CloseButtonText = "Cancel";
@@ -248,7 +251,8 @@ public sealed class CommandPaletteDialog : ContentDialog
         var projectRows = new List<PaletteRow>();
         var taskRows = new List<PaletteRow>();
         var moduleRows = new List<PaletteRow>();
-        foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask))
+        var settingRows = new List<PaletteRow>();
+        foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask, _taskHeld))
         {
             if (query.Length == 0 || PaletteCommands.Matches(query, command))
             {
@@ -258,6 +262,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
         if (query.Length > 0)
         {
+            foreach (var key in SettingsCatalog.Search(query).Take(5))
+            {
+                var entry = SettingsCatalog.Entries.First(item => item.Key == key);
+                settingRows.Add(new PaletteRow(entry.Title, "Setting", new PaletteSelection.Setting(key), "\uf00f"));
+            }
+
             (SearchSnapshot Snapshot, IReadOnlyList<ProjectSummary> Projects) result;
             try
             {
@@ -298,12 +308,12 @@ public sealed class CommandPaletteDialog : ContentDialog
             foreach (var module in snapshot.Modules)
             {
                 var key = keys.GetValueOrDefault(module.ProjectId, "???");
-                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\ueadb"));
+                moduleRows.Add(new PaletteRow($"{module.Name}  ·  {key}", module.Archived ? "Archived module" : "Module", new PaletteSelection.Module(module.ProjectId, module.Id), "\ueadb"));
             }
         }
 
         var rows = new List<PaletteRow>();
-        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions) })
+        foreach (var (name, group) in new[] { ("Projects", projectRows), ("Work items", taskRows), ("Modules", moduleRows), ("Actions", actions), ("Settings", settingRows) })
         {
             if (group.Count > 0)
             {
@@ -359,6 +369,7 @@ public abstract record PaletteSelection
     public sealed record Command(string Id) : PaletteSelection;
     public sealed record Search(string ProjectId, string? TaskId) : PaletteSelection;
     public sealed record Module(string ProjectId, string ModuleId) : PaletteSelection;
+    public sealed record Setting(string Key) : PaletteSelection;
 }
 
 public sealed record SearchHit(string Label, string Kind, string ProjectId, string? TaskId);
@@ -393,6 +404,7 @@ internal static class PaletteCommands
             "layout-kanban" => "\ue235",
             "layout-list" => "\ueb7a",
             "task-done" => "\ue460",
+            "task-release" => "\ue72b",
             "task-rename" => "\uef5d",
             "task-pin" => "\uee75",
             "task-add-link" => "\ueb68",
@@ -406,7 +418,7 @@ internal static class PaletteCommands
     }
 
     /// <summary>Commands for the current page; task commands show only while a task is selected.</summary>
-    internal static IReadOnlyList<Entry> ForContext(bool onBoard, bool hasTask = false)
+    internal static IReadOnlyList<Entry> ForContext(bool onBoard, bool hasTask = false, bool taskHeld = false)
     {
         var list = new List<Entry>
         {
@@ -446,6 +458,7 @@ internal static class PaletteCommands
         if (onBoard && hasTask)
         {
             list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true, Shortcut: "Ctrl+Enter"));
+            if (taskHeld) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true, Shortcut: "Ctrl+Alt+L"));
             list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true, Shortcut: "F2"));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
             list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true, Shortcut: "Ctrl+Shift+L"));

@@ -52,10 +52,11 @@ app's idle CPU and memory haven't been measured yet.
   archive, delete.
 - **Task panel** beside the board with Details and **History**: every change to a work item, one
   entry per change, what it was and what it became, with the time. **Restore this value** on an
-  entry brings an earlier value back as a new edit. The panel also shows when the item was created and
-  completed.
+  entry brings an earlier value back as a new edit. Each entry also says who made the change (for
+  example `cli`) and, for a change that arrived by sync, whether it was applied or refused. The panel
+  also shows when the item was created and completed.
 - **Agents on a work item**: a "Held: name" chip on cards and rows while an agent has it, and a
-  **Release** button in the panel to hand it back.
+  **Release** hands it back: from the panel, the card menu, the Task menu, Ctrl+K or Ctrl+Alt+L.
 - **Git commits**: link a work item to a commit of the project's repository (set the folder in Project
   settings, kept on this PC only), see its details and open it on GitHub. Needs Git installed.
 - **Links to other tools**: items a connector tied to a work item (for example a GitHub issue) show
@@ -76,7 +77,7 @@ app's idle CPU and memory haven't been measured yet.
 - **Home** (Ctrl+0): what's overdue, due this week, and in progress across every project.
 - **Ctrl+K** searches every project (titles, ids, notes, labels, modules; words in any order, any
   language) and runs commands: new work item, mark done, rename, pin, archive, move to a lane, go to
-  a tab, switch the layout, and more.
+  a tab, switch the layout, and more. Type the name of a setting to jump straight to it in Settings.
 - **Notes** are Markdown with a toolbar and a Preview. Enter continues a list, checklist boxes can be
   clicked in the preview, and fenced code has a copy button.
 - **Window**: Ctrl+\ hides the sidebar, the page sits in a frame (Ctrl+Alt+F), and the app follows

@@ -62,6 +62,21 @@ public static class SyncText
               "Allow an app through firewall, and allow OpenBoard for the network type this PC uses (Private or Public)."
             : message;
 
+    /// <summary>"actor · outcome" for a History entry (the Mac app's wording); null when there is neither.</summary>
+    public static string? HistorySource(string actor, string outcome)
+    {
+        var what = outcome switch
+        {
+            "applied" => "synced",
+            "older" => "not applied: a newer edit won",
+            "refused" => "refused",
+            "renumbered" => "renumbered",
+            _ => string.Empty,
+        };
+        var parts = new[] { actor, what }.Where(p => p.Length > 0).ToArray();
+        return parts.Length == 0 ? null : string.Join(" · ", parts);
+    }
+
     private static string Ago(int n, string unit) => $"{Count(n, unit)} ago";
 
     private static string Count(int n, string unit) => n == 1 ? $"1 {unit}" : $"{n} {unit}s";
