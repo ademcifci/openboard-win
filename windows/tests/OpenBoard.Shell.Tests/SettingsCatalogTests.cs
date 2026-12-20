@@ -18,6 +18,13 @@ public class SettingsCatalogTests
     public void Shortcut_keys_are_searchable() => Assert.Equal(["shortcuts"], SettingsCatalog.Search("ctrl+k"));
 
     [Fact]
+    public void Every_table_key_finds_the_shortcuts_row()
+    {
+        foreach (var shortcut in ShellShortcuts.All)
+            Assert.Contains("shortcuts", SettingsCatalog.Search(shortcut.Keys));
+    }
+
+    [Fact]
     public void Startup_keyword_finds_launch_rows() =>
         Assert.Equal(["start-with-windows", "launch-page"], SettingsCatalog.Search("start"));
 

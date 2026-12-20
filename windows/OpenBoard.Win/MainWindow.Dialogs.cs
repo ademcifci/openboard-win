@@ -357,6 +357,7 @@ public sealed partial class MainWindow
         switch (id)
         {
             case "sidebar": ToggleSidebar(); break;
+            case "shortcuts": await ShowShortcutsAsync(); break;
             case "new-module": OnMenuNewModuleClick(this, new RoutedEventArgs()); break;
             case "archive-project": OnMenuArchiveProjectClick(this, new RoutedEventArgs()); break;
             case "tab-overview": SwitchTab(ProjectPageTab.Overview); break;
@@ -888,6 +889,20 @@ public sealed partial class MainWindow
     }
 
     private async void OnMenuSearchClick(object sender, RoutedEventArgs e) => await ShowPaletteAsync();
+
+    private async void OnMenuShortcutsClick(object sender, RoutedEventArgs e) => await ShowShortcutsAsync();
+
+    internal async Task ShowShortcutsAsync() =>
+        await ShellDialogs.ShowAsync(new KeyboardShortcutsDialog { XamlRoot = Content.XamlRoot });
+
+    /// <summary>Menu shortcut text comes from <see cref="ShellShortcuts"/> via each item's Tag (the command id).</summary>
+    private void ApplyMenuShortcutText()
+    {
+        foreach (var bar in ShellMenuBar.Items)
+            foreach (var item in bar.Items)
+                if (item is MenuFlyoutItem { Tag: string id } menuItem)
+                    menuItem.KeyboardAcceleratorTextOverride = ShellShortcuts.Keys(id);
+    }
 
     private void OnMenuHomeClick(object sender, RoutedEventArgs e) => ShowHome();
 

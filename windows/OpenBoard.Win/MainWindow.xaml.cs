@@ -214,6 +214,12 @@ public sealed partial class MainWindow : Window
         {
             if (!IsTyping() && !ShellDialogs.IsDialogOpen && TryGetBoardPage(out var page)) page.ToggleDoneLane();
         });
+        // shortcut: Ctrl+/ is VK_OEM_2 (the "#" key on a German layout); the View menu and palette reach the dialog too.
+        AddShellAccelerator((VirtualKey)0xBF, VirtualKeyModifiers.Control, () =>
+        {
+            if (!ShellDialogs.IsDialogOpen) _ = ShowShortcutsAsync();
+        });
+        ApplyMenuShortcutText();
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
         // handledEventsToo: the project list may mark the press handled.
         SidebarHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnSidebarPointerPressed), true);

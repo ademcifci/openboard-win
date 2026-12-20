@@ -242,19 +242,10 @@ public sealed class AppSettingsDialog : ContentDialog
                 Heading("Safety"),
                 Row("confirm-deletes", DialogChrome.EnsureLabeled(confirmDeletes)),
                 Heading("Shortcuts"),
-                Row("shortcuts", DialogChrome.Mono(
-                    "Ctrl+K  Search · Ctrl+Shift+P  Projects · Ctrl+0  Home\n" +
-                    "Ctrl+1–4  Tabs · Alt+1–9  Jump to project\n" +
-                    "Ctrl+N  New task · Ctrl+Alt+O  New project\n" +
-                    "Ctrl+Shift+I/E  Import / Export · F11  Full screen\n" +
-                    "Ctrl+Alt+←/→  Previous / next project\n" +
-                    "Ctrl+Alt+F  Toggle page frame · Ctrl+\\  Sidebar\n" +
-                    "Ctrl+J / Ctrl+Shift+J  Next / previous task on board\n" +
-                    "Ctrl+[ / Ctrl+]  Move task to previous / next lane\n" +
-                    "Ctrl+Shift+L  Add link to task · Ctrl+Alt+L  Release task from agent\n" +
-                    "Ctrl+S  Save task · Ctrl+Enter  Mark done · Ctrl+O  Open task editor\n" +
-                    "F2  Rename task · Delete  Delete task · Ctrl+,  Settings\n" +
-                    "Board: Tab to enter · arrows move · Enter opens · Esc goes back")),
+                Row("shortcuts",
+                    DialogChrome.Mono(string.Join("\n\n", ShellShortcuts.All.GroupBy(s => s.Group).Select(g =>
+                        g.Key + "\n" + string.Join("\n", g.Select(s => $"{s.Keys}  {s.Action}"))))),
+                    DialogChrome.Hint("Ctrl+/ shows this list anywhere.")),
                 Row("board-display", DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display.")),
             },
         };

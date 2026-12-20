@@ -256,7 +256,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         {
             if (query.Length == 0 || PaletteCommands.Matches(query, command))
             {
-                actions.Add(new PaletteRow(command.Label, command.Hint, new PaletteSelection.Command(command.Id), command.Glyph, command.Shortcut));
+                actions.Add(new PaletteRow(command.Label, command.Hint, new PaletteSelection.Command(command.Id), command.Glyph, ShellShortcuts.Keys(command.Id)));
             }
         }
 
@@ -376,7 +376,7 @@ public sealed record SearchHit(string Label, string Kind, string ProjectId, stri
 
 internal static class PaletteCommands
 {
-    internal sealed record Entry(string Id, string Label, string Hint, bool BoardOnly = false, bool HomeOnly = false, string Shortcut = "")
+    internal sealed record Entry(string Id, string Label, string Hint, bool BoardOnly = false, bool HomeOnly = false)
     {
         public string Glyph => Id switch
         {
@@ -410,6 +410,7 @@ internal static class PaletteCommands
             "task-add-link" => "\ueb68",
             "task-archive" => "\ue085",
             "task-delete" => "\ue66d",
+            "shortcuts" => "\ue765",
             "task-next-lane" => "\ue141",
             "task-prev-lane" => "\ue115",
             _ when Id.StartsWith("tab-", StringComparison.Ordinal) => "\uea32",
@@ -424,25 +425,26 @@ internal static class PaletteCommands
         {
             new("projects", "Go to home", "Navigation"),
             new("project-picker", "All projects…", "Navigation"),
-            new("manage-projects", "Manage projects…", "Navigation", HomeOnly: true, Shortcut: "Ctrl+Alt+P"),
-            new("settings", "Settings…", "App", Shortcut: "Ctrl+,"),
+            new("manage-projects", "Manage projects…", "Navigation", HomeOnly: true),
+            new("settings", "Settings…", "App"),
+            new("shortcuts", "Keyboard shortcuts…", "App"),
             new("connectors", "Show connectors…", "App"),
             new("run-connectors", "Run all connectors", "App"),
             new("frame", "Toggle page frame", "Appearance"),
-            new("sidebar", "Hide or show sidebar", "View", Shortcut: "Ctrl+\\"),
+            new("sidebar", "Hide or show sidebar", "View"),
             new("theme", "Edit theme…", "Appearance", BoardOnly: true),
             new("project-settings", "Project settings…", "Project", BoardOnly: true),
             new("change-icon", "Change project icon…", "Project", BoardOnly: true),
             new("rename-project", "Rename project…", "Project", BoardOnly: true),
             new("export-project", "Export project…", "Project", BoardOnly: true),
             new("sample", "Load sample data", "Import", HomeOnly: true),
-            new("import", "Import JSON…", "Data", HomeOnly: true, Shortcut: "Ctrl+Shift+I"),
-            new("export", "Export JSON…", "Data", HomeOnly: true, Shortcut: "Ctrl+Shift+E"),
-            new("new-project", "Create project", "Home", HomeOnly: true, Shortcut: "Ctrl+Alt+O"),
+            new("import", "Import JSON…", "Data", HomeOnly: true),
+            new("export", "Export JSON…", "Data", HomeOnly: true),
+            new("new-project", "Create project", "Home", HomeOnly: true),
         };
         if (onBoard)
         {
-            list.Add(new("new-task", "New task", "Board", BoardOnly: true, Shortcut: "Ctrl+N"));
+            list.Add(new("new-task", "New task", "Board", BoardOnly: true));
             list.Add(new("archived", "Archived tasks…", "Board", BoardOnly: true));
             list.Add(new("refresh-board", "Refresh board", "Board", BoardOnly: true));
             list.Add(new("new-module", "New module…", "Project", BoardOnly: true));
@@ -457,15 +459,15 @@ internal static class PaletteCommands
 
         if (onBoard && hasTask)
         {
-            list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true, Shortcut: "Ctrl+Enter"));
-            if (taskHeld) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true, Shortcut: "Ctrl+Alt+L"));
-            list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true, Shortcut: "F2"));
+            list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true));
+            if (taskHeld) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true));
+            list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
-            list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true, Shortcut: "Ctrl+Shift+L"));
-            list.Add(new("task-next-lane", "Move task to next lane", "Task", BoardOnly: true, Shortcut: "Ctrl+]"));
-            list.Add(new("task-prev-lane", "Move task to previous lane", "Task", BoardOnly: true, Shortcut: "Ctrl+["));
+            list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true));
+            list.Add(new("task-next-lane", "Move task to next lane", "Task", BoardOnly: true));
+            list.Add(new("task-prev-lane", "Move task to previous lane", "Task", BoardOnly: true));
             list.Add(new("task-archive", "Archive task", "Task", BoardOnly: true));
-            list.Add(new("task-delete", "Delete task…", "Task", BoardOnly: true, Shortcut: "Del"));
+            list.Add(new("task-delete", "Delete task…", "Task", BoardOnly: true));
         }
 
         return list.Where(entry => onBoard ? !entry.HomeOnly : !entry.BoardOnly).ToList();

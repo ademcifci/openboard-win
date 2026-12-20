@@ -29,10 +29,9 @@ public static class SettingsCatalog
         new("confirm-deletes", "Confirm before deleting", "Safety", ["delete", "tasks", "warning", "ask", "prompt"]),
         new("shortcuts", "Keyboard shortcuts", "Shortcuts",
         [
-            "keys", "hotkeys", "ctrl+k", "search", "ctrl+shift+p", "projects", "ctrl+0", "home", "ctrl+1", "tabs", "alt+1", "jump",
-            "ctrl+n", "new", "task", "ctrl+alt+o", "ctrl+shift+i", "ctrl+shift+e", "export", "f11", "full", "screen", "fullscreen",
-            "ctrl+alt+f", "ctrl+\\", "ctrl+j", "ctrl+shift+j", "ctrl+[", "ctrl+]", "lane", "ctrl+shift+l", "link", "ctrl+alt+l", "release", "ctrl+s", "save",
-            "ctrl+enter", "done", "ctrl+o", "f2", "rename", "delete", "ctrl+,", "arrows", "enter", "esc",
+            "keys", "hotkeys", "search", "projects", "home", "tabs", "jump", "new", "task", "export", "full", "screen", "fullscreen",
+            "lane", "link", "release", "save", "done", "rename", "delete", "arrows", "enter", "esc",
+            .. ShellShortcuts.All.Select(s => s.Keys),
         ]),
         new("board-display", "Board display", "Shortcuts", ["column", "columns", "done", "window", "card", "fields", "tab"]),
     ];

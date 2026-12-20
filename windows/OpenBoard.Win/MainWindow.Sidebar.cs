@@ -25,7 +25,8 @@ public sealed partial class MainWindow
         foreach (var project in _projects.Take(9))
         {
             var copy = project;
-            var item = new MenuFlyoutItem { Text = copy.Name };
+            // shortcut: Alt+n jumps are registered by hand further down; this only shows the text.
+            var item = new MenuFlyoutItem { Text = copy.Name, KeyboardAcceleratorTextOverride = $"Alt+{index + 1}" };
             if (ProjectGlyph.TryGlyph(copy.Icon) is { } glyph)
             {
                 item.Icon = new FontIcon { Glyph = glyph, FontSize = 14, FontFamily = ProjectGlyph.FontFamilyResource };

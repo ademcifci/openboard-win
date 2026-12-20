@@ -1044,6 +1044,26 @@ try {
             } finally { Close-Settings }
         }
 
+        Step "The Keyboard shortcuts dialog fits at 800x600 and Tab reaches every group" {
+            Dismiss-Overlays
+            Send "^/"
+            try {
+                if (-not (Find-Text "Search, Ctrl+K" 4000)) { throw "Keyboard shortcuts did not open." }
+                $win = $main.Current.BoundingRectangle
+                $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
+                if ($close.Bottom -gt $win.Bottom + 1 -or $close.Right -gt $win.Right + 1) { throw "The dialog's Close button is outside the window." }
+                # The first row of each group; Tab must land on every group's list in turn.
+                $wanted = "Search, Ctrl+K", "All projects, Ctrl+Shift+P", "New project, Ctrl+Alt+O", "New work item, Ctrl+N", "Next work item, Ctrl+J", "Bold, Ctrl+B"
+                $reached = @((Get-FocusedInfo).Name)
+                for ($i = 0; $i -lt 8; $i++) { Send "{TAB}"; $reached += (Get-FocusedInfo).Name }
+                foreach ($name in $wanted) {
+                    if ($reached -notcontains $name) { throw "Tab never reached '$name'. Focus went through: $($reached -join ' | ')" }
+                    $r = (Find-Text $name 2000).Current.BoundingRectangle
+                    if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$name' is outside the window horizontally." }
+                }
+            } finally { Send "{ESC}" }
+        }
+
         if ($app.HasExited) { $failures += "app exited during the run" }
         if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
@@ -1065,6 +1085,22 @@ try {
         Send "^,"
         Send "{ESC}"
         if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+    }
+
+    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
+        Dismiss-Overlays
+        $row = "Search, Ctrl+K"  # a row only the dialog has; the title alone also matches the palette and menu entries
+        $opens = @(
+            @("Ctrl+/", { Send "^/" }),
+            @("the palette", { Invoke-Palette "shortcuts" $null }),
+            @("the View menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" }))
+        foreach ($open in $opens) {
+            & $open[1]
+            if (-not (Find-Text "Keyboard shortcuts" 4000) -or -not (Find-Text $row 4000)) { throw "Keyboard shortcuts did not open from $($open[0])." }
+            Send "{ESC}"  # never Invoke-ConfirmButton "Close": by name it finds the window's caption button and closes the app
+            Start-Sleep -Milliseconds 600
+            if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
+        }
     }
 
     Step "Settings search narrows the list, counts the matches, and Esc clears before it closes" {
