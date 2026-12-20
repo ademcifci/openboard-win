@@ -193,7 +193,7 @@ public sealed partial class MainWindow
         }
 
         var onBoard = ShellNav.ActiveProject is not null;
-        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null) { XamlRoot = Content.XamlRoot };
+        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null, Session.SelectedTask?.HeldByAgent == true) { XamlRoot = Content.XamlRoot };
         await ShellDialogs.ShowAsync(dialog);
         // Enter confirms via Hide(), which returns None; only cancel leaves Selection unset.
         if (dialog.Selection is not { } selection)
@@ -323,6 +323,9 @@ public sealed partial class MainWindow
                 Session.SetBoardListView(id == "layout-list");
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
+            case "task-release":
+                if (Session.SelectedTask is { HeldByAgent: true } held) await ReleaseTaskAsync(held);
+                break;
             case "task-rename":
                 // The dialog is closing; focus the title once the panel has settled.
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () => FocusSelectedTaskTitle());
@@ -891,6 +894,11 @@ public sealed partial class MainWindow
     private void OnMenuTaskPrevLaneClick(object sender, RoutedEventArgs e) => _ = NudgeSelectedTaskLaneAsync(-1);
 
     private void OnMenuTaskDoneClick(object sender, RoutedEventArgs e) => _ = MarkSelectedTaskDoneAsync();
+
+    private void OnMenuTaskReleaseClick(object sender, RoutedEventArgs e)
+    {
+        if (CommandTarget() is { HeldByAgent: true } held) _ = ReleaseTaskAsync(held);
+    }
 
     private void OnMenuTaskArchiveClick(object sender, RoutedEventArgs e) => _ = ArchiveSelectedTaskAsync();
 

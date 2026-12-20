@@ -67,6 +67,11 @@ public sealed partial class BoardPage
         };
         var done = new MenuFlyoutItem { Text = "Mark done" };
         done.Click += async (_, _) => await MarkTaskDoneAsync(task);
+        var release = new MenuFlyoutItem { Text = "Release from agent" };
+        release.Click += async (_, _) =>
+        {
+            if (Shell is { } shell) await shell.ReleaseTaskAsync(task);
+        };
         var archive = new MenuFlyoutItem { Text = "Archive" };
         archive.Click += async (_, _) => await ArchiveTaskAsync(task);
         var copyId = new MenuFlyoutItem { Text = "Copy ID" };
@@ -108,6 +113,7 @@ public sealed partial class BoardPage
         flyout.Items.Add(rename);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(done);
+        if (task.HeldByAgent) flyout.Items.Add(release);
         flyout.Items.Add(PickerSubItem("Status", task, () => (_board?.Lanes ?? [])
             .Select(lane => (lane.Name, lane.Id == task.LaneId, (Func<string, Task<BoardSnapshot>>)(_ =>
                 Task.FromResult(StoreClient.MoveTask(_args!.StorePath, task.Id, lane.Id, 0))))).ToList()));

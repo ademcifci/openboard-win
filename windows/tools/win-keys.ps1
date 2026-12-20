@@ -1517,6 +1517,59 @@ try {
         if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
     }
 
+    Step "History shows who made a change: an edit by the CLI says cli" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $hist = Add-BoardTask "History actor via keys"
+        & $cli --store $store edit $hist.id --priority high | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Click-Card "History actor via keys"
+        Start-Sleep -Milliseconds 500
+        $tab = Find-ByNameAndType "History" ([Windows.Automation.ControlType]::Button) 4000
+        if (-not $tab) { throw "No History tab in the task panel." }
+        $tab.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 800
+        if (-not (Find-Text "cli" 4000)) { throw "History did not show the actor 'cli' under the CLI edit." }
+    }
+
+    Step "The card menu releases a held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $held = Add-BoardTask "Release via menu"
+        & $cli --store $store claim $held.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Invoke-TaskActionsForCard "Release via menu"
+        Invoke-DesktopMenuItem "Release from agent"
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $held.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Card menu Release did not release the task." }
+    }
+
+    Step "The command palette can release a held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $heldPalette = Add-BoardTask "Release via palette"
+        & $cli --store $store claim $heldPalette.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Click-Card "Release via palette"
+        Start-Sleep -Milliseconds 400
+        Invoke-Palette "task-release" "Release task from agent"
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $heldPalette.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Palette Release did not release the task." }
+    }
+
+    Step "Ctrl+Alt+L releases the focused held task" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $heldKey = Add-BoardTask "Release via keys"
+        & $cli --store $store claim $heldKey.id --agent claude | Out-Null
+        Start-Sleep -Milliseconds 1500
+        Click-Card "Release via keys"
+        Start-Sleep -Milliseconds 400
+        Send-CtrlAltChordKey 0x4C
+        Start-Sleep -Milliseconds 1000
+        if ((& $cli --store $store show $heldKey.id | ConvertFrom-Json).agent_session -in @("working", "blocked")) { throw "Ctrl+Alt+L did not release the task." }
+    }
+
     Step "Archived tasks: Delete for good asks first and removes the task for good" {
         Dismiss-Overlays
         Ensure-BoardOpen

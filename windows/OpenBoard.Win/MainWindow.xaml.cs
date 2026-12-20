@@ -264,7 +264,8 @@ public sealed partial class MainWindow : Window
         foreach (var item in ProjectMenuBarItem.Items.OfType<MenuFlyoutItem>())
             item.IsEnabled = ReferenceEquals(item, ManageProjectsMenuItem) || ShellNav.ActiveProject is not null;
         foreach (var item in TaskMenuBarItem.Items.OfType<MenuFlyoutItem>())
-            item.IsEnabled = Session.Project is not null && Session.SelectedTask is not null;
+            item.IsEnabled = Session.Project is not null && Session.SelectedTask is not null
+                && (!ReferenceEquals(item, TaskReleaseMenuItem) || CommandTarget()?.HeldByAgent == true);
     }
 
     public void FocusNewProjectComposer()

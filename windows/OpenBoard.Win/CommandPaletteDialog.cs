@@ -13,6 +13,7 @@ public sealed class CommandPaletteDialog : ContentDialog
     private readonly string _storePath;
     private readonly bool _onBoard;
     private readonly bool _hasTask;
+    private readonly bool _taskHeld;
     private readonly TextBox _queryBox;
     private readonly ListView _results;
     private readonly TextBlock _status;
@@ -20,11 +21,12 @@ public sealed class CommandPaletteDialog : ContentDialog
 
     public PaletteSelection? Selection { get; private set; }
 
-    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false)
+    public CommandPaletteDialog(string storePath, bool onBoard, bool hasTask = false, bool taskHeld = false)
     {
         _storePath = storePath;
         _onBoard = onBoard;
         _hasTask = hasTask;
+        _taskHeld = taskHeld;
         Title = string.Empty;
         PrimaryButtonText = "Run";
         CloseButtonText = "Cancel";
@@ -248,7 +250,7 @@ public sealed class CommandPaletteDialog : ContentDialog
         var projectRows = new List<PaletteRow>();
         var taskRows = new List<PaletteRow>();
         var moduleRows = new List<PaletteRow>();
-        foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask))
+        foreach (var command in PaletteCommands.ForContext(_onBoard, _hasTask, _taskHeld))
         {
             if (query.Length == 0 || PaletteCommands.Matches(query, command))
             {
@@ -393,6 +395,7 @@ internal static class PaletteCommands
             "layout-kanban" => "\ue235",
             "layout-list" => "\ueb7a",
             "task-done" => "\ue460",
+            "task-release" => "\ue72b",
             "task-rename" => "\uef5d",
             "task-pin" => "\uee75",
             "task-add-link" => "\ueb68",
@@ -406,7 +409,7 @@ internal static class PaletteCommands
     }
 
     /// <summary>Commands for the current page; task commands show only while a task is selected.</summary>
-    internal static IReadOnlyList<Entry> ForContext(bool onBoard, bool hasTask = false)
+    internal static IReadOnlyList<Entry> ForContext(bool onBoard, bool hasTask = false, bool taskHeld = false)
     {
         var list = new List<Entry>
         {
@@ -446,6 +449,7 @@ internal static class PaletteCommands
         if (onBoard && hasTask)
         {
             list.Add(new("task-done", "Mark task done", "Task", BoardOnly: true, Shortcut: "Ctrl+Enter"));
+            if (taskHeld) list.Add(new("task-release", "Release task from agent", "Task", BoardOnly: true, Shortcut: "Ctrl+Alt+L"));
             list.Add(new("task-rename", "Rename task", "Task", BoardOnly: true, Shortcut: "F2"));
             list.Add(new("task-pin", "Pin or unpin task", "Task", BoardOnly: true));
             list.Add(new("task-add-link", "Add link…", "Task", BoardOnly: true, Shortcut: "Ctrl+Shift+L"));

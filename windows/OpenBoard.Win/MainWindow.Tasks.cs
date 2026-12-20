@@ -140,6 +140,26 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>Hands a held task back to the board; the one path for the card menu, Task menu, palette, Ctrl+Alt+L and the panel.</summary>
+    internal async Task ReleaseTaskAsync(TaskSummary task)
+    {
+        var focus = CaptureFocus();
+        if (!await FlushInspectorAsync()) return;
+        if (Session.Project is not { } project) return;
+        try
+        {
+            var released = await Task.Run(() => StoreClient.ReleaseTask(project.StorePath, task.Id));
+            var snapshot = await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id));
+            ExpectFocus(BoardFocus.Show, task.Id, focus);
+            Session.SetBoard(snapshot);
+            ShowShellNotice("Released", $"Released {task.Label(project.Project.Key)} from {task.Agent}.");
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+        }
+    }
+
     private async Task ArchiveSelectedTaskAsync()
     {
         var focus = CaptureFocus();
