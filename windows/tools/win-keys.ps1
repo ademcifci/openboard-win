@@ -416,7 +416,9 @@ function Get-TaskActionsButtonForCard($cardTitleElement) {
 
 function Invoke-TaskActionsForCard([string] $cardTitle) {
     Ensure-BoardOpen
-    $card = Find-CardTitleElement $cardTitle
+    # The board can rebuild just after a card appears: wait for the card instead of looking once.
+    $card = $null; $cardEnd = [DateTime]::Now.AddSeconds(5)
+    while (-not ($card = Find-CardTitleElement $cardTitle) -and [DateTime]::Now -lt $cardEnd) { Start-Sleep -Milliseconds 250 }
     if (-not $card) { throw "Card '$cardTitle' not found for the task menu." }
     Scroll-ElementIntoView $card
     Invoke-ClickCardElement $card
@@ -1613,10 +1615,13 @@ try {
     Step "The card menu can archive a task" {
         Ensure-BoardOpen
         $archiveMenu = Add-BoardTask "Archive via menu"
-        Invoke-TaskActionsForCard "Archive via menu"
-        Invoke-DesktopMenuItem "Archive"
-        Start-Sleep -Milliseconds 1000
-        if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
+        try {
+            Invoke-TaskActionsForCard "Archive via menu"
+            Invoke-DesktopMenuItem "Archive"
+            Start-Sleep -Milliseconds 1000
+            if (-not (Task-Archived $archiveMenu.id)) { throw "Card menu Archive did not archive the work item." }
+        }
+        finally { & $cli --store $store delete $archiveMenu.id --yes | Out-Null }  # a card left behind crowds the lane for the Board keyboard steps
     }
 
     Step "History shows who made a change: an edit by the CLI says cli" {
@@ -1699,7 +1704,8 @@ try {
         Send "{ESC}"  # never Invoke-ConfirmButton "Close": by name it finds the window's caption button and closes the app
         Start-Sleep -Milliseconds 600
         if (Find-TextContains "You can restore it from Manage projects" 1500) { throw "Esc did not close the Archive project question." }
-        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq $key -and -not $_.archived })) { throw "Esc archived the project anyway." }
+        # PowerShell 5.1 hands a JSON array down the pipeline as one object: enumerate it, or two projects make the filter match nothing.
+        if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $key -and -not $_.archived })) { throw "Esc archived the project anyway." }
     }
 
     Step "Ctrl+Alt+M opens the new-module field" {
