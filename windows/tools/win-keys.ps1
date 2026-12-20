@@ -2181,7 +2181,7 @@ try {
             }
             if ($priority -ne "urgent") { throw "Palette did not set the priority (now '$priority')." }
             $before = (& $cli --store $store show $task.id | ConvertFrom-Json).lane
-            $target = if ($before -eq "Doing") { "To do" } else { "Doing" }
+            $target = if ($before -eq "In Progress") { "To Do" } else { "In Progress" }
             Invoke-Palette "Move task to $target" "Move task to $target"
             $after = Wait-LaneChange $task.id $before
             if ($after -ne $target) { throw "Palette moved the task to '$after', expected '$target'." }
