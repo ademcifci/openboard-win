@@ -2870,6 +2870,7 @@ public sealed partial class MainWindow
             ResetInspectorDirty();
             Session.SelectTask(null);
             Session.SetBoardListView(false);
+            AppPreferences.UpdateBoard(project.Id, bd => bd with { ListLayout = null }); // the palette steps above remembered List for this project
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }

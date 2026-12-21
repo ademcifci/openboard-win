@@ -182,13 +182,13 @@ public sealed partial class ProjectPage : Page, IContentPage
         layoutMenu.Items.Add(MenuItem("Kanban", "\ue235", () =>
         {
             _restoreFocusKey = "layout";
-            session?.SetBoardListView(false);
+            (App.MainWindowInstance as MainWindow)?.SetProjectLayout(false);
             BuildTabActions(ProjectPageTab.Board);
         }));
         layoutMenu.Items.Add(MenuItem("List", "\ueb7a", () =>
         {
             _restoreFocusKey = "layout";
-            session?.SetBoardListView(true);
+            (App.MainWindowInstance as MainWindow)?.SetProjectLayout(true);
             BuildTabActions(ProjectPageTab.Board);
         }));
         layout.Flyout = layoutMenu;

@@ -23,6 +23,9 @@ public sealed record BoardDisplay
     public bool Compact { get; init; }
     public DoneLaneState DoneLane { get; init; } = DoneLaneState.Expanded;
 
+    /// <summary>True for List, false for Kanban; null follows Settings "Default board layout".</summary>
+    public bool? ListLayout { get; init; }
+
     /// <summary>"none", "module", "priority" or "label": how the Kanban board is split into rows. Only used while Settings turns swimlanes on.</summary>
     public string Swimlanes { get; init; } = BoardSwimlanes.None;
 
@@ -31,7 +34,7 @@ public sealed record BoardDisplay
         state == DoneLaneState.Collapsed ? DoneLaneState.Expanded : DoneLaneState.Collapsed;
 
     /// <summary>True when anything differs from the defaults, so the Display button can say so.</summary>
-    public bool IsCustom => this != new BoardDisplay();
+    public bool IsCustom => this with { ListLayout = null } != new BoardDisplay();
 
     /// <summary>Done tasks completed before this UTC millis are hidden; null shows all.</summary>
     public long? DoneCutoffUtcMillis(DateTimeOffset now) => DoneWindow switch

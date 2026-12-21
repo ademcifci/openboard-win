@@ -75,4 +75,15 @@ public class BoardDisplayTests
         Assert.Contains("\"Hidden\"", JsonSerializer.Serialize(display));
         Assert.Equal(new BoardDisplay(), JsonSerializer.Deserialize<BoardDisplay>("{}"));
     }
+
+    [Fact]
+    public void List_layout_is_not_custom() => Assert.False((new BoardDisplay() with { ListLayout = true }).IsCustom);
+
+    [Fact]
+    public void List_layout_round_trips_and_a_missing_field_is_null()
+    {
+        var back = JsonSerializer.Deserialize<BoardDisplay>(JsonSerializer.Serialize(new BoardDisplay { ListLayout = true }));
+        Assert.True(back!.ListLayout);
+        Assert.Null(JsonSerializer.Deserialize<BoardDisplay>("{}")!.ListLayout);
+    }
 }

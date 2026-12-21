@@ -19,7 +19,7 @@ public static class SettingsCatalog
         new("sync", "Sync", "Sync", ["devices", "pc", "pair", "peers", "network", "computers"]),
         new("start-with-windows", "Start with Windows", "Launch", ["startup", "login", "sign", "tray", "minimised", "minimized", "boot"]),
         new("launch-page", "Open on launch", "Launch", ["startup", "home", "last", "viewed", "project", "page"]),
-        new("default-layout", "Default board layout", "Launch", ["kanban", "list", "view", "lanes"]),
+        new("default-layout", "Default board layout", "Launch", ["kanban", "list", "view", "lanes", "project"]),
         new("new-task-position", "New work item position", "Launch", ["add", "top", "lane", "task", "bottom", "order"]),
         new("open-task-in", "Opening a work item", "Launch", ["side", "panel", "dialog", "task", "editor", "inspector"]),
         new("appearance", "Appearance", "Appearance", ["theme", "dark", "light", "mode", "colour", "color", "system", "contrast"]),

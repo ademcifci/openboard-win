@@ -2853,6 +2853,31 @@ try {
             Ensure-BoardOpen
         }
 
+        Step "Kanban or List is remembered per project" {
+            Ensure-BoardOpen
+            $prefFile = Join-Path $env:OPENBOARD_PREFERENCES_DIR "OpenBoard\preferences.json"
+            try {
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Invoke-Palette "layout-list" "Show work items as list"
+                Test-BoardListLayout $true
+                Send "%2"
+                Start-Sleep -Milliseconds 900
+                Test-BoardListLayout $false
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Test-BoardListLayout $true
+                $saved = $null
+                for ($i = 0; $i -lt 20 -and $saved -ne $true; $i++) { Start-Sleep -Milliseconds 300; $saved = @((Get-Content -Raw $prefFile | ConvertFrom-Json).Boards.PSObject.Properties | ForEach-Object { $_.Value.ListLayout } | Where-Object { $_ -eq $true })[0] }
+                if ($saved -ne $true) { throw ("preferences.json has no ListLayout for the first project: " + (Get-Content -Raw $prefFile)) }
+            } finally {
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Invoke-Palette "layout-kanban" "Show work items as Kanban"
+                Test-BoardListLayout $false
+            }
+        }
+
         Step "Ctrl+Alt+Right and Ctrl+Alt+Left switch projects" {
             Ensure-BoardOpen  # project 1 is open after the Alt+1 above
             Focus-BoardSurface

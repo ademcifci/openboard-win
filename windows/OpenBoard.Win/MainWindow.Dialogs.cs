@@ -403,7 +403,7 @@ public sealed partial class MainWindow
             case "layout-list":
                 // Re-navigating rebuilds the board page and drops focus (the task panel's title box, say).
                 if (ShellNav.ActiveTab != ProjectPageTab.Board) SwitchTab(ProjectPageTab.Board);
-                Session.SetBoardListView(id == "layout-list");
+                SetProjectLayout(id == "layout-list");
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
             case "task-release":
