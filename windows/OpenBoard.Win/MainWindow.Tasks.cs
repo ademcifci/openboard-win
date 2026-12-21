@@ -84,7 +84,17 @@ public sealed partial class MainWindow
     private void ExpectFocus(BoardFocus kind, string taskId, (BoardFocusRequest? Origin, bool InPanel) c) =>
         ActiveBoardPage?.ExpectBoardFocus(kind, taskId, fromPanel: c.InPanel && taskId == Session.SelectedTask?.Id, origin: c.Origin);
 
-    private async Task NudgeSelectedTaskLaneAsync(int delta, TaskSummary? target = null)
+    private Task NudgeSelectedTaskLaneAsync(int delta, TaskSummary? target = null) =>
+        ChangeSelectedTaskAsync((path, project, board, task) => ShellTaskCommands.NudgeLane(path, project, board, task, delta), target);
+
+    private Task MoveSelectedTaskToLaneAsync(string laneId) =>
+        ChangeSelectedTaskAsync((path, _, board, task) => task.LaneId == laneId ? null : StoreClient.MoveTask(path, task.Id, laneId, 0));
+
+    private Task SetSelectedTaskPriorityAsync(string priority) =>
+        ChangeSelectedTaskAsync((path, project, board, task) => task.Priority == priority ? null : StoreClient.UpdateTaskFields(path, project, task.Id, priority: priority));
+
+    /// <summary>Flush the panel, run <paramref name="change"/> on the selected (or given) task, show the new board; a null result means nothing to change.</summary>
+    private async Task ChangeSelectedTaskAsync(Func<string, string, BoardSnapshot, TaskSummary, BoardSnapshot?> change, TaskSummary? target = null)
     {
         var focus = CaptureFocus();
         if (!await FlushInspectorAsync()) return;
@@ -99,9 +109,8 @@ public sealed partial class MainWindow
 
         try
         {
-            var snapshot = await Task.Run(() =>
-                ShellTaskCommands.NudgeLane(project.StorePath, project.Project.Id, board, task, delta));
-            if (snapshot is null) return; // already in the first or last lane
+            var snapshot = await Task.Run(() => change(project.StorePath, project.Project.Id, board, task));
+            if (snapshot is null) return;
             ExpectFocus(BoardFocus.Keep, task.Id, focus);
             Session.SetBoard(snapshot);
             var updated = snapshot.Tasks.FirstOrDefault(t => t.Id == task.Id);

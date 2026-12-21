@@ -780,7 +780,20 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
         }
         finally { dialog.Hide(); await showing; }
-        return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores.";
+        var picked = new AppSettingsDialog(_storePath, "dark", "appearance") { XamlRoot = Content.XamlRoot };
+        var pickedOpened = new TaskCompletionSource();
+        picked.Opened += (_, _) => pickedOpened.TrySetResult();
+        var pickedShowing = ShellDialogs.ShowAsync(picked);
+        if (await Task.WhenAny(pickedOpened.Task, Task.Delay(5000)) != pickedOpened.Task)
+            throw new InvalidOperationException("Settings dialog (palette pick) did not open.");
+        try
+        {
+            await Task.Delay(300);
+            if (picked.Rows["appearance"].BorderThickness.Left != 2)
+                throw new InvalidOperationException("The Settings row picked from the palette is not highlighted.");
+        }
+        finally { picked.Hide(); await pickedShowing; }
+        return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores, a palette pick is highlighted.";
     }
 
     private async Task<string> CheckNewModuleCommandAsync()
@@ -3098,7 +3111,7 @@ public sealed partial class MainWindow
         var previousDisplay = AppPreferences.Board(project.Id);
         var previousEnabled = AppPreferences.SwimlanesEnabled;
         var previousList = Session.BoardListView;
-        string? created = null;
+        string? created = null, labelId = null, moduleId = null;
         try
         {
             Session.SetBoardListView(false);
@@ -3145,11 +3158,42 @@ public sealed partial class MainWindow
             Invoke(RowHeaders().First(b => Name(b).StartsWith("High, ", StringComparison.Ordinal)));
             await Until(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("expanded")));
 
+            // Label and Module: one row per label or module plus the "No ..." row, and a drop adds, moves or clears the value.
+            var tag = Guid.NewGuid().ToString("N")[..6];
+            var labelName = $"SW label {tag}";
+            var moduleName = $"SW module {tag}";
+            labelId = (await Task.Run(() => StoreClient.CreateLabel(_storePath, project.Id, labelName))).Labels.Single(l => l.Name == labelName).Id;
+            moduleId = (await Task.Run(() => StoreClient.CreateModule(_storePath, project.Id, moduleName))).Modules.Single(m => m.Name == moduleName).Id;
+            bool HasRow(string prefix) => RowHeaders().Any(b => Name(b).StartsWith(prefix, StringComparison.Ordinal));
+            async Task<TaskSummary> StoredAsync() => (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.Single(t => t.Id == created);
+
+            AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Label });
+            await Until(() => HasRow($"{labelName}, ") && HasRow("No label, "));
+            if (!HasRow($"{labelName}, ") || !HasRow("No label, ")) throw new InvalidOperationException("Label mode: no row for the new label, or no 'No label' row.");
+            await page.DropOnRowForTestAsync(created, lane.Id, $"label:{labelId}");
+            await Task.Delay(300);
+            if (!(await StoredAsync()).LabelIds.SequenceEqual([labelId])) throw new InvalidOperationException("Drop on a label row did not add the label.");
+            await Until(() => HasRow($"{labelName}, 1 work item, "));
+            if (!HasRow($"{labelName}, 1 work item, ")) throw new InvalidOperationException("The label row does not count the task.");
+            await page.DropOnRowForTestAsync(created, lane.Id, "label:none");
+            await Task.Delay(300);
+            if ((await StoredAsync()).LabelIds.Count != 0) throw new InvalidOperationException("Drop on 'No label' did not clear the label.");
+
+            AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Module });
+            await Until(() => HasRow($"{moduleName}, ") && HasRow("No module, "));
+            if (!HasRow($"{moduleName}, ") || !HasRow("No module, ")) throw new InvalidOperationException("Module mode: no row for the new module, or no 'No module' row.");
+            await page.DropOnRowForTestAsync(created, lane.Id, $"module:{moduleId}");
+            await Task.Delay(300);
+            if ((await StoredAsync()).ModuleId != moduleId) throw new InvalidOperationException("Drop on a module row did not set the module.");
+            await page.DropOnRowForTestAsync(created, lane.Id, "module:none");
+            await Task.Delay(300);
+            if (!string.IsNullOrEmpty((await StoredAsync()).ModuleId)) throw new InvalidOperationException("Drop on 'No module' did not clear the module.");
+
             // Switching to None puts the plain lanes back.
             AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.None });
             await Until(() => RowHeaders().Count == 0);
             if (RowHeaders().Count != 0) throw new InvalidOperationException("None: swimlane rows are still shown.");
-            return $"Swimlanes: off by default, priority rows, drop reassigns, collapse keeps focus verified ({clock.Elapsed.TotalSeconds:0} s).";
+            return $"Swimlanes: off by default, priority, label and module rows, drop reassigns, collapse keeps focus verified ({clock.Elapsed.TotalSeconds:0} s).";
         }
         finally
         {
@@ -3162,6 +3206,8 @@ public sealed partial class MainWindow
                 catch { }
             }
 
+            if (labelId is not null) { try { await Task.Run(() => StoreClient.DeleteLabel(_storePath, project.Id, labelId)); } catch { } }
+            if (moduleId is not null) { try { await Task.Run(() => StoreClient.DeleteModule(_storePath, project.Id, moduleId)); } catch { } }
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
             await Task.Delay(400);
         }

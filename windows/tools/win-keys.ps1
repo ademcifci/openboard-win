@@ -148,6 +148,74 @@ function Remove-BrokenConnector([string] $folder) {
     if ($folder) { Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue }
 }
 
+# A manual connector added with the CLI. $extra is more manifest JSON (starting with a comma); $runScript is run.cmd's body. Returns its folder.
+function Install-TestConnector([string] $id, [string] $name, [string] $extra, [string] $runScript) {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("ob-connector-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory $folder | Out-Null
+    $manifest = '{"id":"' + $id + '","name":"' + $name + '","version":"1.0.0","run":{"windows":"run.cmd"},"mode":"manual","permissions":["read"],"contract":1' + $extra + '}'
+    [IO.File]::WriteAllText((Join-Path $folder "connector.json"), $manifest)
+    [IO.File]::WriteAllText((Join-Path $folder "run.cmd"), "@echo off`r`n$runScript`r`n")
+    & $script:cli --store $script:store connector add $folder --yes | Out-Null
+    return $folder
+}
+
+function Remove-TestConnector([string] $id, [string] $folder) {
+    try { Close-Settings } catch { }
+    if (& $script:cli --store $script:store connector list | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.id -eq $id }) {
+        & $script:cli --store $script:store connector remove $id --yes | Out-Null
+    }
+    if ($folder) { Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue }
+}
+
+function Open-ConnectorsDialog() {
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    Invoke-ConfirmButton "Connectors"
+}
+
+# Opens a connector row's "Settings and options" (a rebuilt row closes it again, so call this before each use).
+function Expand-ConnectorRow([string] $name) {
+    $e = Find-ByNameAndType "Settings and options of $name" ([Windows.Automation.ControlType]::Group) 3000
+    if (-not $e) { $e = Find-ByNameAndType "Settings and options of $name" ([Windows.Automation.ControlType]::Button) 3000 }
+    if (-not $e) { throw "No Settings and options control for $name." }
+    $p = $e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($p.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { $p.Expand(); Start-Sleep -Milliseconds 400 }
+}
+
+# The Swimlanes switch in Settings (Settings saves it when it closes).
+function Set-SwimlanesSetting([bool] $on) {
+    Send "^,"
+    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    try {
+        # The header text has the same name but no Toggle pattern: take the switch itself by its automation id.
+        $idCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, "SwimlanesToggle")
+        $t = $null
+        $end = [DateTime]::Now.AddSeconds(4)
+        while (-not $t -and [DateTime]::Now -lt $end) { $t = @(Find-AllSafe $idCond)[0]; if (-not $t) { Start-Sleep -Milliseconds 200 } }
+        if (-not $t) { throw "No Swimlanes switch in Settings." }
+        $p = $t.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if (($p.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $on) { $p.Toggle(); Start-Sleep -Milliseconds 300 }
+    } finally { Close-Settings }
+}
+
+# Board > Display options > Swimlanes > $mode, all by keyboard (the Priority item of the Card list has the same name as the mode).
+function Set-SwimlaneMode([string] $mode) {
+    $b = Find-ByNameAndType "Display options" ([Windows.Automation.ControlType]::Button) 4000
+    if (-not $b) { throw "No Display options button." }
+    $b.SetFocus(); Start-Sleep -Milliseconds 300
+    Send "{ENTER}"
+    Pick-MenuItem "Swimlanes" "{RIGHT}"
+    Pick-MenuItem $mode "{ENTER}"
+    Start-Sleep -Milliseconds 800
+}
+
+# The slow connector's leftovers: its ping and the cmd.exe that runs its script.
+function Get-SlowProcesses() {
+    @(Get-CimInstance Win32_Process | Where-Object {
+        ($_.Name -eq "PING.EXE" -and $_.CommandLine -match "-n 47") -or ($_.Name -eq "cmd.exe" -and $_.CommandLine -match "run\.cmd")
+    })
+}
+
 $RelayName = "Relay server (leave empty for the default)"
 $LocalOnlyName = "Local network only (no relay; your PCs must be on the same network)"
 
@@ -1116,6 +1184,35 @@ try {
             } finally { Send "{ESC}" }
         }
 
+        Step "Project settings fits at 800x600 with a connector section" {
+            Dismiss-Overlays
+            $folder = $null
+            try {
+                $extra = ',"project_settings":[{"key":"lane","label":"Target lane","type":"lane"},{"key":"ref","label":"Reference","type":"text"},{"key":"mode","label":"Sync mode","type":"choice","options":["one","two"]}]'
+                $folder = Install-TestConnector "narrowkit" "Narrow Kit" $extra "echo {}"
+                Invoke-Palette "project-settings" $null
+                if (-not (Find-Text "Connector: Narrow Kit" 6000)) { throw "Project settings does not list the connector." }
+                $on = Find-ByNameAndType "Turn Narrow Kit on for this project" ([Windows.Automation.ControlType]::Button) 3000
+                if (-not $on) { $on = Find-ByNameAndType "Turn Narrow Kit on for this project" ([Windows.Automation.ControlType]::CheckBox) 3000 }
+                if (-not $on) { throw "No switch for the connector." }
+                $toggle = $null
+                if ($on.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref] $toggle)) { $toggle.Toggle() } else { $on.SetFocus(); Send " " }
+                Start-Sleep -Milliseconds 1500
+                $win = $main.Current.BoundingRectangle
+                $controls = @(@("Target lane", [Windows.Automation.ControlType]::ComboBox), @("Reference", [Windows.Automation.ControlType]::Edit),
+                    @("Sync mode", [Windows.Automation.ControlType]::ComboBox), @("Save", [Windows.Automation.ControlType]::Button), @("Cancel", [Windows.Automation.ControlType]::Button))
+                foreach ($c in $controls) {
+                    $control = Find-ByNameAndType $c[0] $c[1] 6000
+                    if (-not $control) { throw "No '$($c[0])' control." }
+                    $scroll = $null
+                    if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref] $scroll)) { $scroll.ScrollIntoView(); Start-Sleep -Milliseconds 200 }
+                    $r = $control.Current.BoundingRectangle
+                    if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$($c[0])' is outside the window horizontally." }
+                    if ($r.Bottom -gt $win.Bottom + 1 -or $r.Top -lt $win.Top - 1) { throw "'$($c[0])' is outside the window vertically after scrolling." }
+                }
+            } finally { Send "{ESC}"; Start-Sleep -Milliseconds 400; Dismiss-Overlays; Remove-TestConnector "narrowkit" $folder }
+        }
+
         if ($app.HasExited) { $failures += "app exited during the run" }
         if ($Only -and $script:stepsRun -eq 0) { Write-Host "No step matched -Only '$Only'"; exit 1 }
         if ($failures.Count -gt 0) { Write-Host "Failed: $($failures -join '; ')"; exit 1 }
@@ -1308,6 +1405,167 @@ try {
             while ((Find-NameContains "Broken needs a look" 500) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 400 }
             if (Find-NameContains "Broken needs a look" 500) { throw "The Connectors button stayed after the connector ran cleanly." }
         } finally { Remove-BrokenConnector $folder }
+    }
+
+    Step "Connectors: a secret, an options menu, a mapping, Validate and an action all work from Settings" {
+        $folder = $null
+        $secret = "kitchen-secret-7431"
+        $runScript = 'if "%1"=="check" goto check' + "`r`n" + 'if "%1"=="options" goto options' + "`r`n" + 'if "%1"=="action" goto action' + "`r`n" +
+            'echo {"status": "Ran"}' + "`r`nexit /b 0`r`n:check`r`n" + 'echo {"ok": true, "message": "Signed in as kitchen"}' + "`r`nexit /b 0`r`n:options`r`n" +
+            'echo {"options": [{"value": "r1", "label": "Repo One"}]}' + "`r`nexit /b 0`r`n:action`r`n" + 'echo {"status": "Action %2 done"}' + "`r`nexit /b 0"
+        $extra = ',"check":true,"settings":[{"key":"token","label":"Token","type":"secret"},{"key":"repo","label":"Repo","type":"choice","options_from":"repos"},{"key":"states","label":"Status map","type":"mapping","options_from":"statuses"}],"actions":[{"id":"ping","label":"Ping"}]'
+        try {
+            $folder = Install-TestConnector "kitchen" "Kitchen" $extra $runScript
+            Open-ConnectorsDialog
+            if (-not (Find-Text "Kitchen 1.0.0" 6000)) { throw "The connector is not listed." }
+
+            Expand-ConnectorRow "Kitchen"
+            $box = Find-ByNameAndType "Token" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "The Token secret has no box." }
+            $box.SetFocus(); Start-Sleep -Milliseconds 300
+            Send $secret  # a password box may refuse ValuePattern: type it
+            Invoke-ConfirmButton "Save Token"
+            if (-not (Find-Text "Token: saved" 6000)) { throw "The secret did not show as saved." }
+            if ((& $cli --store $store connector show kitchen | Out-String) -match $secret) { throw "The secret value shows in 'connector show'." }
+
+            Expand-ConnectorRow "Kitchen"
+            Invoke-ConfirmButton "Load choices for Repo"
+            Expand-ConnectorRow "Kitchen"
+            $combo = Find-ByNameAndType "Repo" ([Windows.Automation.ControlType]::ComboBox) 6000
+            if (-not $combo) { throw "The loaded choices did not give a Repo menu." }
+            $combo.SetFocus(); Start-Sleep -Milliseconds 300
+            Send "{DOWN}"  # None, then Repo One
+            Start-Sleep -Milliseconds 1200
+            if ((& $cli --store $store connector show kitchen | Out-String) -notmatch "r1") { throw "Picking 'Repo One' did not save its value." }
+
+            Expand-ConnectorRow "Kitchen"
+            $from = Find-ByNameAndType "From" ([Windows.Automation.ControlType]::Edit) 4000
+            $to = Find-ByNameAndType "To" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $from -or -not $to) { throw "The mapping has no From and To boxes." }
+            $from.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Ticket Open")
+            $to.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("Doing")
+            Invoke-ConfirmButton "Add to Status map"
+            if (-not (Find-ByNameAndType "Remove Ticket Open to Doing" ([Windows.Automation.ControlType]::Button) 6000)) { throw "The mapping row did not appear." }
+            if ((& $cli --store $store connector show kitchen | Out-String) -notmatch "Ticket Open") { throw "The mapping was not saved." }
+            Invoke-ConfirmButton "Remove Ticket Open to Doing"
+            Start-Sleep -Milliseconds 1200
+            if ((& $cli --store $store connector show kitchen | Out-String) -match "Ticket Open") { throw "Removing the mapping row did not save." }
+
+            Expand-ConnectorRow "Kitchen"
+            Invoke-ConfirmButton "Validate Kitchen"
+            if (-not (Find-TextContains "Signed in as kitchen" 10000)) { throw "Validate did not show its message." }
+            Invoke-ConfirmButton "Ping for Kitchen"
+            if (-not (Find-TextContains "Action ping done" 10000)) { throw "The action did not show its status." }
+        } finally { Remove-TestConnector "kitchen" $folder; Dismiss-Overlays }
+    }
+
+    Step "Connectors: a question shows over the window, Decide later keeps it away, and its row choice runs the action" {
+        $folder = $null
+        $marker = Join-Path ([IO.Path]::GetTempPath()) ("ob-sent-" + [Guid]::NewGuid().ToString("N") + ".txt")
+        $runScript = 'if "%1"=="action" goto action' + "`r`n" +
+            'echo {"question": {"title": "Send the report", "message": "Ready to go", "choices": [{"action": "send", "label": "Send"}]}}' + "`r`nexit /b 0`r`n:action`r`n" +
+            "echo sent> `"$marker`"`r`n" + 'echo {"status": "Sent it"}' + "`r`nexit /b 0"
+        try {
+            $folder = Install-TestConnector "asker" "Asker" ',"actions":[{"id":"send","label":"Send","hidden":true}]' $runScript
+            Open-ConnectorsDialog
+            Invoke-ConfirmButton "Run Asker now"
+            if (-not (Find-ByNameAndType "Send: Send the report" ([Windows.Automation.ControlType]::Button) 10000)) { throw "The question did not show on the connector's row." }
+            Send "{ESC}"
+            Close-Settings
+            # The dialog over the window comes with the next 4 s check of the connectors.
+            if (-not (Find-Text "Send the report" 12000)) { throw "The question did not show over the window." }
+            Invoke-ConfirmButton "Decide later"
+            Start-Sleep -Seconds 9
+            if (Find-Text "Send the report" 500) { throw "The question came back after Decide later." }
+            Open-ConnectorsDialog
+            Invoke-ConfirmButton "Send: Send the report"
+            $end = [DateTime]::Now.AddSeconds(10)
+            while (-not (Test-Path $marker) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300 }
+            if (-not (Test-Path $marker)) { throw "The row choice did not run the 'send' action." }
+        } finally { Remove-TestConnector "asker" $folder; Remove-Item $marker -ErrorAction SilentlyContinue; Dismiss-Overlays }
+    }
+
+    Step "Swimlanes: arrow keys walk the cards across rows and lanes" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        $ids = @()
+        try {
+            foreach ($t in @(@("Walk A", "high", "todo"), @("Walk B", "low", "todo"), @("Walk C", "high", "doing"))) {
+                $ids += (& $cli --store $store add $key $t[0] --priority $t[1] --status $t[2] | ConvertFrom-Json).id
+                if ((Wait-ForCard $t[0]) -lt 0) { throw "Card '$($t[0])' did not appear." }
+            }
+            Set-SwimlanesSetting $true
+            Ensure-BoardOpen
+            Set-SwimlaneMode "Priority"
+            if (-not (Find-NameContains "Urgent, " 4000)) { throw "The board shows no priority rows." }
+            Focus-KbCard "Walk A" | Out-Null
+            Send "{DOWN}"
+            Wait-ForFocusClass "BoardCard" "Walk B" | Out-Null  # next row, same lane
+            Send "{UP}"
+            Wait-ForFocusClass "BoardCard" "Walk A" | Out-Null
+            Send "{RIGHT}"
+            Wait-ForFocusClass "BoardCard" "Walk C" | Out-Null  # next lane
+        } finally {
+            foreach ($id in $ids) { & $cli --store $store delete $id --yes | Out-Null }
+            try { Set-SwimlaneMode "None" } catch { Send "{ESC}" }
+            try { Set-SwimlanesSetting $false } catch { Close-Settings }
+        }
+    }
+
+    Step "An outside link shows in the task panel and Copy ID puts its id on the clipboard" {
+        $folder = $null
+        $task = $null
+        try {
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            $folder = Install-TestConnector "outsidekit" "Outside Kit" "" "echo {}"
+            $task = Add-BoardTask "Outside link task"
+            & $cli --store $store connect $task.id outsidekit "GH-42" --url "https://example.com/gh/42" | Out-Null
+            # The board redraws the card after the link lands, so a found element can go stale; look it up again.
+            for ($try = 1; $try -le 3; $try++) {
+                try { Click-Card "Outside link task"; break } catch { if ($try -eq 3) { throw }; Start-Sleep -Milliseconds 700 }
+            }
+            if (-not (Find-Text "Outside" 6000)) { throw "The task panel has no Outside section." }
+            $copy = Find-ByNameAndType "Copy ID GH-42" ([Windows.Automation.ControlType]::Button) 4000
+            if (-not $copy) { throw "No Copy ID button for GH-42." }
+            [Windows.Forms.Clipboard]::SetText("stale")
+            $copy.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 500
+            if ([Windows.Forms.Clipboard]::GetText() -ne "GH-42") { throw "Copy ID did not put GH-42 on the clipboard (got '$([Windows.Forms.Clipboard]::GetText())')." }
+        } finally {
+            try { Dismiss-TaskPanel } catch { }
+            if ($task) { & $cli --store $store delete $task.id --yes | Out-Null }
+            Remove-TestConnector "outsidekit" $folder
+        }
+    }
+
+    Step "Linking a commit shows its short hash in the task panel" {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host "  SKIP: git is not installed here."; return }
+        $repo = Join-Path ([IO.Path]::GetTempPath()) ("ob-repo-" + [Guid]::NewGuid().ToString("N"))
+        $task = $null
+        try {
+            New-Item -ItemType Directory $repo | Out-Null
+            git -C $repo init -q | Out-Null
+            "x" | Set-Content (Join-Path $repo "a.txt")
+            git -C $repo add a.txt | Out-Null
+            git -C $repo -c user.name=t -c user.email=t@example.com commit -q -m "first" | Out-Null
+            $sha = (git -C $repo rev-parse HEAD | Out-String).Trim()
+            & $cli --store $store repository $key $repo | Out-Null
+            Dismiss-Overlays
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            $task = & $cli --store $store add $key "Commit link task" --commit-id $sha | ConvertFrom-Json
+            if ((Wait-ForCard "Commit link task") -lt 0) { throw "The card did not appear." }
+            Click-Card "Commit link task"
+            if (-not (Find-TextContains $sha.Substring(0, 7) 6000)) { throw "The task panel does not show the short hash $($sha.Substring(0, 7))." }
+        } finally {
+            try { Dismiss-TaskPanel } catch { }
+            if ($task) { & $cli --store $store delete $task.id --yes | Out-Null }
+            & $cli --store $store repository $key '""' | Out-Null  # PowerShell 5.1 drops a bare "" argument: this passes an empty path, which unlinks
+            Remove-Item -Recurse -Force $repo -ErrorAction SilentlyContinue
+        }
     }
 
     Step "Settings copies the MCP command for Windows and WSL" {
@@ -1906,6 +2164,34 @@ try {
             }
         }
         Send "{ESC}"
+    }
+
+    Step "The command palette sets priority, moves a task to a named lane and toggles a priority filter" {
+        Stabilize-BoardHarness
+        $title = "Palette commands task"
+        $task = Add-BoardTask $title
+        try {
+            Click-Card $title
+            Wait-ForBoardFocus
+            Invoke-Palette "task-priority-urgent" "Set task priority to Urgent"
+            $priority = $null
+            for ($i = 0; $i -lt 20 -and $priority -ne "urgent"; $i++) {
+                Start-Sleep -Milliseconds 400
+                $priority = (& $cli --store $store show $task.id | ConvertFrom-Json).priority
+            }
+            if ($priority -ne "urgent") { throw "Palette did not set the priority (now '$priority')." }
+            $before = (& $cli --store $store show $task.id | ConvertFrom-Json).lane
+            $target = if ($before -eq "In Progress") { "To Do" } else { "In Progress" }
+            Invoke-Palette "Move task to $target" "Move task to $target"
+            $after = Wait-LaneChange $task.id $before
+            if ($after -ne $target) { throw "Palette moved the task to '$after', expected '$target'." }
+            Invoke-Palette "filter-priority-low" "Filter by Low priority"
+            $hidden = $false
+            for ($i = 0; $i -lt 20 -and -not $hidden; $i++) { Start-Sleep -Milliseconds 300; $hidden = -not (Find-CardTitleElement $title) }
+            if (-not $hidden) { throw "The low-priority filter left the urgent task on the board." }
+            Invoke-Palette "filter-clear" "Clear all filters"
+            if ((Wait-ForCard $title) -lt 0) { throw "Clear all filters did not bring the task back." }
+        } finally { Clear-AllFilters }
     }
 
     Step "The ... button on a card opens the task menu" {
@@ -2621,7 +2907,35 @@ try {
         }
     }
 
-    if ($app.HasExited) { $failures += "app exited during the run" }
+    # Last on purpose: it closes the app. Not with -SeedTwo or -SyncPeer (their runs need the app to the end).
+    if (-not $SeedTwo -and -not $SyncPeer) {
+        Step "Closing the app while a connector runs leaves no connector process behind" {
+            $folder = $null
+            try {
+                $folder = Install-TestConnector "slow" "Slow" "" ('ping -n 47 127.0.0.1 >nul' + "`r`n" + 'echo {"status": "Done"}')
+                Open-ConnectorsDialog
+                if (-not (Find-Text "Slow 1.0.0" 6000)) { throw "The connector is not listed." }
+                Invoke-ConfirmButton "Run Slow now"
+                $end = [DateTime]::Now.AddSeconds(15)
+                while (-not (Get-SlowProcesses | Where-Object { $_.Name -eq "PING.EXE" }) -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300 }
+                if (-not (Get-SlowProcesses | Where-Object { $_.Name -eq "PING.EXE" })) { throw "The script never started its ping." }
+                Send "{ESC}"
+                Close-Settings
+                $script:closedOnPurpose = $true
+                $app.CloseMainWindow() | Out-Null
+                if (-not $app.WaitForExit(15000)) { throw "The app did not exit within 15 s of closing its window." }
+                $end = [DateTime]::Now.AddSeconds(6)
+                while ((Get-SlowProcesses).Count -gt 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300 }
+                $left = @(Get-SlowProcesses)
+                if ($left.Count -gt 0) { throw "Closing the app left these running: $(($left | ForEach-Object { "$($_.Name) $($_.CommandLine)" }) -join '; ')" }
+            } finally {
+                Get-SlowProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                try { Remove-TestConnector "slow" $folder } catch { }
+            }
+        }
+    }
+
+    if ($app.HasExited -and -not $script:closedOnPurpose) { $failures += "app exited during the run" }
 }
 finally {
     if ($null -ne $savedWidth) { $env:OPENBOARD_NAV_SELFTEST_WIDTH = $savedWidth } else { Remove-Item Env:OPENBOARD_NAV_SELFTEST_WIDTH -ErrorAction SilentlyContinue }

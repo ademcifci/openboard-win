@@ -213,6 +213,29 @@ public static class TaskChrome
         return CreateChip(panel);
     }
 
+    /// <summary>Priority text with a decorative colour dot; the text carries the meaning.</summary>
+    public static Border CreatePriorityChip(string priority, bool done)
+    {
+        var muted = TryBrush("OpenBoardMutedBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        Brush dot = done ? muted : priority.ToLowerInvariant() switch
+        {
+            "urgent" => TryBrush("OpenBoardErrorBrush") ?? new SolidColorBrush(Color.FromArgb(255, 196, 43, 28)),
+            "high" => new SolidColorBrush(Color.FromArgb(255, 0xE8, 0x59, 0x0C)),
+            "medium" => TryBrush("LaneAccentDoingBrush") ?? muted,
+            _ => TryBrush("LaneAccentTodoBrush") ?? muted,
+        };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        panel.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = dot, VerticalAlignment = VerticalAlignment.Center });
+        panel.Children.Add(new TextBlock
+        {
+            Text = PriorityLabel(priority),
+            FontSize = 12,
+            Foreground = muted,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return CreateChip(panel);
+    }
+
     private static Color KindColor(string kind) => kind.ToLowerInvariant() switch
     {
         "bug" => Color.FromArgb(255, 219, 68, 55),

@@ -29,7 +29,7 @@ public sealed class AppSettingsDialog : ContentDialog
     internal TextBox SearchBox => _searchBox;
     internal TextBlock SearchStatus => _searchStatus;
 
-    public AppSettingsDialog(string storePath, string? query = null)
+    public AppSettingsDialog(string storePath, string? query = null, string? highlight = null)
     {
         Title = "Settings";
         CloseButtonText = "Close";
@@ -281,6 +281,19 @@ public sealed class AppSettingsDialog : ContentDialog
         {
             _searchBox.Text = query;
             ApplySearch(); // TextChanged does not fire before the dialog is loaded
+        }
+
+        if (highlight is not null && _rows.TryGetValue(highlight, out var picked))
+        {
+            // The pick from the palette: outline it and scroll to it; focus stays in the search box.
+            Opened += (_, _) =>
+            {
+                picked.BorderBrush = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accent) ? (Brush)accent : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 44, 71, 196));
+                picked.BorderThickness = new Thickness(2);
+                picked.Padding = new Thickness(8);
+                picked.CornerRadius = new CornerRadius(6);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => picked.StartBringIntoView());
+            };
         }
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.

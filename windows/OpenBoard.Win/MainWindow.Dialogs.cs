@@ -237,7 +237,7 @@ public sealed partial class MainWindow
         }
 
         var onBoard = ShellNav.ActiveProject is not null;
-        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask is not null, Session.SelectedTask?.HeldByAgent == true, _projects) { XamlRoot = Content.XamlRoot };
+        var dialog = new CommandPaletteDialog(_storePath, onBoard, Session.SelectedTask, Session.Board?.Lanes, _projects) { XamlRoot = Content.XamlRoot };
         await ShellDialogs.ShowAsync(dialog);
         // Enter confirms via Hide(), which returns None; only cancel leaves Selection unset.
         if (dialog.Selection is not { } selection)
@@ -337,7 +337,8 @@ public sealed partial class MainWindow
                 OpenProject(project, search.TaskId);
                 break;
             case PaletteSelection.Setting setting:
-                await ShowSettingsAsync(SettingsCatalog.Entries.First(entry => entry.Key == setting.Key).Title);
+                var picked = SettingsCatalog.Entries.First(entry => entry.Key == setting.Key);
+                await ShowSettingsAsync(picked.Title, picked.Key);
                 break;
             case PaletteSelection.Module module:
                 var moduleProjects = await Task.Run(() => StoreClient.LoadProjects(_storePath));
@@ -391,7 +392,19 @@ public sealed partial class MainWindow
             case "task-prev-lane": await NudgeSelectedTaskLaneAsync(-1); break;
             case "task-archive": await ArchiveSelectedTaskAsync(); break;
             case "task-delete": await DeleteSelectedTaskAsync(); break;
-            default: return false;
+            case "filter-hide-done": Session.ChangeFilters(f => f.HideDone = !f.HideDone); break;
+            case "filter-due-soon": Session.ChangeFilters(f => f.DueSoon = !f.DueSoon); break;
+            case "filter-clear": Session.ChangeFilters(f => f.Clear()); break;
+            default:
+                if (id.StartsWith("task-lane-", StringComparison.Ordinal)) await MoveSelectedTaskToLaneAsync(id["task-lane-".Length..]);
+                else if (id.StartsWith("task-priority-", StringComparison.Ordinal)) await SetSelectedTaskPriorityAsync(id["task-priority-".Length..]);
+                else if (id.StartsWith("filter-priority-", StringComparison.Ordinal))
+                {
+                    var p = id["filter-priority-".Length..];
+                    Session.ChangeFilters(f => { if (!f.Priorities.Remove(p)) f.Priorities.Add(p); });
+                }
+                else return false;
+                break;
         }
 
         return true;
@@ -445,7 +458,7 @@ public sealed partial class MainWindow
         }
     }
 
-    public async Task ShowSettingsAsync(string? query = null)
+    public async Task ShowSettingsAsync(string? query = null, string? highlight = null)
     {
         if (string.IsNullOrEmpty(_storePath))
         {
@@ -462,8 +475,9 @@ public sealed partial class MainWindow
         // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
         while (true)
         {
-            var dialog = new AppSettingsDialog(_storePath, query) { XamlRoot = Content.XamlRoot };
-            query = null; // only the first pass is filtered; coming back from Sync or Connectors shows everything
+            var dialog = new AppSettingsDialog(_storePath, query, highlight) { XamlRoot = Content.XamlRoot };
+            query = null;
+            highlight = null; // only the first pass is filtered; coming back from Sync or Connectors shows everything
             await ShellDialogs.ShowAsync(dialog);
             if (dialog.ConnectorsRequested)
             {

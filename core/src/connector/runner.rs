@@ -215,6 +215,13 @@ impl Connectors {
                     stopped = Some("Took too long and was stopped.");
                 }
                 if stopped.is_some() {
+                    // openboard-win: kill() ends only the script's cmd.exe; taskkill /T ends what the script started too.
+                    #[cfg(windows)]
+                    {
+                        let mut taskkill = Command::new("taskkill");
+                        std::os::windows::process::CommandExt::creation_flags(&mut taskkill, 0x0800_0000);
+                        let _ = taskkill.args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+                    }
                     let _ = child.kill();
                 }
             }
