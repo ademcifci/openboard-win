@@ -2060,6 +2060,33 @@ try {
         } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
     }
 
+    Step "Shift+F10 on a Home task row opens its menu and Mark done works" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $id = $null
+        try {
+            $id = (& $cli --store $store add $key "Home row menu task" --status doing | ConvertFrom-Json).id
+            Send "^{0}"
+            Start-Sleep -Milliseconds 1500
+            foreach ($round in 1..2) {  # the second round proves focus comes back after the Home refresh
+                $row = Find-NameContains "Home row menu task" 5000
+                if (-not $row) { throw "The Home row for the task was not found (round $round)." }
+                try { $row.SetFocus() } catch { throw "SetFocus on the Home row failed: $($_.Exception.Message)" }
+                Send "+{F10}"
+                $done = Find-Text "Mark done" 3000
+                if (-not $done) { throw "Shift+F10 on a Home task row did not open its menu (round $round)." }
+                if ($round -eq 1) { Send "{ESC}"; Start-Sleep -Milliseconds 500; continue }
+                $done.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            }
+            if (-not (Wait-TaskDone $id)) { throw "Mark done from the Home row menu did not move the task to Done." }
+        }
+        finally {
+            Dismiss-Overlays
+            if ($id) { & $cli --store $store delete $id --yes 2>$null | Out-Null }
+            Send "%1"; Start-Sleep -Milliseconds 600
+        }
+    }
+
     Step "Ctrl+Alt+M opens the new-module field" {
         Dismiss-Overlays
         Ensure-BoardOpen

@@ -10,7 +10,9 @@
             <Button
                 Margin="0,0,0,2"
                 HorizontalContentAlignment="Stretch"
+                AutomationProperties.Name="{x:Bind AccessibleName}"
                 Click="OnHomeTaskClick"
+                ContextRequested="OnHomeTaskContextRequested"
                 Style="{StaticResource OpenBoardTileButtonStyle}"
                 Tag="{x:Bind}">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" MinHeight="36" Padding="6,0">
@@ -70,6 +72,7 @@
                     Spacing="8"
                     VerticalAlignment="Center">
                     <Button
+                        x:Name="SearchButton"
                         AutomationProperties.Name="Search"
                         Click="OnSearchClick"
                         Style="{StaticResource BoardToolbarButtonStyle}">

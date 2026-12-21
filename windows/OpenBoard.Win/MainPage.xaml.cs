@@ -261,6 +261,75 @@ public sealed partial class MainPage : Page
         Shell.OpenProjectById(row.ProjectId, row.TaskId);
     }
 
+    private async void OnHomeTaskContextRequested(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs e)
+    {
+        if (sender is not Button { Tag: HomeTaskRow row } button || Shell is not { } shell) return;
+        e.Handled = true;
+        var menu = new MenuFlyout();
+        var open = new MenuFlyoutItem { Text = "Open" };
+        open.Click += (_, _) => shell.OpenProjectById(row.ProjectId, row.TaskId);
+        var copy = new MenuFlyoutItem { Text = "Copy ID" };
+        copy.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(row.Label);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        };
+        menu.Items.Add(open);
+        menu.Items.Add(HomeRowCommand("Mark done", row, "done"));
+        menu.Items.Add(copy);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(HomeRowCommand("Archive", row, "archive"));
+        menu.Items.Add(HomeRowCommand("Delete…", row, "delete"));
+        if (e.TryGetPosition(button, out var point)) menu.ShowAt(button, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+        else menu.ShowAt(button);
+    }
+
+    private MenuFlyoutItem HomeRowCommand(string text, HomeTaskRow row, string verb)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += async (_, _) =>
+        {
+            if (Shell is not { } shell) return;
+            var list = HomeListOf(row);
+            var index = list?.ItemsSource is IList<HomeTaskRow> rows ? rows.IndexOf(row) : -1;
+            if (!await shell.RunHomeTaskCommandAsync(row, verb)) return;
+            await RefreshSpacesHintAsync();
+            FocusHomeRowNear(list, index);
+        };
+        return item;
+    }
+
+    private ItemsControl? HomeListOf(HomeTaskRow row) => row.Section switch
+    {
+        "Overdue" => OverdueTasks,
+        "Due this week" => DueWeekTasks,
+        _ => InProgressTasks,
+    };
+
+    // The row now at the same index, else the one before it, else the search button.
+    private void FocusHomeRowNear(ItemsControl? list, int index)
+    {
+        var count = (list?.ItemsSource as IList<HomeTaskRow>)?.Count ?? 0;
+        foreach (var i in new[] { index, index - 1 })
+        {
+            if (list is not null && i >= 0 && i < count
+                && list.ContainerFromIndex(i) is DependencyObject container
+                && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(container) > 0
+                && FindButton(container) is { } button
+                && button.Focus(FocusState.Programmatic)) return;
+        }
+        SearchButton?.Focus(FocusState.Programmatic);
+    }
+
+    private static Button? FindButton(DependencyObject root)
+    {
+        if (root is Button b) return b;
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            if (FindButton(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i)) is { } hit) return hit;
+        return null;
+    }
+
     private static bool IsOverdue(string due) =>
         DateOnly.TryParse(due, out var date) && date < DateOnly.FromDateTime(DateTime.Today);
 
