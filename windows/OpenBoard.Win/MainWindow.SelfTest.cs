@@ -126,7 +126,7 @@ public sealed partial class MainWindow
                     var swimlanesResult = await CheckSwimlanesAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
-                    var moduleResult = await CheckNewModuleCommandAsync();
+                    var moduleResult = await CheckNewModuleCommandAsync() + "\n" + CheckProjectMenu();
                     var settingsResult = await CheckSidebarPreferenceAsync() + " " + await CheckSettingsSearchAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
                     var focusVisualResult = await CheckFocusVisualsAsync();

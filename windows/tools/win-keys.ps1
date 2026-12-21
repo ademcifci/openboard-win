@@ -1088,6 +1088,24 @@ try {
             } finally { Clear-AllFilters }
         }
 
+        Step "At 800x600 the project menu from a Home tile opens inside the window" {
+            Dismiss-Overlays
+            $proj = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { -not $_.archived } | Select-Object -First 1
+            try {
+                Send "^{0}"
+                Start-Sleep -Milliseconds 800
+                $tile = Find-ByNameAndType $proj.name ([Windows.Automation.ControlType]::Button) 4000
+                if (-not $tile) { throw "The Home tile for $($proj.name) was not found." }
+                $tile.SetFocus()
+                Send "+{F10}"
+                $item = Find-NameContains "Rename" 3000
+                if (-not $item) { throw "Shift+F10 on a Home tile did not open the project menu at 800x600." }
+                $r = $item.Current.BoundingRectangle
+                $w = $script:main.Current.BoundingRectangle
+                if ($r.Left -lt $w.Left -or $r.Top -lt $w.Top -or $r.Right -gt $w.Right -or $r.Bottom -gt $w.Bottom) { throw "The project menu item is outside the window: $r vs $w." }
+            } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
+        }
+
         Step "At 800x600 the Connectors button sits beside the menu, clear of the notice" {
             Dismiss-Overlays
             $folder = $null
@@ -1982,6 +2000,50 @@ try {
         # In seedtwo $key holds both keys ("ST SP"): the first one is the board's project.
         $boardKey = @($key)[0]
         if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $boardKey -and -not $_.archived })) { throw "Esc archived the project anyway." }
+    }
+
+    Step "Shift+F10 opens the project menu on a Home tile, a sidebar row and a dot" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        $proj = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { -not $_.archived } | Select-Object -First 1
+        if (-not $proj) { throw "No project to open the menu on." }
+        $dotName = "$($proj.key) $([char]0xB7) $($proj.name)"
+        try {
+            Send "^{0}"
+            Start-Sleep -Milliseconds 800
+            $app.Refresh()
+            # Home tile: Shift+F10 opens the menu; Rename opens the dialog for that project.
+            $tile = Find-ByNameAndType $proj.name ([Windows.Automation.ControlType]::Button) 4000
+            if (-not $tile) { throw "The Home tile for $($proj.name) was not found." }
+            try { $tile.SetFocus() } catch { throw "SetFocus on the tile failed: $($_.Exception.Message) (class $($tile.Current.ClassName), name $($tile.Current.Name))." }
+            Send "+{F10}"
+            $rename = Find-NameContains "Rename" 3000
+            if (-not $rename) { throw "Shift+F10 on a Home tile did not open the project menu." }
+            $rename.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $box = Find-ByNameAndType "Project name" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "Rename from the Home tile menu did not open the Rename project dialog." }
+            if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $proj.name) { throw "The Rename dialog did not show $($proj.name)." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            # Sidebar row (Home shows the project list).
+            Send "^{0}"  # the menu command opened the project; the project list shows on Home
+            Start-Sleep -Milliseconds 800
+            $row = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.ClassName -eq "ListViewItem" } | Select-Object -First 1
+            if (-not $row) { $seen = (Find-AllSafe ([Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -like "*List*" -or $_.Current.Name -like "*$($proj.name)*" } | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName)/$($_.Current.ClassName)/$($_.Current.Name)" }) -join "; "; throw "No sidebar project row was found. Saw: $seen" }
+            try { $row.SetFocus() } catch { throw "SetFocus on the row failed: $($_.Exception.Message) (class $($row.Current.ClassName), name $($row.Current.Name))." }
+            Send "+{F10}"
+            if (-not (Find-NameContains "Project settings" 3000)) { throw "Shift+F10 on a sidebar row did not open the project menu." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            # Dot (shown beside the project pages).
+            Send "%1"
+            Start-Sleep -Milliseconds 800
+            $dot = Find-NameContains $dotName 3000
+            if (-not $dot) { throw "The dot for $($proj.key) was not found." }
+            try { $dot.SetFocus() } catch { throw "SetFocus on the dot failed: $($_.Exception.Message) (class $($dot.Current.ClassName), name $($dot.Current.Name))." }
+            Send "+{F10}"
+            if (-not (Find-NameContains "Edit theme" 3000)) { throw "Shift+F10 on a dot did not open the project menu." }
+        } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
     }
 
     Step "Ctrl+Alt+M opens the new-module field" {

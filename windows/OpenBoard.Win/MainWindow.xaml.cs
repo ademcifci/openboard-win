@@ -352,6 +352,7 @@ public sealed partial class MainWindow : Window
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot, $"{project.Key} · {project.Name}");
             ToolTipService.SetToolTip(dot, $"{project.Key} · {project.Name}");
             dot.Click += (_, _) => OpenProject(project);
+            dot.ContextRequested += (_, e) => ShowProjectMenu(dot, project, e);
             SpaceDotsHost.Children.Add(dot);
         }
     }
