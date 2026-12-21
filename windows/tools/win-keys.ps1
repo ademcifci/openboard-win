@@ -736,17 +736,9 @@ $script:stepTasks = @()
 $script:retried = @()
 $script:stepsRun = 0
 $script:shots = 0
-function Save-FailShot() {
+function Save-FailShot([string] $step, $failure) {
     $script:shots++
-    try {
-        Add-Type -AssemblyName System.Drawing
-        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $bmp = New-Object Drawing.Bitmap($b.Width, $b.Height)
-        $g = [Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-        $bmp.Save((Join-Path $root "fail-$($script:shots).png"))
-        $g.Dispose(); $bmp.Dispose()
-    } catch { }
+    Save-FailureContext $root $script:shots $step $failure
 }
 
 # Removes what the failed attempt added, and waits until its cards are gone so the retry cannot pass on them.
@@ -773,15 +765,15 @@ function Step([string] $name, [scriptblock] $body, [switch] $Retry) {
     catch {
         $err = $_
         $msg = $err.Exception.Message
-        Save-FailShot
-        if (-not $Retry) { Complete-Step $name $started $watch $err -Diag "fail-$($script:shots).png"; $script:failures += $name; try { Send "{ESC}" } catch { }; return }
+        $diag = Save-FailShot $name $err
+        if (-not $Retry) { Complete-Step $name $started $watch $err -Diag $diag; $script:failures += $name; try { Send "{ESC}" } catch { }; return }
         Write-Host "RETRY ${name}: $msg"
     }
     try { Send "{ESC}" } catch { }
     try { Remove-StepTasks; Reset-BoardState; Ensure-BoardOpen } catch { Write-Host "  reset before the retry failed: $($_.Exception.Message)" }
     $script:stepTasks = @()
     try { & $body; Complete-Step $name $started $watch $null -Retried $true -RetryReason $msg; $script:retried += $name }
-    catch { $err2 = $_; Save-FailShot; Complete-Step $name $started $watch $err2 -Retried $true -RetryReason $msg -Diag "fail-$($script:shots).png"; $script:failures += $name; try { Send "{ESC}" } catch { } }
+    catch { $err2 = $_; $diag2 = Save-FailShot $name $err2; Complete-Step $name $started $watch $err2 -Retried $true -RetryReason $msg -Diag $diag2; $script:failures += $name; try { Send "{ESC}" } catch { } }
 }
 
 function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
