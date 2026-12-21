@@ -298,6 +298,21 @@ public sealed partial class BoardPage
         return null;
     }
 
+    /// <summary>Self-test: where a drop at the centre of a list group's header, last row or Done rail resolves to ("lane:index"), through the mouse's own hit-test.</summary>
+    internal string ListDropForTest(string laneId, string part)
+    {
+        ListHost.UpdateLayout();
+        var stack = _laneStacks[laneId];
+        FrameworkElement target = part switch
+        {
+            "header" => (FrameworkElement)stack.Children[0],
+            "row" => (FrameworkElement)stack.Children[^1],
+            _ => stack,
+        };
+        var centre = target.TransformToVisual(BoardPointerHost).TransformPoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2));
+        return ResolveDropTarget(centre) is { } drop ? $"{drop.LaneId}:{drop.Index}" : "none";
+    }
+
     private async Task GlideGhostAsync(Point landing)
     {
         if (_dragGhost is null)

@@ -1360,10 +1360,17 @@ public sealed partial class BoardPage : Page, IContentPage
                 AutomationProperties.SetSizeOfSet(rail, groups.Count);
                 _navItems[new(groupIndex, 0)] = (rail, null);
                 _navLanes.Add((lane.Id, []));
-                ListHost.Children.Add(rail);
+                // An empty stack under the rail is what a dragged row is dropped on (Done: mark done).
+                var dropStack = new StackPanel { VerticalAlignment = VerticalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch };
+                _laneStacks[lane.Id] = dropStack;
+                var railGrid = new Grid();
+                railGrid.Children.Add(dropStack);
+                railGrid.Children.Add(rail);
+                ListHost.Children.Add(railGrid);
                 continue;
             }
 
+            // Header and rows share one stack so a drop on the header lands first in that lane (the header is not a card, so hit-testing skips it).
             var taskStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 4) };
             _laneStacks[lane.Id] = taskStack;
 
@@ -1391,14 +1398,14 @@ public sealed partial class BoardPage : Page, IContentPage
                 Foreground = TryBrush("OpenBoardMutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = laneHeader.Margin, CornerRadius = new CornerRadius(8) };
+            var headerItem = new BoardFocusItem { Content = laneHeader, LaneId = lane.Id, Margin = new Thickness(0, 12, 0, 4), CornerRadius = new CornerRadius(8) };
             laneHeader.Margin = new Thickness(0);
             AutomationProperties.SetName(headerItem, BoardNav.LaneName(lane.Name, laneTasks.Count));
             AutomationProperties.SetPositionInSet(headerItem, groupIndex + 1);
             AutomationProperties.SetSizeOfSet(headerItem, groups.Count);
             _navItems[new(groupIndex, 0)] = (headerItem, null);
             _navLanes.Add((lane.Id, laneTasks.Select(t => t.Id).ToList()));
-            ListHost.Children.Add(headerItem);
+            taskStack.Children.Add(headerItem);
             for (var i = 0; i < laneTasks.Count; i++)
             {
                 var row = CreateListRow(laneTasks[i]);

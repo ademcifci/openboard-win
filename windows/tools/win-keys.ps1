@@ -1819,6 +1819,52 @@ try {
         Test-BoardListLayout $false
     } -Retry
 
+    Step "List drag moves a row to another lane, and Ctrl+[ moves it back" {
+        Ensure-BoardOpen
+        $drag = Add-BoardTask "List drag task"
+        $anchor = $null
+        try {
+            # List hides empty lanes, so the target lane needs a row of its own to have a header.
+            $anchor = (& $cli --store $store add $key "List drag anchor" --status doing | ConvertFrom-Json).id
+            if ((Wait-ForCard "List drag anchor") -lt 0) { throw "The anchor card did not appear." }
+            Invoke-Palette "layout-list" "Show work items as list"
+            Test-BoardListLayout $true
+            function Wait-TaskStatus([string] $want) {
+                for ($i = 0; $i -lt 16; $i++) {
+                    if ((& $cli --store $store show $drag.id | ConvertFrom-Json).status -eq $want) { return $true }
+                    Start-Sleep -Milliseconds 400
+                }
+                return $false
+            }
+            $row = Find-NameContains "List drag task" 4000
+            $header = Find-NameContains "In Progress," 4000
+            if (-not $row -or -not $header) { throw "The List row or the In Progress group header was not found." }
+            $r = $row.Current.BoundingRectangle; $h = $header.Current.BoundingRectangle
+            Ensure-Foreground
+            [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+            Start-Sleep -Milliseconds 200
+            [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+            $x0 = $r.X + $r.Width / 2; $y0 = $r.Y + $r.Height / 2
+            $x1 = $h.X + $h.Width / 2; $y1 = $h.Y + $h.Height / 2
+            foreach ($step in 1..12) {
+                [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($x0 + ($x1 - $x0) * $step / 12), [int]($y0 + ($y1 - $y0) * $step / 12))
+                [Ob.Win]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 30
+            }
+            Start-Sleep -Milliseconds 200
+            [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            if (-not (Wait-TaskStatus "doing")) { throw "Dragging the List row onto the In Progress header did not move the task." }
+            Click-Card "List drag task"
+            Send "^["
+            if (-not (Wait-TaskStatus "todo")) { throw "Ctrl+[ did not move the task back to To Do." }
+        }
+        finally {
+            Dismiss-Overlays
+            if ($anchor) { & $cli --store $store delete $anchor --yes 2>$null | Out-Null }
+            try { Invoke-Palette "layout-kanban" "Show work items as Kanban" } catch { Dismiss-Overlays }
+        }
+    } -Retry
+
     Step "The command palette can mark a task done" {
         Ensure-BoardOpen
         $donePalette = Add-BoardTask "Done via palette"

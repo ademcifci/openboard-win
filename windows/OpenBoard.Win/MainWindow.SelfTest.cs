@@ -124,6 +124,7 @@ public sealed partial class MainWindow
                     var linksResult = await CheckLinksAsync();
                     var doneLaneResult = await CheckDoneLaneAsync();
                     var swimlanesResult = await CheckSwimlanesAsync();
+                    var listDropResult = await CheckListDropTargetsAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync() + "\n" + CheckProjectMenu();
@@ -139,7 +140,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + swimlanesResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + swimlanesResult + "\n" + listDropResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -3157,6 +3158,67 @@ public sealed partial class MainWindow
 
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
             await Task.Delay(400);
+        }
+    }
+
+    // List layout: a drop on a group header lands first in that lane, on a row in that lane, and on the collapsed Done row marks done.
+    private async Task<string> CheckListDropTargetsAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the list drop check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var previousDisplay = AppPreferences.Board(project.Id);
+        var previousList = Session.BoardListView;
+        var made = new List<string>();
+        var created = new List<string>();
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var lane0 = board.Lanes[0].Id;
+        try
+        {
+            foreach (var (name, status) in new[] { ("A", "doing"), ("B", "doing"), ("D", "done") })
+            {
+                board = await Task.Run(() => StoreClient.CreateLane(_storePath, project.Id, $"LD {name} {suffix}", status));
+                var lane = board.Lanes.Single(l => l.Name == $"LD {name} {suffix}").Id;
+                made.Add(lane);
+                board = await Task.Run(() => StoreClient.CreateTask(_storePath, lane, $"LD task {name} {suffix}"));
+                created.Add(board.Tasks.Single(t => t.Title == $"LD task {name} {suffix}").Id);
+            }
+
+            AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Expanded });
+            Session.SetBoard(board);
+            Session.SetBoardListView(true);
+            await Task.Delay(500);
+            if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
+            void Expect(string laneId, string part, string want)
+            {
+                var got = page.ListDropForTest(laneId, part);
+                if (got != want) throw new InvalidOperationException($"List drop on the {part} of {laneId}: got {got}, wanted {want}.");
+            }
+
+            Expect(made[1], "header", $"{made[1]}:0");
+            Expect(made[0], "header", $"{made[0]}:0");
+            Expect(made[1], "row", $"{made[1]}:1");
+            AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Collapsed });
+            await Task.Delay(500);
+            var done = board.Lanes.Where(l => l.Status.Equals("done", StringComparison.OrdinalIgnoreCase)).Select(l => l.Id).First(id => made.Contains(id));
+            if (!page.ListDropForTest(done, "stack").StartsWith(done + ":", StringComparison.Ordinal))
+                throw new InvalidOperationException("The collapsed Done row in List is not a drop target.");
+            return "List drop targets: headers, rows and the collapsed Done row resolve to their lane.";
+        }
+        finally
+        {
+            Session.SetBoardListView(previousList);
+            AppPreferences.UpdateBoard(project.Id, _ => previousDisplay);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); } catch { }
+            }
+            foreach (var id in made)
+            {
+                try { await Task.Run(() => StoreClient.DeleteLane(_storePath, project.Id, id, lane0)); } catch { }
+            }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(300);
         }
     }
 
