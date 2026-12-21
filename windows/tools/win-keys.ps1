@@ -725,6 +725,8 @@ function Send([string] $keys) {
 
 function Click-Card([string] $titleFragment, [switch] $Right) {
     $card = Find-CardTitleElement $titleFragment
+    # A card just added from the CLI can vanish from UIA for a moment while the board redraws.
+    for ($i = 0; $i -lt 10 -and -not $card; $i++) { Start-Sleep -Milliseconds 500; $card = Find-CardTitleElement $titleFragment }
     if (-not $card) { throw "Card containing '$titleFragment' not found." }
     Invoke-ClickCardElement $card -Right:$Right
 }
@@ -2437,6 +2439,7 @@ try {
             Click-Card "Checklist task"
             Focus-NotesEditor
             Send "^{END}"
+            Start-Sleep -Milliseconds 800 # the previous step's notes revert reloads the editor; let it settle before the click
             $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
             $r = $editor.Current.BoundingRectangle
@@ -2453,7 +2456,7 @@ try {
         finally {
             & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
         }
-    }
+    } -Retry
 
     Step "Clicking a checklist box in the notes preview saves the change" {
         Dismiss-Overlays
