@@ -42,6 +42,7 @@ public static class ShellShortcuts
         new("open-task", "Work items", "Open work item", "Ctrl+O"),
         new("save-task", "Work items", "Save work item", "Ctrl+S"),
         new("task-done", "Work items", "Mark as done", "Ctrl+Enter"),
+        new("notes-act", "Notes", "Tick a checklist item or open a link at the cursor", "Ctrl+Enter or Ctrl+click in notes"),
         new("task-rename", "Work items", "Rename work item", "F2"),
         new("task-add-link", "Work items", "Add link", "Ctrl+Shift+L"),
         new("task-release", "Work items", "Release from agent", "Ctrl+Alt+L"),

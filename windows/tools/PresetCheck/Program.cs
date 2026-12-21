@@ -41,6 +41,25 @@ Expect(ChecklistText.Toggle("text [ ] not a list", 0), null, "bracket inside tex
 Expect(ChecklistText.Toggle("- [ ] a", 5), null, "line out of range");
 Expect(ChecklistText.Toggle("- [ ] a", -1), null, "negative line");
 
+// ChecklistText.BoxIndexAt / LinkAt: what Ctrl+Enter and Ctrl+click act on in the notes editor.
+Expect(ChecklistText.BoxIndexAt("- [ ] a\n- [x] b", 0)?.ToString(), "3", "box: caret at line start");
+Expect(ChecklistText.BoxIndexAt("- [ ] a\n- [x] b", 5)?.ToString(), "3", "box: caret mid-line");
+Expect(ChecklistText.BoxIndexAt("- [ ] a\n- [x] b", 7)?.ToString(), "3", "box: caret at line end");
+Expect(ChecklistText.BoxIndexAt("- [ ] a\n- [x] b", 15)?.ToString(), "11", "box: caret at end of text");
+Expect(ChecklistText.BoxIndexAt("- [ ] a\r- [ ] b", 9)?.ToString(), "11", "box: CR line endings");
+Expect(ChecklistText.BoxIndexAt("- [ ] a\r\n- [ ] b", 12)?.ToString(), "12", "box: CRLF line endings");
+Expect(ChecklistText.BoxIndexAt("1. [ ] n", 3)?.ToString(), "4", "box: numbered item");
+Expect(ChecklistText.BoxIndexAt("plain\n- [ ] a", 2)?.ToString(), null, "box: plain line");
+Expect(ChecklistText.BoxIndexAt("", 0)?.ToString(), null, "box: empty text");
+const string links = "see [docs](https://a.io/x) and [b](http://b.io)";
+Expect(ChecklistText.LinkAt(links, 4), "https://a.io/x", "link: on the bracket");
+Expect(ChecklistText.LinkAt(links, 15), "https://a.io/x", "link: inside the address");
+Expect(ChecklistText.LinkAt(links, 3), null, "link: just before");
+Expect(ChecklistText.LinkAt(links, 26), null, "link: just after");
+Expect(ChecklistText.LinkAt(links, 33), "http://b.io", "link: second link");
+Expect(ChecklistText.LinkAt("[x](ftp://a.b) [y](mailto:a@b)", 3), null, "link: non-http ignored");
+Expect(ChecklistText.LinkAt("[a](https://a.io)\n[b](https://b.io)", 20), "https://b.io", "link: only its own line");
+
 // ListContinuation.OnEnter: what Enter does on list and quote lines. Applies the edit and returns text and caret.
 (string Text, int Caret)? PressEnter(string text, int? caret = null)
 {

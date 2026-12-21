@@ -2288,6 +2288,49 @@ try {
         Start-Sleep -Seconds 3.5
     }
 
+    Step "Ctrl+Enter in the notes ticks the checklist item on the cursor line" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        try {
+            Click-Card "Checklist task"
+            Focus-NotesEditor
+            Send "^{HOME}"
+            Send "^{ENTER}"
+            if (-not (Wait-NotesSaved $notesTask.id "\[x\] first item")) {
+                $notes = (& $cli --store $store show $notesTask.id | ConvertFrom-Json).notes
+                throw "Ctrl+Enter in the notes did not tick the item. Saved notes: '$notes'"
+            }
+        }
+        finally {
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
+    Step "Ctrl+click in the notes ticks the checklist item that was clicked" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        try {
+            Click-Card "Checklist task"
+            Focus-NotesEditor
+            Send "^{END}"
+            $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+            $r = $editor.Current.BoundingRectangle
+            Ensure-Foreground
+            [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + 30), [int]($r.Y + 18))
+            [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, 0, [IntPtr]::Zero)
+            [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, [Ob.Win]::KeyeventfKeyup, [IntPtr]::Zero)
+            if (-not (Wait-NotesSaved $notesTask.id "\[x\] first item")) {
+                $notes = (& $cli --store $store show $notesTask.id | ConvertFrom-Json).notes
+                throw "Ctrl+click in the notes did not tick the item. Saved notes: '$notes'"
+            }
+        }
+        finally {
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
     Step "Clicking a checklist box in the notes preview saves the change" {
         Dismiss-Overlays
         Ensure-BoardOpen
