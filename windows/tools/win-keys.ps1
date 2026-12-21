@@ -1763,6 +1763,22 @@ try {
         } finally { Clear-AllFilters }
     }
 
+    Step "Filters are remembered for the project in preferences" {
+        Ensure-BoardOpen
+        $prefFile = Join-Path $env:OPENBOARD_PREFERENCES_DIR "OpenBoard\preferences.json"
+        function Read-SavedPriorities {
+            $f = (Get-Content -Raw $prefFile | ConvertFrom-Json).Filters
+            if ($f) { @($f.PSObject.Properties | ForEach-Object { $_.Value.Priorities } | ForEach-Object { $_ }) } else { @() }
+        }
+        try {
+            Invoke-Palette "filter-priority-low" "Filter by Low priority"
+            $got = @()
+            for ($i = 0; $i -lt 20 -and $got -notcontains "low"; $i++) { Start-Sleep -Milliseconds 300; $got = Read-SavedPriorities }
+            if ($got -notcontains "low") { throw ("The low-priority filter was not saved: " + (Get-Content -Raw $prefFile)) }
+        } finally { Clear-AllFilters }
+        if ((Read-SavedPriorities).Count -ne 0) { throw "Clearing filters left the saved entry behind." }
+    }
+
     Step "The command palette toggles list and Kanban layouts" {
         Ensure-BoardOpen
         Invoke-Palette "layout-list" "Show work items as list"

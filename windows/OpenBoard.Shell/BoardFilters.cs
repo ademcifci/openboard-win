@@ -2,6 +2,8 @@ using OpenBoard.Core;
 
 namespace OpenBoard.Shell;
 
+public sealed record BoardFilterState(string[] Kinds, string[] Priorities, string[] LabelIds, string? ModuleId, bool HideDone, bool DueSoon);
+
 /// <summary>Board filters: OR inside a category, AND across categories (as on the Mac).</summary>
 public sealed class BoardFilters
 {
@@ -15,6 +17,23 @@ public sealed class BoardFilters
     public bool IsActive =>
         Kinds.Count > 0 || Priorities.Count > 0 || LabelIds.Count > 0
         || ModuleId is not null || HideDone || DueSoon;
+
+    /// <summary>What to remember for a project; null when no filter is on.</summary>
+    public BoardFilterState? Save() => IsActive
+        ? new BoardFilterState([.. Kinds], [.. Priorities], [.. LabelIds], ModuleId, HideDone, DueSoon)
+        : null;
+
+    public void Load(BoardFilterState? state)
+    {
+        Clear();
+        if (state is null) return;
+        foreach (var kind in state.Kinds ?? []) Kinds.Add(kind);
+        foreach (var priority in state.Priorities ?? []) Priorities.Add(priority);
+        foreach (var id in state.LabelIds ?? []) LabelIds.Add(id);
+        ModuleId = state.ModuleId;
+        HideDone = state.HideDone;
+        DueSoon = state.DueSoon;
+    }
 
     public bool ScopeIsActive => ModuleId is not null || LabelIds.Count > 0;
 

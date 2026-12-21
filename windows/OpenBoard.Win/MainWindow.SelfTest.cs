@@ -449,6 +449,14 @@ public sealed partial class MainWindow
                 Session.ClearFilters();
                 await Task.Delay(300);
             }
+
+            var id = Session.Project!.Project.Id;
+            Session.ChangeFilters(f => f.Priorities.Add("high"));
+            if (AppPreferences.Filters(id)?.Priorities.Contains("high") != true)
+                throw new InvalidOperationException("A filter was not remembered in preferences.");
+            Session.ClearFilters();
+            if (AppPreferences.Filters(id) is not null)
+                throw new InvalidOperationException("Clearing filters left the remembered entry.");
         }
         finally
         {

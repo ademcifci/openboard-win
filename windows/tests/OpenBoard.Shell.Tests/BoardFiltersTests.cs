@@ -112,4 +112,26 @@ public sealed class BoardFiltersTests
         Assert.Equal("m1", f.ModuleId);
         Assert.Contains("l1", f.LabelIds);
     }
+
+    [Fact]
+    public void Save_and_Load_round_trip_and_inactive_saves_null()
+    {
+        var f = new BoardFilters();
+        Assert.Null(f.Save());
+        f.Kinds.Add("bug");
+        f.Priorities.Add("high");
+        f.LabelIds.Add("l1");
+        f.ModuleId = "m1";
+        f.HideDone = true;
+        var g = new BoardFilters();
+        g.Load(f.Save());
+        Assert.Equal(f.Save()!.Kinds, g.Save()!.Kinds);
+        Assert.Contains("high", g.Priorities);
+        Assert.Contains("l1", g.LabelIds);
+        Assert.Equal("m1", g.ModuleId);
+        Assert.True(g.HideDone);
+        Assert.False(g.DueSoon);
+        g.Load(null);
+        Assert.False(g.IsActive);
+    }
 }

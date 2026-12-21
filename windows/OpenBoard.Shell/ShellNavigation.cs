@@ -96,11 +96,6 @@ public sealed class ShellNavigation
         var newProject = ActiveProject?.Id != project.Id;
         ActiveProject = project;
         ActiveTab = tab;
-        if (newProject)
-        {
-            _session.ClearFilters();
-        }
-
         RaiseChanged(newProject);
     }
 

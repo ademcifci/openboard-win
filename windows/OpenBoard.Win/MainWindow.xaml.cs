@@ -203,6 +203,8 @@ public sealed partial class MainWindow : Window
         // handledEventsToo: the project list may mark the press handled.
         SidebarHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnSidebarPointerPressed), true);
 
+        Session.LoadFilters = AppPreferences.Filters;
+        Session.SaveFilters = AppPreferences.SaveFilters;
         Session.Changed += OnSessionChanged;
         UpdateMenuAvailability();
         RootGrid.ActualThemeChanged += (_, _) =>

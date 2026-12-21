@@ -179,6 +179,19 @@ internal static class AppPreferences
         BoardDisplayChanged?.Invoke();
     }
 
+    /// <summary>Filters remembered for a project on this PC (not synced).</summary>
+    public static BoardFilterState? Filters(string projectId) =>
+        LoadBlob().Filters is { } all && all.TryGetValue(projectId, out var state) ? state : null;
+
+    public static void SaveFilters(string projectId, BoardFilterState? state)
+    {
+        var blob = LoadBlob();
+        var all = blob.Filters ??= [];
+        if (state is null) { if (!all.Remove(projectId)) return; }
+        else all[projectId] = state;
+        SaveBlob(blob);
+    }
+
     private static BoardDisplay GlobalBoard(PreferenceBlob blob) => new()
     {
         ShowBacklog = blob.ShowBacklogColumn ?? true,
@@ -307,6 +320,7 @@ internal static class AppPreferences
         public bool? SidebarLabelsExpanded { get; set; }
         public bool? CompactCardDensity { get; set; }
         public Dictionary<string, BoardDisplay>? Boards { get; set; }
+        public Dictionary<string, BoardFilterState>? Filters { get; set; }
         public bool? ConfirmDeletes { get; set; }
         public bool? NewTasksAtTop { get; set; }
         public bool? OpenTaskInDialog { get; set; }
