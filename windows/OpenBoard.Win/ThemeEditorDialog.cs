@@ -32,7 +32,7 @@ public sealed class ThemeEditorDialog : ContentDialog
     {
         _storePath = storePath;
         _project = project;
-        Title = "Sidebar colors";
+        Title = "Theme colors";
         PrimaryButtonText = "Save";
         CloseButtonText = "Cancel";
         DefaultButton = ContentDialogButton.Primary;
@@ -144,7 +144,7 @@ public sealed class ThemeEditorDialog : ContentDialog
                 DialogChrome.EnsureLabeled(appearanceBox),
                 DialogChrome.Section("Sidebar"),
                 DialogChrome.EnsureLabeled(_sidebarMode),
-                DialogChrome.Hint("Tint the sidebar from these colors."),
+                DialogChrome.Hint(AppPreferences.ThemeTint == "off" ? "Theme colors are off in Settings." : "Tint the sidebar from these colors."),
                 DialogChrome.Section("Presets"),
                 _presetRow,
                 DialogChrome.EnsureLabeled(_color1),

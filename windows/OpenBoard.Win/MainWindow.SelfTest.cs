@@ -697,6 +697,27 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Sidebar text has insufficient contrast on an extreme theme.");
             }
         }
+        var savedTint = AppPreferences.ThemeTint;
+        try
+        {
+            var tintProject = new ProjectSummary { ThemeMode = "auto", ThemeIntensity = 100, ThemeColors = ["#FF0000"] };
+            var shellColor = ObTheme.ShellBase(ObTheme.PageChromeTheme(tintProject, RootGrid.ActualTheme));
+            AppPreferences.ThemeTint = "window";
+            ApplyProjectTheme(tintProject);
+            if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast
+                && RootGrid.Background is SolidColorBrush w && w.Color == shellColor)
+                throw new InvalidOperationException("Theme colors 'window' did not tint the window.");
+            AppPreferences.ThemeTint = "off";
+            ApplyProjectTheme(tintProject);
+            if (RootGrid.Background is not SolidColorBrush plain || plain.Color != shellColor
+                || SidebarGradient.Fill is not LinearGradientBrush off || off.GradientStops.Count != 3)
+                throw new InvalidOperationException("Theme colors 'off' did not leave the window and sidebar untinted.");
+        }
+        finally
+        {
+            AppPreferences.ThemeTint = savedTint;
+            ApplyProjectTheme(ShellNav.ActiveProject);
+        }
         if (SidebarNavList.Parent is not ScrollViewer)
             throw new InvalidOperationException("Sidebar navigation cannot scroll.");
         if (TaskMenuBarItem.Items.OfType<MenuFlyoutItem>().Any(item => item.IsEnabled != (Session.SelectedTask is not null && Session.Project is not null)))

@@ -62,6 +62,18 @@ internal static class AppPreferences
         }
     }
 
+    /// <summary>"window", "sidebar" (default) or "off": where a project's colors tint the chrome.</summary>
+    public static string ThemeTint
+    {
+        get => LoadBlob().ThemeTint is "window" or "off" ? LoadBlob().ThemeTint! : "sidebar";
+        set
+        {
+            var blob = LoadBlob();
+            blob.ThemeTint = value;
+            SaveBlob(blob);
+        }
+    }
+
     public static string AppAppearance
     {
         get => LoadBlob().AppAppearance ?? AppearanceSystem;
@@ -327,5 +339,6 @@ internal static class AppPreferences
         public bool? AutomaticBackups { get; set; }
         public long? LastBackupUtc { get; set; }
         public string? AppAppearance { get; set; }
+        public string? ThemeTint { get; set; }
     }
 }

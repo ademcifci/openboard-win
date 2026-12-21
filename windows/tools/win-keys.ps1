@@ -2117,6 +2117,32 @@ try {
         } finally { Close-Settings }
     }
 
+    Step "Theme colors setting turns the tint off and back" {
+        $prefPath = Join-Path $root "OpenBoard\preferences.json"
+        $readTint = { if (Test-Path $prefPath) { (Get-Content -Raw $prefPath | ConvertFrom-Json).ThemeTint } }
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^k"
+        Start-Sleep -Milliseconds 400
+        Send "theme colors"
+        if (-not (Find-Text "Theme colors" 4000)) { throw "The palette did not list the Theme colors setting." }
+        Start-Sleep -Milliseconds 600
+        Send "{ENTER}"
+        try {
+            $combo = Find-ByNameAndType "Theme colors" ([Windows.Automation.ControlType]::ComboBox) 5000
+            if (-not $combo) { throw "The Theme colors box was not found in Settings." }
+            foreach ($pick in @(@("Off", "off"), @("Sidebar only", "sidebar"))) {
+                $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                $item = Find-ByNameAndType $pick[0] ([Windows.Automation.ControlType]::ListItem) 3000
+                if (-not $item) { throw "'$($pick[0])' is not in the Theme colors list." }
+                $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                Start-Sleep -Milliseconds 600
+                $now = & $readTint
+                if ($now -ne $pick[1]) { throw "preferences.json ThemeTint is '$now', expected '$($pick[1])'." }
+            }
+        } finally { Close-Settings }
+    }
+
     Step "New project suggests a key while typing and creates the project with it" {
         Dismiss-Overlays
         Ensure-Foreground

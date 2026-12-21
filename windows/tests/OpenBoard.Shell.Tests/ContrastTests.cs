@@ -39,4 +39,24 @@ public sealed class ContrastTests
         uint[] surfaces = [0xFFFFFFFF];
         Assert.Equal(0xFF888888u, Contrast.PickFocusRing([0xFFEEEEEE, 0xFF888888, 0xFFCCCCCC], surfaces, 21));
     }
+
+    [Theory]
+    [InlineData(0xFFFFFF00u)] [InlineData(0xFFFF0000u)] [InlineData(0xFF0000FFu)]
+    [InlineData(0xFF00FF00u)] [InlineData(0xFF000000u)] [InlineData(0xFFFFFFFFu)]
+    public void Window_tint_keeps_title_bar_text_readable(uint tint)
+    {
+        // (shell, page text, muted text 0xAARRGGBB) as in ObTheme
+        (uint Shell, uint Text, uint Muted)[] shells =
+        [
+            (0xFFF6F5FAu, 0xFF1D1D1Fu, 0xD2362E4Eu),
+            (0xFF242329u, 0xFFF2F2F7u, 0xDAF2F2F7u),
+        ];
+        foreach (var (shell, text, muted) in shells)
+        {
+            var wash = Contrast.Blend(shell, tint, Contrast.WindowTintFactor);
+            var mutedOnWash = Contrast.Blend(wash, muted, (muted >> 24) / 255.0);
+            Assert.True(Contrast.Ratio(text, wash) >= 4.5, $"page text {Contrast.Ratio(text, wash):0.00} on {wash:X8}");
+            Assert.True(Contrast.Ratio(mutedOnWash, wash) >= 4.5, $"muted text {Contrast.Ratio(mutedOnWash, wash):0.00} on {wash:X8}");
+        }
+    }
 }
