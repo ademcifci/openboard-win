@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using OpenBoard.Shell;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -253,38 +254,29 @@ internal static class MarkdownPreview
         };
     }
 
-    private static readonly Regex CodeTokens = new(
-        "(?<comment>//.*$|#.*$|--.*$)|(?<string>\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')|(?<number>\\b[0-9]+(?:\\.[0-9]+)?\\b)|(?<keyword>\\b(?:async|await|break|case|class|const|continue|def|else|enum|export|false|fn|for|func|function|if|impl|import|in|let|match|mod|mut|new|null|pub|return|self|static|struct|switch|throw|true|try|type|use|var|void|while)\\b)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-
     private static void AppendCode(TextBlock block, string line, string? language)
     {
-        if (string.IsNullOrWhiteSpace(language) || line.Length > 10000)
+        var tokens = CodeTokens.Tokens(line, language);
+        if (tokens.Count == 0)
         {
             block.Inlines.Add(new Run { Text = line });
             return;
         }
         var dark = (App.MainWindowInstance as MainWindow)?.CurrentPageChromeTheme == ElementTheme.Dark;
+        // High Contrast: the system colours apply, so only the italic and SemiBold cues are kept.
+        var plain = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
         var index = 0;
-        try
+        foreach (var (start, length, kind) in tokens)
         {
-            foreach (Match match in CodeTokens.Matches(line))
-            {
-                if (match.Index > index) block.Inlines.Add(new Run { Text = line[index..match.Index] });
-                var color = match.Groups["comment"].Success ? (dark ? "#A3B6A0" : "#416E3C")
-                    : match.Groups["string"].Success ? (dark ? "#E6BA8D" : "#8D3C20")
-                    : match.Groups["number"].Success ? (dark ? "#C4A8ED" : "#7240A2")
-                    : (dark ? "#92C6F2" : "#005A9E");
-                block.Inlines.Add(new Run { Text = match.Value, Foreground = new SolidColorBrush(ParseColor(color)) });
-                index = match.Index + match.Length;
-            }
-            if (index < line.Length) block.Inlines.Add(new Run { Text = line[index..] });
+            if (start > index) block.Inlines.Add(new Run { Text = line[index..start] });
+            var run = new Run { Text = line.Substring(start, length) };
+            if (!plain) run.Foreground = new SolidColorBrush(ParseColor("#" + CodeTokens.Color(kind, dark).ToString("X6")));
+            if (kind == CodeKind.Comment) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
+            else if (kind == CodeKind.Keyword) run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            block.Inlines.Add(run);
+            index = start + length;
         }
-        catch (RegexMatchTimeoutException)
-        {
-            block.Inlines.Clear();
-            block.Inlines.Add(new Run { Text = line });
-        }
+        if (index < line.Length) block.Inlines.Add(new Run { Text = line[index..] });
     }
 
     private static Color ParseColor(string hex) => Color.FromArgb(255,

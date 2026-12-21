@@ -861,6 +861,13 @@ public sealed partial class MainWindow
         if (string.Concat(code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Select(run => run.Text)) != "let value = 42;"
             || !code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => run.Foreground is not null))
             throw new InvalidOperationException("Markdown code highlighting lost text or did not apply color.");
+        MarkdownPreview.Populate(host, "```python\ndef f(): # note\n```");
+        var pyCode = (TextBlock)((StackPanel)((ScrollViewer)((StackPanel)((Border)host.Children[0]).Child).Children[1]).Content).Children[0];
+        var pyRuns = pyCode.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().ToList();
+        if (string.Concat(pyRuns.Select(run => run.Text)) != "def f(): # note"
+            || !pyRuns.Any(run => run.Text == "# note" && run.FontStyle == Windows.UI.Text.FontStyle.Italic)
+            || !pyRuns.Any(run => run.Text == "def" && run.FontWeight == Microsoft.UI.Text.FontWeights.SemiBold))
+            throw new InvalidOperationException("Python code fence lost text or its comment and keyword cues.");
         MarkdownPreview.Populate(host, "#### A **bold** heading\n_italic_ and __bold__\nnormal_identifier");
         if (host.Children.Count != 3 || host.Children[0] is not TextBlock heading
             || !heading.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => run.Text == "bold"
