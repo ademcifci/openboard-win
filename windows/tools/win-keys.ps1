@@ -9,6 +9,7 @@ param([switch]$Debug, [switch]$Narrow, [switch]$SeedTwo, [string]$Only, [string]
 $ErrorActionPreference = "Stop"
 if ($SyncPeer -and -not $Only) { $Only = "Sync peer" }
 . (Join-Path $PSScriptRoot "test-app.ps1")
+. (Join-Path $PSScriptRoot "test-log.ps1")
 Stop-StaleTestApp
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace Ob -Name Win -MemberDefinition @'
@@ -735,17 +736,9 @@ $script:stepTasks = @()
 $script:retried = @()
 $script:stepsRun = 0
 $script:shots = 0
-function Save-FailShot() {
+function Save-FailShot([string] $step, $failure) {
     $script:shots++
-    try {
-        Add-Type -AssemblyName System.Drawing
-        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $bmp = New-Object Drawing.Bitmap($b.Width, $b.Height)
-        $g = [Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-        $bmp.Save((Join-Path $root "fail-$($script:shots).png"))
-        $g.Dispose(); $bmp.Dispose()
-    } catch { }
+    Save-FailureContext $root $script:shots $step $failure
 }
 
 # Removes what the failed attempt added, and waits until its cards are gone so the retry cannot pass on them.
@@ -765,18 +758,22 @@ function Step([string] $name, [scriptblock] $body, [switch] $Retry) {
     if ($script:Only -and -not (@($script:Only -split "\|") | Where-Object { $name -like "*$_*" })) { return } # -Only "a|b" runs several
     $script:stepTasks = @()
     $script:stepsRun++
-    try { & $body; Write-Host "PASS $name"; return }
+    $script:StepSkipped = $null
+    $started = Get-Date
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try { & $body; Complete-Step $name $started $watch $null; return }
     catch {
-        $msg = $_.Exception.Message
-        Save-FailShot
-        if (-not $Retry) { Write-Host "FAIL $name`n  $msg"; $script:failures += $name; try { Send "{ESC}" } catch { }; return }
+        $err = $_
+        $msg = $err.Exception.Message
+        $diag = Save-FailShot $name $err
+        if (-not $Retry) { Complete-Step $name $started $watch $err -Diag $diag; $script:failures += $name; try { Send "{ESC}" } catch { }; return }
         Write-Host "RETRY ${name}: $msg"
     }
     try { Send "{ESC}" } catch { }
     try { Remove-StepTasks; Reset-BoardState; Ensure-BoardOpen } catch { Write-Host "  reset before the retry failed: $($_.Exception.Message)" }
     $script:stepTasks = @()
-    try { & $body; Write-Host "PASS $name (retried)"; $script:retried += $name }
-    catch { Save-FailShot; Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name; try { Send "{ESC}" } catch { } }
+    try { & $body; Complete-Step $name $started $watch $null -Retried $true -RetryReason $msg; $script:retried += $name }
+    catch { $err2 = $_; $diag2 = Save-FailShot $name $err2; Complete-Step $name $started $watch $err2 -Retried $true -RetryReason $msg -Diag $diag2; $script:failures += $name; try { Send "{ESC}" } catch { } }
 }
 
 function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
@@ -1577,7 +1574,7 @@ try {
     }
 
     Step "Linking a commit shows its short hash in the task panel" {
-        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host "  SKIP: git is not installed here."; return }
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Skip-Step "git is not installed here."; return }
         $repo = Join-Path ([IO.Path]::GetTempPath()) ("ob-repo-" + [Guid]::NewGuid().ToString("N"))
         $task = $null
         try {

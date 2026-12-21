@@ -47,6 +47,8 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_NOLOGO = "1"
 $tools = Join-Path $windows "tools"
 $global:LASTEXITCODE = 0
+. "$tools\test-log.ps1"
+$env:OPENBOARD_TEST_STEPS = Join-Path $results "$Test.steps.jsonl"  # one JSON line per finished step; test-vm.ps1 reads it
 Start-Transcript (Join-Path $results "$Test.log") | Out-Null
 try {
     switch ($Test) {
@@ -62,11 +64,15 @@ try {
     $code = $LASTEXITCODE
 } catch {
     Write-Host "FAIL $Test`n  $($_.Exception.Message)"
+    $script:StepNo = @(Get-Content $env:OPENBOARD_TEST_STEPS -ErrorAction SilentlyContinue).Count
+    Write-StepRecord "(suite stopped)" "FAIL" (Get-Date) 0 $false $null $_.Exception.Message
     $code = 1
 }
 Stop-Transcript | Out-Null
 # The test scripts leave their detailed logs in temp folders, which vanish with the sandbox.
 $keep = Join-Path $results "$Test-files"
+New-Item -ItemType Directory -Force $keep | Out-Null
+Copy-Item (Join-Path ([IO.Path]::GetTempPath()) "OpenBoard-*.log") $keep -ErrorAction SilentlyContinue
 Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "openboard-*" | ForEach-Object {
     robocopy $_.FullName (Join-Path $keep $_.Name) *.log *.txt *.png /S /NFL /NDL /NJH /NJS /NP | Out-Null
 }

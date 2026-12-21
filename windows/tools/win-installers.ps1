@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "test-app.ps1")
+. (Join-Path $PSScriptRoot "test-log.ps1")
 Stop-StaleTestApp
 
 $windows = Split-Path $PSScriptRoot -Parent
@@ -35,8 +36,10 @@ function Get-DataListing {
 }
 
 function Step([string] $name, [scriptblock] $body) {
-    try { & $body; Write-Host "PASS $name" }
-    catch { Write-Host "FAIL $name`n  $($_.Exception.Message)"; $script:failures += $name }
+    $started = Get-Date
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try { & $body; Complete-Step $name $started $watch $null }
+    catch { Complete-Step $name $started $watch $_; $script:failures += $name }
 }
 
 function Assert([bool] $condition, [string] $message) { if (-not $condition) { throw $message } }
