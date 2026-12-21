@@ -139,6 +139,8 @@ public sealed class LiveMarkdownNotesControl : UserControl
         _editor.KeyboardAccelerators.Add(bold);
         _editor.KeyboardAccelerators.Add(italic);
         _editor.PreviewKeyDown += OnEditorPreviewKeyDown;
+        _editor.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnEditorPointerReleased), true);
+        AutomationProperties.SetHelpText(_editor, "Ctrl+Enter ticks a checklist item or opens the link at the cursor");
         GotFocus += (_, _) => SetFocusWithin(true);
         LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -382,6 +384,18 @@ public sealed class LiveMarkdownNotesControl : UserControl
     // editors. Enter with Ctrl, Shift or Alt, a selection, or on any other line is left alone.
     private void OnEditorPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Enter && _editor.SelectionLength == 0
+            && KeyIsDown(VirtualKey.Control) && !KeyIsDown(VirtualKey.Shift) && !KeyIsDown(VirtualKey.Menu))
+        {
+            // Handled only when something was ticked or opened, so Ctrl+Enter on a plain line still marks the task done.
+            if (ActAtCaret())
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (e.Key != VirtualKey.Enter || _editor.SelectionLength != 0
             || KeyIsDown(VirtualKey.Control) || KeyIsDown(VirtualKey.Shift) || KeyIsDown(VirtualKey.Menu))
         {
@@ -398,6 +412,52 @@ public sealed class LiveMarkdownNotesControl : UserControl
         _editor.Select(edit.Start, edit.Length);
         _editor.SelectedText = edit.Replacement;
         _editor.Select(edit.Start + edit.Replacement.Length, 0);
+    }
+
+    // Opens the link under the caret, else flips the checklist box on its line. False when neither applies.
+    private bool ActAtCaret()
+    {
+        var text = _editor.Text;
+        var caret = _editor.SelectionStart;
+        if (ChecklistText.LinkAt(text, caret) is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            _ = Launcher.LaunchUriAsync(uri);
+            return true;
+        }
+
+        if (ChecklistText.BoxIndexAt(text, caret) is not { } box)
+        {
+            return false;
+        }
+
+        var ticked = text[box] == ' ';
+        // Through the selection: one undoable edit that raises TextChanged (autosave).
+        _editor.Select(box, 1);
+        _editor.SelectedText = ticked ? "x" : " ";
+        _editor.Select(caret, 0);
+        Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(_editor)?.RaiseNotificationEvent(
+            Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationKind.ActionCompleted,
+            Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationProcessing.ImportantMostRecent,
+            ticked ? "Checked" : "Unchecked", "notes-checklist");
+        return true;
+    }
+
+    private void OnEditorPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.GetCurrentPoint(_editor).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased
+            || !KeyIsDown(VirtualKey.Control))
+        {
+            return;
+        }
+
+        // The TextBox has moved the caret by now; act once it has settled.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_editor.SelectionLength == 0)
+            {
+                ActAtCaret();
+            }
+        });
     }
 
     // Redraw and tell the host (which autosaves) here instead of waiting for TextChanged.

@@ -352,6 +352,12 @@ public sealed partial class BoardPage : Page, IContentPage
                     var task = snapshot.Tasks.FirstOrDefault(task => task.Id == _args.SelectedTaskId);
                     if (task is not null)
                     {
+                        // A task opened from Home/search must not hide behind a remembered filter.
+                        if (!VisibleTasks(snapshot).Any(t => t.Id == task.Id))
+                        {
+                            Shell?.Session.ClearFilters();
+                        }
+
                         SelectTask(task);
                     }
 

@@ -140,4 +140,34 @@ public sealed class AppSessionTests
         Assert.Null(session.ModuleFilterId);
         Assert.Empty(session.LabelFilterIds);
     }
+
+    [Fact]
+    public void Filters_are_restored_per_project()
+    {
+        var store = new Dictionary<string, BoardFilterState?>();
+        var session = new AppSession { LoadFilters = id => store.GetValueOrDefault(id), SaveFilters = (id, s) => store[id] = s };
+        session.SetProject(SampleProject("a"));
+        session.ChangeFilters(f => f.Priorities.Add("high"));
+        session.SetProject(SampleProject("b"));
+        Assert.False(session.Filters.IsActive);
+        session.ChangeFilters(f => f.HideDone = true);
+        session.SetProject(SampleProject("a"));
+        Assert.Contains("high", session.Filters.Priorities);
+        Assert.False(session.Filters.HideDone);
+        session.SetProject(null);
+        Assert.False(session.Filters.IsActive);
+        Assert.Equal(2, store.Count);
+    }
+
+    [Fact]
+    public void Clearing_filters_removes_the_saved_entry()
+    {
+        var store = new Dictionary<string, BoardFilterState?>();
+        var session = new AppSession { LoadFilters = id => store.GetValueOrDefault(id), SaveFilters = (id, s) => store[id] = s };
+        session.SetProject(SampleProject("a"));
+        session.ChangeFilters(f => f.DueSoon = true);
+        Assert.NotNull(store["a"]);
+        session.ClearFilters();
+        Assert.Null(store["a"]);
+    }
 }

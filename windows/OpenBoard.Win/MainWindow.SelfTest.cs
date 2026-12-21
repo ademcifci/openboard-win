@@ -126,7 +126,7 @@ public sealed partial class MainWindow
                     var swimlanesResult = await CheckSwimlanesAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
-                    var moduleResult = await CheckNewModuleCommandAsync();
+                    var moduleResult = await CheckNewModuleCommandAsync() + "\n" + CheckProjectMenu();
                     var settingsResult = await CheckSidebarPreferenceAsync() + " " + await CheckSettingsSearchAsync();
                     var chromeResult = CheckShellReadability() + " " + await CheckShellNoticeAsync();
                     var focusVisualResult = await CheckFocusVisualsAsync();
@@ -449,6 +449,14 @@ public sealed partial class MainWindow
                 Session.ClearFilters();
                 await Task.Delay(300);
             }
+
+            var id = Session.Project!.Project.Id;
+            Session.ChangeFilters(f => f.Priorities.Add("high"));
+            if (AppPreferences.Filters(id)?.Priorities.Contains("high") != true)
+                throw new InvalidOperationException("A filter was not remembered in preferences.");
+            Session.ClearFilters();
+            if (AppPreferences.Filters(id) is not null)
+                throw new InvalidOperationException("Clearing filters left the remembered entry.");
         }
         finally
         {
@@ -688,6 +696,27 @@ public sealed partial class MainWindow
                 if (Contrast(ObTheme.SidebarTextSecondary(dark), worst) < 4.5)
                     throw new InvalidOperationException("Sidebar text has insufficient contrast on an extreme theme.");
             }
+        }
+        var savedTint = AppPreferences.ThemeTint;
+        try
+        {
+            var tintProject = new ProjectSummary { ThemeMode = "auto", ThemeIntensity = 100, ThemeColors = ["#FF0000"] };
+            var shellColor = ObTheme.ShellBase(ObTheme.PageChromeTheme(tintProject, RootGrid.ActualTheme));
+            AppPreferences.ThemeTint = "window";
+            ApplyProjectTheme(tintProject);
+            if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast
+                && RootGrid.Background is SolidColorBrush w && w.Color == shellColor)
+                throw new InvalidOperationException("Theme colors 'window' did not tint the window.");
+            AppPreferences.ThemeTint = "off";
+            ApplyProjectTheme(tintProject);
+            if (RootGrid.Background is not SolidColorBrush plain || plain.Color != shellColor
+                || SidebarGradient.Fill is not LinearGradientBrush off || off.GradientStops.Count != 3)
+                throw new InvalidOperationException("Theme colors 'off' did not leave the window and sidebar untinted.");
+        }
+        finally
+        {
+            AppPreferences.ThemeTint = savedTint;
+            ApplyProjectTheme(ShellNav.ActiveProject);
         }
         if (SidebarNavList.Parent is not ScrollViewer)
             throw new InvalidOperationException("Sidebar navigation cannot scroll.");

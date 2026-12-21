@@ -10,12 +10,12 @@ namespace OpenBoard_Win;
 
 public sealed class ThemeEditorDialog : ContentDialog
 {
-    private static readonly string[][] Presets =
+    internal static readonly (string Name, string[] Colors)[] Presets =
     [
-        ["#3E63DD", "#8E4EC6", "#D6409F"],
-        ["#0090FF", "#12A594", "#46A758"],
-        ["#BBD8F2", "#C9C8F2", "#DCC6EE"],
-        ["#E7E3EE", "#D9D2F1", "#ECDCEF"],
+        ("Indigo, purple and pink", ["#3E63DD", "#8E4EC6", "#D6409F"]),
+        ("Blue, teal and green", ["#0090FF", "#12A594", "#46A758"]),
+        ("Pale blue, lavender and lilac", ["#BBD8F2", "#C9C8F2", "#DCC6EE"]),
+        ("Mist, lilac and rose", ["#E7E3EE", "#D9D2F1", "#ECDCEF"]),
     ];
 
     private readonly string _storePath;
@@ -32,7 +32,7 @@ public sealed class ThemeEditorDialog : ContentDialog
     {
         _storePath = storePath;
         _project = project;
-        Title = "Sidebar colors";
+        Title = "Theme colors";
         PrimaryButtonText = "Save";
         CloseButtonText = "Cancel";
         DefaultButton = ContentDialogButton.Primary;
@@ -52,7 +52,7 @@ public sealed class ThemeEditorDialog : ContentDialog
         _sidebarMode.SelectedIndex = project.ThemeMode switch { "light" => 1, "dark" => 2, _ => 0 };
 
         var colors = project.ThemeColors;
-        _color1 = new TextBox { PlaceholderText = "#RRGGBB", Header = "Color 1" };
+        _color1 = new TextBox { PlaceholderText = "#RRGGBB", Header = "Color 1 (also the project dot)" };
         _color2 = new TextBox { PlaceholderText = "#RRGGBB (optional)", Header = "Color 2" };
         _color3 = new TextBox { PlaceholderText = "#RRGGBB (optional)", Header = "Color 3" };
         DialogChrome.StyleField(_color1);
@@ -78,16 +78,16 @@ public sealed class ThemeEditorDialog : ContentDialog
         {
             var button = new Button
             {
-                Content = PresetSwatch(preset),
-                Tag = preset,
+                Content = PresetSwatch(preset.Colors),
+                Tag = preset.Colors,
                 Width = 48,
                 Height = 40,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(8),
                 Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
             };
-            ToolTipService.SetToolTip(button, "Apply color preset");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Apply color preset");
+            ToolTipService.SetToolTip(button, $"Apply {preset.Name}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"Apply {preset.Name}");
             button.Click += (_, _) => ApplyPreset((string[])button.Tag!);
             _presetRow.Children.Add(button);
         }
@@ -144,7 +144,7 @@ public sealed class ThemeEditorDialog : ContentDialog
                 DialogChrome.EnsureLabeled(appearanceBox),
                 DialogChrome.Section("Sidebar"),
                 DialogChrome.EnsureLabeled(_sidebarMode),
-                DialogChrome.Hint("Tint the sidebar from these colors."),
+                DialogChrome.Hint(AppPreferences.ThemeTint == "off" ? "Theme colors are off in Settings." : "Tint the sidebar from these colors."),
                 DialogChrome.Section("Presets"),
                 _presetRow,
                 DialogChrome.EnsureLabeled(_color1),
@@ -191,7 +191,7 @@ public sealed class ThemeEditorDialog : ContentDialog
             },
         };
 
-    private static UIElement PresetSwatch(string[] colors) =>
+    internal static UIElement PresetSwatch(string[] colors) =>
         new StackPanel
         {
             Orientation = Orientation.Horizontal,

@@ -214,6 +214,7 @@
                                     AutomationProperties.HelpText="{x:Bind Summary}"
                                     Margin="0,0,12,12"
                                     Click="OnProjectTileClick"
+                                    ContextRequested="OnProjectTileContextRequested"
                                     Style="{StaticResource OpenBoardTileButtonStyle}"
                                     Tag="{x:Bind Id}">
                                     <Border Padding="16,14" CornerRadius="12"

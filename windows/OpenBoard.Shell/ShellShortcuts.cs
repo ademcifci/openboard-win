@@ -57,6 +57,7 @@ public static class ShellShortcuts
 
         new("bold", "Notes", "Bold", "Ctrl+B"),
         new("italic", "Notes", "Italic", "Ctrl+I"),
+        new("notes-act", "Notes", "Tick a checklist item or open a link at the cursor", "Ctrl+Enter or Ctrl+click in notes"),
     ];
 
     /// <summary>The keys for a command id, or "" when it has none.</summary>

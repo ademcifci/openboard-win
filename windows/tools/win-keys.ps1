@@ -725,6 +725,8 @@ function Send([string] $keys) {
 
 function Click-Card([string] $titleFragment, [switch] $Right) {
     $card = Find-CardTitleElement $titleFragment
+    # A card just added from the CLI can vanish from UIA for a moment while the board redraws.
+    for ($i = 0; $i -lt 10 -and -not $card; $i++) { Start-Sleep -Milliseconds 500; $card = Find-CardTitleElement $titleFragment }
     if (-not $card) { throw "Card containing '$titleFragment' not found." }
     Invoke-ClickCardElement $card -Right:$Right
 }
@@ -1086,6 +1088,39 @@ try {
                 Pick-MenuItem "Clear filter"
                 Wait-ForFocusClass $null "Filter tasks" | Out-Null
             } finally { Clear-AllFilters }
+        }
+
+        Step "At 800x600 the project menu from a Home tile opens inside the window" {
+            Dismiss-Overlays
+            $proj = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { -not $_.archived } | Select-Object -First 1
+            try {
+                Send "^{0}"
+                Start-Sleep -Milliseconds 800
+                $tile = Find-ByNameAndType $proj.name ([Windows.Automation.ControlType]::Button) 4000
+                if (-not $tile) { throw "The Home tile for $($proj.name) was not found." }
+                $tile.SetFocus()
+                Send "+{F10}"
+                $item = Find-NameContains "Rename" 3000
+                if (-not $item) { throw "Shift+F10 on a Home tile did not open the project menu at 800x600." }
+                $r = $item.Current.BoundingRectangle
+                $w = $script:main.Current.BoundingRectangle
+                if ($r.Left -lt $w.Left -or $r.Top -lt $w.Top -or $r.Right -gt $w.Right -or $r.Bottom -gt $w.Bottom) { throw "The project menu item is outside the window: $r vs $w." }
+            } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
+        }
+
+        Step "The new-project composer fits at 800x600 with its icon and color choices" {
+            Dismiss-Overlays
+            try {
+                Send "^%o"
+                Start-Sleep -Milliseconds 600
+                $w = $script:main.Current.BoundingRectangle
+                foreach ($label in "Project icon", "Project colors", "Create project") {
+                    $item = Find-NameContains $label 3000
+                    if (-not $item) { throw "'$label' was not found in the new-project composer." }
+                    $r = $item.Current.BoundingRectangle
+                    if ($r.Left -lt $w.Left -or $r.Top -lt $w.Top -or $r.Right -gt $w.Right -or $r.Bottom -gt $w.Bottom) { throw "'$label' is outside the window: $r vs $w." }
+                }
+            } finally { Send "{ESC}"; Start-Sleep -Milliseconds 400 }
         }
 
         Step "At 800x600 the Connectors button sits beside the menu, clear of the notice" {
@@ -1763,6 +1798,22 @@ try {
         } finally { Clear-AllFilters }
     }
 
+    Step "Filters are remembered for the project in preferences" {
+        Ensure-BoardOpen
+        $prefFile = Join-Path $env:OPENBOARD_PREFERENCES_DIR "OpenBoard\preferences.json"
+        function Read-SavedPriorities {
+            $f = (Get-Content -Raw $prefFile | ConvertFrom-Json).Filters
+            if ($f) { @($f.PSObject.Properties | ForEach-Object { $_.Value.Priorities } | ForEach-Object { $_ }) } else { @() }
+        }
+        try {
+            Invoke-Palette "filter-priority-low" "Filter by Low priority"
+            $got = @()
+            for ($i = 0; $i -lt 20 -and $got -notcontains "low"; $i++) { Start-Sleep -Milliseconds 300; $got = Read-SavedPriorities }
+            if ($got -notcontains "low") { throw ("The low-priority filter was not saved: " + (Get-Content -Raw $prefFile)) }
+        } finally { Clear-AllFilters }
+        if ((Read-SavedPriorities).Count -ne 0) { throw "Clearing filters left the saved entry behind." }
+    }
+
     Step "The command palette toggles list and Kanban layouts" {
         Ensure-BoardOpen
         Invoke-Palette "layout-list" "Show work items as list"
@@ -1968,6 +2019,50 @@ try {
         if (-not ((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq $boardKey -and -not $_.archived })) { throw "Esc archived the project anyway." }
     }
 
+    Step "Shift+F10 opens the project menu on a Home tile, a sidebar row and a dot" {
+        Dismiss-Overlays
+        Ensure-Foreground
+        $proj = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { -not $_.archived } | Select-Object -First 1
+        if (-not $proj) { throw "No project to open the menu on." }
+        $dotName = "$($proj.key) $([char]0xB7) $($proj.name)"
+        try {
+            Send "^{0}"
+            Start-Sleep -Milliseconds 800
+            $app.Refresh()
+            # Home tile: Shift+F10 opens the menu; Rename opens the dialog for that project.
+            $tile = Find-ByNameAndType $proj.name ([Windows.Automation.ControlType]::Button) 4000
+            if (-not $tile) { throw "The Home tile for $($proj.name) was not found." }
+            try { $tile.SetFocus() } catch { throw "SetFocus on the tile failed: $($_.Exception.Message) (class $($tile.Current.ClassName), name $($tile.Current.Name))." }
+            Send "+{F10}"
+            $rename = Find-NameContains "Rename" 3000
+            if (-not $rename) { throw "Shift+F10 on a Home tile did not open the project menu." }
+            $rename.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $box = Find-ByNameAndType "Project name" ([Windows.Automation.ControlType]::Edit) 4000
+            if (-not $box) { throw "Rename from the Home tile menu did not open the Rename project dialog." }
+            if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $proj.name) { throw "The Rename dialog did not show $($proj.name)." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            # Sidebar row (Home shows the project list).
+            Send "^{0}"  # the menu command opened the project; the project list shows on Home
+            Start-Sleep -Milliseconds 800
+            $row = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.ClassName -eq "ListViewItem" } | Select-Object -First 1
+            if (-not $row) { $seen = (Find-AllSafe ([Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -like "*List*" -or $_.Current.Name -like "*$($proj.name)*" } | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName)/$($_.Current.ClassName)/$($_.Current.Name)" }) -join "; "; throw "No sidebar project row was found. Saw: $seen" }
+            try { $row.SetFocus() } catch { throw "SetFocus on the row failed: $($_.Exception.Message) (class $($row.Current.ClassName), name $($row.Current.Name))." }
+            Send "+{F10}"
+            if (-not (Find-NameContains "Project settings" 3000)) { throw "Shift+F10 on a sidebar row did not open the project menu." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 600
+            # Dot (shown beside the project pages).
+            Send "%1"
+            Start-Sleep -Milliseconds 800
+            $dot = Find-NameContains $dotName 3000
+            if (-not $dot) { throw "The dot for $($proj.key) was not found." }
+            try { $dot.SetFocus() } catch { throw "SetFocus on the dot failed: $($_.Exception.Message) (class $($dot.Current.ClassName), name $($dot.Current.Name))." }
+            Send "+{F10}"
+            if (-not (Find-NameContains "Edit theme" 3000)) { throw "Shift+F10 on a dot did not open the project menu." }
+        } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
+    }
+
     Step "Ctrl+Alt+M opens the new-module field" {
         Dismiss-Overlays
         Ensure-BoardOpen
@@ -2024,6 +2119,32 @@ try {
         } finally { Close-Settings }
     }
 
+    Step "Theme colors setting turns the tint off and back" {
+        $prefPath = Join-Path $root "OpenBoard\preferences.json"
+        $readTint = { if (Test-Path $prefPath) { (Get-Content -Raw $prefPath | ConvertFrom-Json).ThemeTint } }
+        Dismiss-Overlays
+        Ensure-Foreground
+        Send "^k"
+        Start-Sleep -Milliseconds 400
+        Send "theme colors"
+        if (-not (Find-Text "Theme colors" 4000)) { throw "The palette did not list the Theme colors setting." }
+        Start-Sleep -Milliseconds 600
+        Send "{ENTER}"
+        try {
+            $combo = Find-ByNameAndType "Theme colors" ([Windows.Automation.ControlType]::ComboBox) 5000
+            if (-not $combo) { throw "The Theme colors box was not found in Settings." }
+            foreach ($pick in @(@("Off", "off"), @("Sidebar only", "sidebar"))) {
+                $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                $item = Find-ByNameAndType $pick[0] ([Windows.Automation.ControlType]::ListItem) 3000
+                if (-not $item) { throw "'$($pick[0])' is not in the Theme colors list." }
+                $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                Start-Sleep -Milliseconds 600
+                $now = & $readTint
+                if ($now -ne $pick[1]) { throw "preferences.json ThemeTint is '$now', expected '$($pick[1])'." }
+            }
+        } finally { Close-Settings }
+    }
+
     Step "New project suggests a key while typing and creates the project with it" {
         Dismiss-Overlays
         Ensure-Foreground
@@ -2035,10 +2156,31 @@ try {
         if (-not $key) { throw "The Project key box was not found." }
         $key.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("GDN")
         if (-not (Find-Text "Tasks show as GDN-1" 3000)) { throw "The hint did not follow the typed key." }
+        $iconButton = Find-ByNameAndType "Project icon" ([Windows.Automation.ControlType]::Button) 3000
+        if (-not $iconButton) { throw "The Project icon button was not found in the composer." }
+        $iconButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Invoke-ConfirmButton "rocket launch"
+        Start-Sleep -Milliseconds 500
+        $colors = Find-ByNameAndType "Project colors" ([Windows.Automation.ControlType]::ComboBox) 3000
+        if (-not $colors) { throw "The Project colors box was not found in the composer." }
+        $colors.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        $preset = Find-NameContains "Blue, teal and green" 3000
+        if (-not $preset) { throw "The Blue, teal and green preset is not in the colors list." }
+        $preset.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 400
         $key.SetFocus()
         Send "{ENTER}"
         Start-Sleep -Milliseconds 1500
-        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq "GDN" })) { throw "No project with key GDN was created." }
+        $made = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq "GDN" }
+        if (-not $made) { throw "No project with key GDN was created." }
+        if (-not $made.icon) { throw "The project was created without the icon that was picked." }
+        # The CLI projects list has no theme colors: read Color 1 from the theme editor instead.
+        Invoke-Palette "theme" $null
+        $c1 = Find-ByNameAndType "Color 1 (also the project dot)" ([Windows.Automation.ControlType]::Edit) 4000
+        $got = if ($c1) { $c1.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } else { "(editor not found)" }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 400
+        if ($got -ne "#0090FF") { throw "The project did not get the Blue, teal and green colors: Color 1 is '$got'." }
         Send "%1"  # back to the first project so later steps find their board
         Start-Sleep -Milliseconds 800
     }
@@ -2271,6 +2413,50 @@ try {
         Send "^z"   # put the title back; the panel refuses to switch tasks until autosave (about 2 s) has run
         Start-Sleep -Seconds 3.5
     }
+
+    Step "Ctrl+Enter in the notes ticks the checklist item on the cursor line" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        try {
+            Click-Card "Checklist task"
+            Focus-NotesEditor
+            Send "^{HOME}"
+            Send "^{ENTER}"
+            if (-not (Wait-NotesSaved $notesTask.id "\[x\] first item")) {
+                $notes = (& $cli --store $store show $notesTask.id | ConvertFrom-Json).notes
+                throw "Ctrl+Enter in the notes did not tick the item. Saved notes: '$notes'"
+            }
+        }
+        finally {
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
+    Step "Ctrl+click in the notes ticks the checklist item that was clicked" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        try {
+            Click-Card "Checklist task"
+            Focus-NotesEditor
+            Send "^{END}"
+            Start-Sleep -Milliseconds 800 # the previous step's notes revert reloads the editor; let it settle before the click
+            $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+            $r = $editor.Current.BoundingRectangle
+            Ensure-Foreground
+            [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + 30), [int]($r.Y + 18))
+            [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, 0, [IntPtr]::Zero)
+            [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            [Ob.Win]::keybd_event([Ob.Win]::VkControl, 0, [Ob.Win]::KeyeventfKeyup, [IntPtr]::Zero)
+            if (-not (Wait-NotesSaved $notesTask.id "\[x\] first item")) {
+                $notes = (& $cli --store $store show $notesTask.id | ConvertFrom-Json).notes
+                throw "Ctrl+click in the notes did not tick the item. Saved notes: '$notes'"
+            }
+        }
+        finally {
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    } -Retry
 
     Step "Clicking a checklist box in the notes preview saves the change" {
         Dismiss-Overlays

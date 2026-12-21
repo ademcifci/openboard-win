@@ -35,15 +35,23 @@ public static class ObChrome
         {
             sidebar.RequestedTheme = darkSidebar ? ElementTheme.Dark : ElementTheme.Light;
         }
+        var tint = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast ? "off" : AppPreferences.ThemeTint;
         if (sidebarGradientFill is not null)
         {
-            sidebarGradientFill.Fill = SidebarBackground(project, theme);
+            sidebarGradientFill.Fill = SidebarBackground(project, theme, tinted: tint != "off");
         }
 
         var shell = ObTheme.Brush(ObTheme.ShellBase(pageTheme));
+        var frame = shell; // title bar and page-frame gutter; pageCard stays plain ShellBase
+        if (tint == "window" && project is not null)
+        {
+            var colors = ProjectTheme.ResolveGradientColors(project);
+            if (colors.Count > 0)
+                frame = ObTheme.Brush(WindowWash(ObTheme.ShellBase(pageTheme), colors[0], project.ThemeIntensity));
+        }
         if (windowRoot is not null)
         {
-            windowRoot.Background = shell;
+            windowRoot.Background = frame;
         }
 
         pageCard.Background = shell;
@@ -52,7 +60,7 @@ public static class ObChrome
 
         if (pageFrameHost is not null)
         {
-            pageFrameHost.Background = shell;
+            pageFrameHost.Background = frame;
         }
 
         if (refreshPageTextBrushes)
@@ -109,12 +117,21 @@ public static class ObChrome
         Application.Current.Resources[key] = ObTheme.Brush(color);
     }
 
-    public static LinearGradientBrush SidebarBackground(ProjectSummary? project, ElementTheme windowTheme)
+    public static Color WindowWash(Color shell, Color tint, double intensity)
+    {
+        var c = OpenBoard.Shell.Contrast.Blend(
+            (uint)(0xFF000000 | (uint)shell.R << 16 | (uint)shell.G << 8 | shell.B),
+            (uint)(0xFF000000 | (uint)tint.R << 16 | (uint)tint.G << 8 | tint.B),
+            Math.Clamp(intensity / 100.0, 0, 1) * OpenBoard.Shell.Contrast.WindowTintFactor);
+        return Color.FromArgb(255, (byte)(c >> 16), (byte)(c >> 8), (byte)c);
+    }
+
+    public static LinearGradientBrush SidebarBackground(ProjectSummary? project, ElementTheme windowTheme, bool tinted = true)
     {
         var darkSidebar = ResolveDarkSidebar(project, windowTheme);
         var anchor = ObTheme.ShellBase(darkSidebar ? ElementTheme.Dark : ElementTheme.Light);
 
-        if (project is null)
+        if (project is null || !tinted)
         {
             return SubtleShellGradient(anchor, darkSidebar);
         }

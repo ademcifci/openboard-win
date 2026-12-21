@@ -62,6 +62,18 @@ internal static class AppPreferences
         }
     }
 
+    /// <summary>"window", "sidebar" (default) or "off": where a project's colors tint the chrome.</summary>
+    public static string ThemeTint
+    {
+        get => LoadBlob().ThemeTint is "window" or "off" ? LoadBlob().ThemeTint! : "sidebar";
+        set
+        {
+            var blob = LoadBlob();
+            blob.ThemeTint = value;
+            SaveBlob(blob);
+        }
+    }
+
     public static string AppAppearance
     {
         get => LoadBlob().AppAppearance ?? AppearanceSystem;
@@ -177,6 +189,19 @@ internal static class AppPreferences
         boards[projectId] = change(boards.TryGetValue(projectId, out var own) ? own : GlobalBoard(blob));
         SaveBlob(blob);
         BoardDisplayChanged?.Invoke();
+    }
+
+    /// <summary>Filters remembered for a project on this PC (not synced).</summary>
+    public static BoardFilterState? Filters(string projectId) =>
+        LoadBlob().Filters is { } all && all.TryGetValue(projectId, out var state) ? state : null;
+
+    public static void SaveFilters(string projectId, BoardFilterState? state)
+    {
+        var blob = LoadBlob();
+        var all = blob.Filters ??= [];
+        if (state is null) { if (!all.Remove(projectId)) return; }
+        else all[projectId] = state;
+        SaveBlob(blob);
     }
 
     private static BoardDisplay GlobalBoard(PreferenceBlob blob) => new()
@@ -307,11 +332,13 @@ internal static class AppPreferences
         public bool? SidebarLabelsExpanded { get; set; }
         public bool? CompactCardDensity { get; set; }
         public Dictionary<string, BoardDisplay>? Boards { get; set; }
+        public Dictionary<string, BoardFilterState>? Filters { get; set; }
         public bool? ConfirmDeletes { get; set; }
         public bool? NewTasksAtTop { get; set; }
         public bool? OpenTaskInDialog { get; set; }
         public bool? AutomaticBackups { get; set; }
         public long? LastBackupUtc { get; set; }
         public string? AppAppearance { get; set; }
+        public string? ThemeTint { get; set; }
     }
 }

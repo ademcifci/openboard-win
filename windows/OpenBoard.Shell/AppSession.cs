@@ -71,13 +71,23 @@ public sealed class AppSession
         }
     }
 
+    /// <summary>Filters are remembered per project; the host supplies the storage.</summary>
+    public Func<string, BoardFilterState?>? LoadFilters { get; set; }
+    public Action<string, BoardFilterState?>? SaveFilters { get; set; }
+
+    private void FiltersChanged()
+    {
+        if (Project is { } project) SaveFilters?.Invoke(project.Project.Id, Filters.Save());
+        BoardDisplayChanged?.Invoke();
+    }
+
     public void SetProject(ProjectNavigationArgs? project)
     {
         Project = project;
         Board = null;
         SelectedTask = null;
         DataVersion = -1;
-        Filters.Clear();
+        Filters.Load(project is null ? null : LoadFilters?.Invoke(project.Project.Id));
         _pendingExternalRefresh = false;
         Changed?.Invoke();
     }
@@ -103,7 +113,7 @@ public sealed class AppSession
         }
 
         Filters.ClearScope();
-        BoardDisplayChanged?.Invoke();
+        FiltersChanged();
     }
 
     /// <summary>Clear every filter (type, priority, hide done, due soon, module, labels).</summary>
@@ -115,14 +125,14 @@ public sealed class AppSession
         }
 
         Filters.Clear();
-        BoardDisplayChanged?.Invoke();
+        FiltersChanged();
     }
 
     /// <summary>Change one filter through <paramref name="change"/>, then tell the board and toolbar.</summary>
     public void ChangeFilters(Action<BoardFilters> change)
     {
         change(Filters);
-        BoardDisplayChanged?.Invoke();
+        FiltersChanged();
     }
 
     /// <summary>Drop filters on deleted labels/modules; raises only when something was removed.</summary>
@@ -130,7 +140,7 @@ public sealed class AppSession
     {
         if (Filters.Prune(labelIds, moduleIds))
         {
-            BoardDisplayChanged?.Invoke();
+            FiltersChanged();
         }
     }
 
@@ -221,7 +231,7 @@ public sealed class AppSession
             LabelFilterIds.Add(labelId);
         }
 
-        BoardDisplayChanged?.Invoke();
+        FiltersChanged();
     }
 
     public void ToggleLabelScope(string labelId)
@@ -229,6 +239,6 @@ public sealed class AppSession
         Filters.ModuleId = null;
         BoardFilters.Toggle(Filters.LabelIds, labelId);
 
-        BoardDisplayChanged?.Invoke();
+        FiltersChanged();
     }
 }

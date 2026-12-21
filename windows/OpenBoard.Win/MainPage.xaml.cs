@@ -283,6 +283,11 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void OnProjectTileContextRequested(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs e)
+    {
+        if (sender is Button { Tag: string id } button) Shell?.ShowProjectMenuById(button, id, e);
+    }
+
     private static string GreetingForHour(int hour) => hour switch
     {
         >= 5 and < 12 => "Good morning",

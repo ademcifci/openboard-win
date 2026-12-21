@@ -23,6 +23,7 @@ public static class SettingsCatalog
         new("new-task-position", "New work item position", "Launch", ["add", "top", "lane", "task", "bottom", "order"]),
         new("open-task-in", "Opening a work item", "Launch", ["side", "panel", "dialog", "task", "editor", "inspector"]),
         new("appearance", "Appearance", "Appearance", ["theme", "dark", "light", "mode", "colour", "color", "system", "contrast"]),
+        new("theme-tint", "Theme colors", "Appearance", ["tint", "sidebar", "window", "project", "colour", "color", "wash", "off"]),
         new("page-frame", "Page frame", "Appearance", ["inset", "border", "padding", "margin", "edge"]),
         new("swimlanes", "Swimlanes", "Launch", ["rows", "group", "module", "priority", "label", "board", "display", "lanes"]),
         new("sidebar", "Sidebar modules and labels", "Sidebar", ["show", "hide", "navigation", "planning"]),

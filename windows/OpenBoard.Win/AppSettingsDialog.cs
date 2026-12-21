@@ -176,6 +176,20 @@ public sealed class AppSettingsDialog : ContentDialog
             WindowAppearance.ApplyFromPreferences();
         };
 
+        var tintBox = new ComboBox { Header = "Theme colors" };
+        DialogChrome.StyleCombo(tintBox);
+        tintBox.Items.Add(new ComboBoxItem { Content = "Window and sidebar", Tag = "window" });
+        tintBox.Items.Add(new ComboBoxItem { Content = "Sidebar only", Tag = "sidebar" });
+        tintBox.Items.Add(new ComboBoxItem { Content = "Off", Tag = "off" });
+        SelectTag(tintBox, AppPreferences.ThemeTint);
+        tintBox.SelectionChanged += (_, _) =>
+        {
+            var choice = SelectedTag(tintBox);
+            if (choice is null || choice == AppPreferences.ThemeTint) return;
+            AppPreferences.ThemeTint = choice;
+            if (App.MainWindowInstance is MainWindow main) main.ApplyProjectTheme(main.ActiveProject);
+        };
+
         Closing += (_, _) =>
         {
             AppPreferences.ShowsPageFrame = frameToggle.IsOn == true;
@@ -250,7 +264,8 @@ public sealed class AppSettingsDialog : ContentDialog
                     DialogChrome.EnsureLabeled(appearanceBox),
                     WindowAppearance.EnvironmentOverrides
                         ? DialogChrome.Hint("OPENBOARD_APP_THEME overrides window appearance for this session.")
-                        : DialogChrome.Hint("Sidebar colors stay per project (Theme on the board).")),
+                        : DialogChrome.Hint("Each project's colors are set in Edit theme. High Contrast turns them off.")),
+                Row("theme-tint", DialogChrome.EnsureLabeled(tintBox)),
                 Row("page-frame", DialogChrome.EnsureLabeled(frameToggle), DialogChrome.EnsureLabeled(insetSlider)),
                 Heading("Sidebar"),
                 Row("sidebar",

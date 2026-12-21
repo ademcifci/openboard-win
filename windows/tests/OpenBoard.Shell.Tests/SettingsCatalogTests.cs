@@ -12,7 +12,7 @@ public class SettingsCatalogTests
     public void A_prefix_finds_both_backup_rows() => Assert.Equal(["auto-backup", "backups"], SettingsCatalog.Search("back"));
 
     [Fact]
-    public void Accents_are_ignored() => Assert.Equal(["appearance"], SettingsCatalog.Search("thème"));
+    public void Accents_are_ignored() => Assert.Equal(["appearance", "theme-tint"], SettingsCatalog.Search("thème"));
 
     [Fact]
     public void Shortcut_keys_are_searchable() => Assert.Equal(["shortcuts"], SettingsCatalog.Search("ctrl+k"));

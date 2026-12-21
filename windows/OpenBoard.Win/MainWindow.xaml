@@ -67,11 +67,11 @@
                         <MenuFlyoutItem Tag="new-module" Click="OnMenuNewModuleClick" Text="New module…" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Tag="export-project" Click="OnMenuExportProjectClick" Text="Export project…" />
-                        <MenuFlyoutItem Click="OnMenuArchivedTasksClick" Text="Archived work items…" />
+                        <MenuFlyoutItem Tag="archived-tasks" Click="OnMenuArchivedTasksClick" Text="Archived work items…" />
                         <MenuFlyoutItem x:Name="ManageProjectsMenuItem" Tag="manage-projects" Click="OnMenuManageProjectsClick" Text="Manage projects…" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Tag="archive-project" Click="OnMenuArchiveProjectClick" Text="Archive project" />
-                        <MenuFlyoutItem Click="OnMenuDeleteProjectClick" Text="Delete project…" />
+                        <MenuFlyoutItem Tag="delete-project" Click="OnMenuDeleteProjectClick" Text="Delete project…" />
                     </MenuBarItem>
                     <MenuBarItem x:Name="TaskMenuBarItem" Title="Task" AccessKey="T">
                         <MenuFlyoutItem Tag="open-task" Click="OnMenuTaskOpenClick" Text="Open…" />
@@ -245,6 +245,7 @@
                         Margin="0,0,0,6"
                         Padding="4"
                         IsItemClickEnabled="True"
+                        ContextRequested="OnSidebarProjectsContextRequested"
                         ItemClick="OnSidebarProjectItemClick"
                         SelectionChanged="OnSidebarProjectSelectionChanged"
                         SelectionMode="Single">
@@ -348,6 +349,18 @@
                             Foreground="{StaticResource SidebarSecondaryBrush}"
                             TextWrapping="Wrap"
                             Visibility="Collapsed" />
+                        <Button
+                            x:Name="NewProjectIconButton"
+                            AutomationProperties.Name="Project icon"
+                            Click="OnNewProjectIconClick"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Foreground="{StaticResource SidebarSecondaryBrush}"
+                            Style="{StaticResource ObSubtleButtonStyle}" />
+                        <ComboBox
+                            x:Name="NewProjectColorsBox"
+                            AutomationProperties.Name="Project colors"
+                            HorizontalAlignment="Stretch" />
                         <Button
                             x:Name="CreateProjectButton"
                             Click="OnCreateProjectClick"
