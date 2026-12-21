@@ -45,7 +45,7 @@ function Get-ExpectedSteps([string]$suite) {
     try {
         $history = Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-history.jsonl"
         $last = Get-Content $history -ErrorAction Stop | ForEach-Object { $_ | ConvertFrom-Json } |
-            Where-Object { $_.suite -eq $suite -and "$($_.only)" -eq "$Only" } | Select-Object -Last 1
+            Where-Object { $_.suite -eq $suite -and $_.exit -eq 0 -and "$($_.only)" -eq "$Only" } | Select-Object -Last 1
         if ($last) { return "~$(@($last.steps).Count)" }
     } catch { }
     "?"
@@ -96,6 +96,56 @@ if ($Tests -contains "installers") {
 $zip = Join-Path $results "src.zip"
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Fastest
 Remove-Item $stage -Recurse -Force
+
+# One result per suite: <suite>.json in the run folder, one line in vm-history.jsonl (read by vm-flakes.ps1), a row in the final summary.
+$suiteResults = @()
+$exe = Join-Path $windows "$buildRel\net10.0-windows10.0.26100.0\win-x64\OpenBoard.Win.exe"
+$version = (Get-Item $exe).VersionInfo.ProductVersion
+$commit = (git -C $windows rev-parse --short HEAD 2>$null)
+if (git -C $windows status --porcelain 2>$null) { $commit += "+dirty" }
+function Save-SuiteResult([string]$suite, [int]$code, [DateTime]$started) {
+    $stepsFile = Join-Path $results "$suite.steps.jsonl"
+    if (Test-Path $stepsFile) {
+        $steps = @(Get-Content $stepsFile | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    } else {
+        # smoke, corrupt, mcp, setup: one step from the exit code and the first indented line after FAIL
+        $log = Join-Path $results "$suite.log"
+        $message = if ($code -ne 0 -and (Test-Path $log)) { (Get-Content $log | Select-String -Pattern "^\s{2}\S" | Select-Object -First 1 | ForEach-Object { $_.Line.Trim() }) } else { $null }
+        $steps = @([pscustomobject]@{ suite = $suite; n = 1; name = $suite; status = $(if ($code -eq 0) { "PASS" } else { "FAIL" }); started = $started.ToString("s")
+            ms = [int]((Get-Date) - $started).TotalMilliseconds; retried = $false; retryReason = $null; error = $message; at = $null; diag = $null })
+    }
+    $result = [ordered]@{
+        run = Split-Path $results -Leaf; suite = $suite; version = $version; commit = $commit; only = $Only; vm = $VmName
+        started = $started.ToString("s"); finished = (Get-Date).ToString("s"); exit = $code; hostEvents = @(); steps = $steps
+    }
+    try {
+        ConvertTo-Json -InputObject $result -Depth 5 | Set-Content (Join-Path $results "$suite.json") -Encoding UTF8
+        $history = Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-history.jsonl"
+        New-Item -ItemType Directory -Force (Split-Path $history) | Out-Null
+        [IO.File]::AppendAllText($history, (ConvertTo-Json -InputObject $result -Depth 5 -Compress) + "`n", (New-Object Text.UTF8Encoding($false)))
+    } catch { Write-Live "Could not save the result of ${suite}: $($_.Exception.Message)" }
+    $script:suiteResults += [pscustomobject]@{ Suite = $suite; Exit = $code; Steps = $steps; Seconds = [int]((Get-Date) - $started).TotalSeconds }
+}
+
+function Write-Summary {
+    if (-not $suiteResults.Count) { return }
+    Write-Host ""
+    Write-Host "Summary"
+    $suiteResults | ForEach-Object {
+        $s = @($_.Steps)
+        [pscustomobject]@{
+            Suite = $_.Suite; Result = $(if ($_.Exit -eq 0) { "PASS" } else { "FAIL" })
+            Pass = @($s | Where-Object { $_.status -eq "PASS" }).Count; Fail = @($s | Where-Object { $_.status -eq "FAIL" }).Count
+            Skip = @($s | Where-Object { $_.status -eq "SKIP" }).Count; Retried = @($s | Where-Object { $_.retried -and $_.status -ne "FAIL" }).Count
+            Time = "{0:m\:ss}" -f [TimeSpan]::FromSeconds($_.Seconds)
+        }
+    } | Format-Table -AutoSize | Out-String -Stream | Where-Object { $_ } | ForEach-Object { Write-Host "  $_" }
+    $bad = @($suiteResults | ForEach-Object { $_.Steps } | Where-Object { $_.status -eq "FAIL" } | ForEach-Object { $_.name })
+    $flaky = @($suiteResults | ForEach-Object { $_.Steps } | Where-Object { $_.retried -and $_.status -ne "FAIL" } | ForEach-Object { $_.name })
+    if ($bad) { Write-Host "  Failed steps:  $($bad -join '; ')" }
+    if ($flaky) { Write-Host "  Retried steps: $($flaky -join '; ')" }
+    Write-Host "  Run folder: $results"
+}
 
 $session = New-PSSession -VMName $VmName -Credential $cred
 $failed = @()
@@ -179,11 +229,17 @@ try {
         }
     }
 
-    if ((Invoke-OnDesktop "-Setup" "") -ne 0) { throw "Setup failed in the VM; see $results\setup.log" }
+    $setupStarted = Get-Date
+    $setupCode = Invoke-OnDesktop "-Setup" ""
+    Copy-Item "C:\ob-results\setup.log" $results -FromSession $session -ErrorAction SilentlyContinue
+    Save-SuiteResult "setup" $setupCode $setupStarted
+    if ($setupCode -ne 0) { throw "Setup failed in the VM; see $results\setup.log" }
     foreach ($test in $Tests) {
         Write-Live "Running $test..."
+        $suiteStarted = Get-Date
         $code = Invoke-OnDesktop "-Test $test" $test
         Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
+        Save-SuiteResult $test $code $suiteStarted
         $log = Join-Path $results "$test.log"
         # Suites with step records (keys, narrow, seedtwo, installers) were shown live; the others print their result lines now.
         if (Test-Path $log) {
@@ -196,6 +252,7 @@ try {
     Invoke-Command -Session $session -ArgumentList $ruleName -ScriptBlock { param($name) Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule } -ErrorAction SilentlyContinue
     Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
     Remove-PSSession $session
+    Write-Summary
 }
 
 Write-Host "Logs: $results"
