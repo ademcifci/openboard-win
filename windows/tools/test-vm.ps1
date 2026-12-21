@@ -32,6 +32,25 @@ $cred = Import-Clixml $credFile
 $results = Join-Path ([IO.Path]::GetTempPath()) ("openboard-vm-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory $results | Out-Null
 
+# Console + live.log in the run folder; every line starts with the clock time and the time since the run started.
+$clock = [Diagnostics.Stopwatch]::StartNew()
+function Write-Live([string]$text) {
+    $line = "[{0:HH:mm:ss} +{1:mm\:ss}] {2}" -f (Get-Date), $clock.Elapsed, $text
+    Write-Host $line
+    try { [IO.File]::AppendAllText((Join-Path $results "live.log"), "$line`r`n", (New-Object Text.UTF8Encoding($false))) } catch { }
+}
+
+# "of M" for the live line: the step count of the last earlier run of the same suite and -Only (vm-history.jsonl), or "?".
+function Get-ExpectedSteps([string]$suite) {
+    try {
+        $history = Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-history.jsonl"
+        $last = Get-Content $history -ErrorAction Stop | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.suite -eq $suite -and "$($_.only)" -eq "$Only" } | Select-Object -Last 1
+        if ($last) { return "~$(@($last.steps).Count)" }
+    } catch { }
+    "?"
+}
+
 function Wait-Guest {
     for ($i = 0; $i -lt 90; $i++) {
         try { if (Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock { (query user 2>&1 | Out-String) -match "Active" } -ErrorAction Stop) { return } } catch { }
@@ -42,9 +61,9 @@ function Wait-Guest {
 
 if (-not $NoRestore) {
     if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) {
-        Write-Host "Restoring checkpoint '$Checkpoint'..."
+        Write-Live "Restoring checkpoint '$Checkpoint'..."
         Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
-    } else { Write-Host "No checkpoint '$Checkpoint': running on the VM as it is." }
+    } else { Write-Live "No checkpoint '$Checkpoint': running on the VM as it is." }
 }
 if ((Get-VM -Name $VmName).State -ne "Running") { Start-VM -Name $VmName }
 Wait-Guest
@@ -61,7 +80,7 @@ Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
 }
 
 # Stage the source and the one build the tests use (the host's bin\ and dist\ folders are too big to copy whole).
-Write-Host "Copying the build into the VM..."
+Write-Live "Copying the build into the VM..."
 $stage = Join-Path $results "stage"
 robocopy $windows $stage /E /XD bin obj dist .vs /NFL /NDL /NJH /NJS /NP | Out-Null
 robocopy (Join-Path $windows $buildRel) (Join-Path $stage $buildRel) /E /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -109,7 +128,7 @@ try {
     Remove-Item $zip
 
     # A remote session has no desktop to type into. A task set to run in the signed-in user's session has one.
-    function Invoke-OnDesktop([string]$arguments) {
+    function Invoke-OnDesktop([string]$arguments, [string]$suite) {
         $debugArg = if ($Debug) { " -Debug" } else { "" }
         if ($Only) { $debugArg += " -Only `"$Only`"" }
         Invoke-Command -Session $session -ScriptBlock {
@@ -119,20 +138,58 @@ try {
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $(if ($arguments -like "*installers*") { "Highest" } else { "Limited" })  # elevated has no Credential Manager (sync keys fail with NO_SUCH_LOGON_SESSION)
             Register-ScheduledTask -TaskName "OpenBoardTest" -Action $action -Principal $principal -Force | Out-Null
             Start-ScheduledTask -TaskName "OpenBoardTest"
-            do { Start-Sleep -Seconds 2 } while ((Get-ScheduledTask -TaskName "OpenBoardTest").State -ne "Ready")
+        } -ArgumentList ($arguments + $debugArg)
+        # Every 5 s: one round trip returns the task state (read FIRST, so the lines read after it are complete) and the new step records.
+        $seen = 0
+        $of = Get-ExpectedSteps $suite
+        $quiet = [Diagnostics.Stopwatch]::StartNew()
+        $lastStep = $null
+        do {
+            Start-Sleep -Seconds 5
+            try {
+                $poll = Invoke-Command -Session $session -ArgumentList $suite, $seen -ScriptBlock {
+                    param($suite, $skip)
+                    $state = "$((Get-ScheduledTask -TaskName "OpenBoardTest").State)"
+                    $lines = @()
+                    $file = "C:\ob-results\$suite.steps.jsonl"
+                    if ($suite -and (Test-Path $file)) { try { $lines = @(Get-Content $file -ErrorAction Stop | Select-Object -Skip $skip) } catch { } }  # the guest may be appending: try again next tick
+                    [pscustomobject]@{ State = $state; Lines = $lines }
+                }
+            } catch { Write-Live "Lost the VM session: $($_.Exception.Message)"; throw }
+            foreach ($line in @($poll.Lines)) {
+                try { $r = $line | ConvertFrom-Json } catch { break }  # a half-written last line: read it again next tick
+                $seen++
+                $note = "{0:0.0} s" -f ($r.ms / 1000)
+                if ($r.retried) { $note += ", retried: $($r.retryReason)" }
+                Write-Live "$suite $($r.n)/$of $($r.status) $($r.name) ($note)"
+                if ($r.error) { Write-Live "    $($r.error)" }
+                if ($r.at) { Write-Live "    $($r.at)$(if ($r.diag) { ' | ' + $r.diag })" }
+                $quiet.Restart(); $lastStep = [Diagnostics.Stopwatch]::StartNew()
+            }
+            if ($quiet.Elapsed.TotalSeconds -ge 60) {
+                $ago = if ($lastStep) { "last step {0:m\:ss} ago" -f $lastStep.Elapsed } else { "no step finished yet" }
+                Write-Live "$suite still running, $ago"
+                $quiet.Restart()
+            }
+        } while ($poll.State -ne "Ready")
+        Invoke-Command -Session $session -ScriptBlock {
             $code = (Get-ScheduledTaskInfo -TaskName "OpenBoardTest").LastTaskResult
             Unregister-ScheduledTask -TaskName "OpenBoardTest" -Confirm:$false
             $code
-        } -ArgumentList ($arguments + $debugArg)
+        }
     }
 
-    if ((Invoke-OnDesktop "-Setup") -ne 0) { throw "Setup failed in the VM; see $results\setup.log" }
+    if ((Invoke-OnDesktop "-Setup" "") -ne 0) { throw "Setup failed in the VM; see $results\setup.log" }
     foreach ($test in $Tests) {
-        Write-Host "Running $test..."
-        $code = Invoke-OnDesktop "-Test $test"
+        Write-Live "Running $test..."
+        $code = Invoke-OnDesktop "-Test $test" $test
         Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
         $log = Join-Path $results "$test.log"
-        if (Test-Path $log) { Get-Content $log | Select-String -Pattern "^(PASS|FAIL|SKIP|RETRY|Retried|No step)|^\s{2}\S" | ForEach-Object { Write-Host "  $($_.Line)" } }
+        # Suites with step records (keys, narrow, seedtwo, installers) were shown live; the others print their result lines now.
+        if (Test-Path $log) {
+            $pattern = if (Test-Path (Join-Path $results "$test.steps.jsonl")) { "^(Retried|No step|Failed)" } else { "^(PASS|FAIL|SKIP|RETRY|Retried|No step)|^\s{2}\S" }
+            Get-Content $log | Select-String -Pattern $pattern | ForEach-Object { Write-Host "  $($_.Line)" }
+        }
         if ($code -eq 0) { Write-Host "PASS $test" } else { Write-Host "FAIL $test (exit $code)"; $failed += $test }
     }
 } finally {
