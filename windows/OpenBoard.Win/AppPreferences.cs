@@ -161,6 +161,17 @@ internal static class AppPreferences
         }
     }
 
+    public static bool NotesPreviewWhileEditing
+    {
+        get => LoadBlob().NotesPreviewWhileEditing ?? false;
+        set
+        {
+            var blob = LoadBlob();
+            blob.NotesPreviewWhileEditing = value;
+            SaveBlob(blob);
+        }
+    }
+
     public static bool DefaultBoardListView
     {
         get => LoadBlob().DefaultBoardListView ?? false;
@@ -318,6 +329,7 @@ internal static class AppPreferences
         public string? LaunchPage { get; set; }
         public string? LastProjectId { get; set; }
         public bool? DefaultBoardListView { get; set; }
+        public bool? NotesPreviewWhileEditing { get; set; }
         public bool? ShowBacklogColumn { get; set; }
         public string? DoneWindow { get; set; }
         public bool? ShowTaskIdOnCards { get; set; }

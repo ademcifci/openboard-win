@@ -2455,6 +2455,41 @@ try {
         }
     } -Retry
 
+    Step "Preview while editing shows the rendered note while typing" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        # The toolbar shows only while the notes have focus; at panel width the toggle sits in "More formatting".
+        function Set-PreviewWhileEditing([bool] $on) {
+            Focus-NotesEditor
+            $name = [Windows.Automation.AutomationElement]::NameProperty
+            $item = Find-Text "Preview while editing" 1500
+            if (-not $item) {
+                $more = Find-Text "More formatting" 1500
+                if (-not $more) { throw "Neither 'Preview while editing' nor 'More formatting' is in the notes toolbar." }
+                $more.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $item = Find-Text "Preview while editing" 2000
+                if (-not $item) { throw "'Preview while editing' is not in the More formatting menu." }
+            }
+            $toggle = $null
+            try { $toggle = $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern) } catch { }
+            if ($toggle) {
+                if (($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $on) { $toggle.Toggle() }
+            }
+            else { $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        }
+        try {
+            Click-Card "Checklist task"
+            Set-PreviewWhileEditing $true
+            Focus-NotesEditor
+            Send "^{END}{ENTER}**zz bold**"
+            if (-not (Find-Text "zz bold" 5000)) { throw "The rendered note did not show while the notes editor had focus." }
+        }
+        finally {
+            try { Click-Card "Checklist task"; Set-PreviewWhileEditing $false } catch { }
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
     Step "Clicking a checklist box in the notes preview saves the change" {
         Dismiss-Overlays
         Ensure-BoardOpen

@@ -1224,6 +1224,26 @@ public sealed partial class MainWindow
                 if (!InsideHorizontalBounds(item, host))
                     throw new InvalidOperationException($"Markdown toolbar button '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item)}' is clipped: host={host.ActualWidth}.");
             }
+            var previewNotes = ((NewTaskDialog)dialog).Notes;
+            var wasPreviewing = AppPreferences.NotesPreviewWhileEditing;
+            try
+            {
+                previewNotes.Text = "preview **check**";
+                previewNotes.SetPreviewWhileEditingForTest(true);
+                previewNotes.EditorBox.Focus(FocusState.Programmatic);
+                await Task.Delay(400);
+                if (previewNotes.PreviewBox.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("Preview while editing is on but the preview is hidden while the editor has focus.");
+                previewNotes.SetPreviewWhileEditingForTest(false);
+                await Task.Delay(100);
+                if (previewNotes.PreviewBox.Visibility != Visibility.Collapsed)
+                    throw new InvalidOperationException("Preview while editing is off but the preview shows while the editor has focus.");
+            }
+            finally
+            {
+                previewNotes.SetPreviewWhileEditingForTest(wasPreviewing);
+                previewNotes.Text = "";
+            }
             if (pickers.Count != 6)
                 throw new InvalidOperationException($"Expected six task property dropdowns, found {pickers.Count}.");
             var titleField = elements.OfType<TextBox>().FirstOrDefault(box => box.PlaceholderText == "What needs doing?");
