@@ -182,7 +182,35 @@ public sealed partial class MainWindow
         try
         {
             var key = NewProjectKeyBox.Text.Trim();
-            var createdList = (await Task.Run(() => StoreClient.CreateProject(_storePath, name, key))).ToList();
+            var icon = _newProjectIcon;
+            var colors = (NewProjectColorsBox.SelectedItem as ComboBoxItem)?.Tag as string[];
+            string? saveError = null;
+            var createdList = (await Task.Run(() =>
+            {
+                var list = StoreClient.CreateProject(_storePath, name, key).ToList();
+                var made = list.FirstOrDefault(project => project.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    ?? list.LastOrDefault();
+                if (made is null || (icon is null && colors is null))
+                {
+                    return list;
+                }
+
+                try
+                {
+                    var request = ProjectUpdateRequest(made, icon: icon);
+                    if (colors is not null)
+                    {
+                        request.ThemeColors = [.. colors];
+                    }
+
+                    return StoreClient.UpdateProject(_storePath, request).ToList();
+                }
+                catch (Exception error)
+                {
+                    saveError = error.Message;
+                    return list;
+                }
+            })).ToList();
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
                 _projects = createdList;
@@ -199,6 +227,11 @@ public sealed partial class MainWindow
                 {
                     RefreshSidebarProjects();
                     RebuildSpaceDots();
+                }
+
+                if (saveError is not null)
+                {
+                    ShowShellError("Project created, but its icon or colors were not saved", saveError);
                 }
             });
         }
@@ -752,6 +785,33 @@ public sealed partial class MainWindow
     }
 
     private async void OnMenuSettingsClick(object sender, RoutedEventArgs e) => await ShowSettingsAsync();
+
+    private void FillNewProjectColors()
+    {
+        NewProjectColorsBox.Items.Add(new ComboBoxItem { Content = "Automatic colors" });
+        foreach (var (name, colors) in ThemeEditorDialog.Presets)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(ThemeEditorDialog.PresetSwatch(colors));
+            row.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis });
+            NewProjectColorsBox.Items.Add(new ComboBoxItem { Content = row, Tag = colors });
+            AutomationProperties.SetName((ComboBoxItem)NewProjectColorsBox.Items[^1], name);
+        }
+
+        NewProjectColorsBox.SelectedIndex = 0;
+        NewProjectIconButton.Content = "Icon...";
+    }
+
+    private async void OnNewProjectIconClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new IconPickerDialog { XamlRoot = Content.XamlRoot };
+        await ShellDialogs.ShowAsync(picker);
+        if (picker.PickedIcon is { } icon)
+        {
+            _newProjectIcon = icon;
+            NewProjectIconButton.Content = ProjectGlyph.Icon(icon);
+        }
+    }
 
     private async void OnMenuChangeIconClick(object sender, RoutedEventArgs e) => await OpenChangeIconAsync();
 

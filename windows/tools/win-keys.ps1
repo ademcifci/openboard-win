@@ -1106,6 +1106,21 @@ try {
             } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
         }
 
+        Step "The new-project composer fits at 800x600 with its icon and color choices" {
+            Dismiss-Overlays
+            try {
+                Send "^%o"
+                Start-Sleep -Milliseconds 600
+                $w = $script:main.Current.BoundingRectangle
+                foreach ($label in "Project icon", "Project colors", "Create project") {
+                    $item = Find-NameContains $label 3000
+                    if (-not $item) { throw "'$label' was not found in the new-project composer." }
+                    $r = $item.Current.BoundingRectangle
+                    if ($r.Left -lt $w.Left -or $r.Top -lt $w.Top -or $r.Right -gt $w.Right -or $r.Bottom -gt $w.Bottom) { throw "'$label' is outside the window: $r vs $w." }
+                }
+            } finally { Send "{ESC}"; Start-Sleep -Milliseconds 400 }
+        }
+
         Step "At 800x600 the Connectors button sits beside the menu, clear of the notice" {
             Dismiss-Overlays
             $folder = $null
@@ -2113,10 +2128,31 @@ try {
         if (-not $key) { throw "The Project key box was not found." }
         $key.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("GDN")
         if (-not (Find-Text "Tasks show as GDN-1" 3000)) { throw "The hint did not follow the typed key." }
+        $iconButton = Find-ByNameAndType "Project icon" ([Windows.Automation.ControlType]::Button) 3000
+        if (-not $iconButton) { throw "The Project icon button was not found in the composer." }
+        $iconButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Invoke-ConfirmButton "rocket launch"
+        Start-Sleep -Milliseconds 500
+        $colors = Find-ByNameAndType "Project colors" ([Windows.Automation.ControlType]::ComboBox) 3000
+        if (-not $colors) { throw "The Project colors box was not found in the composer." }
+        $colors.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        $preset = Find-NameContains "Blue, teal and green" 3000
+        if (-not $preset) { throw "The Blue, teal and green preset is not in the colors list." }
+        $preset.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 400
         $key.SetFocus()
         Send "{ENTER}"
         Start-Sleep -Milliseconds 1500
-        if (-not (& $cli --store $store projects | ConvertFrom-Json | Where-Object { $_.key -eq "GDN" })) { throw "No project with key GDN was created." }
+        $made = (& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.key -eq "GDN" }
+        if (-not $made) { throw "No project with key GDN was created." }
+        if (-not $made.icon) { throw "The project was created without the icon that was picked." }
+        # The CLI projects list has no theme colors: read Color 1 from the theme editor instead.
+        Invoke-Palette "theme" $null
+        $c1 = Find-ByNameAndType "Color 1 (also the project dot)" ([Windows.Automation.ControlType]::Edit) 4000
+        $got = if ($c1) { $c1.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } else { "(editor not found)" }
+        Send "{ESC}"
+        Start-Sleep -Milliseconds 400
+        if ($got -ne "#0090FF") { throw "The project did not get the Blue, teal and green colors: Color 1 is '$got'." }
         Send "%1"  # back to the first project so later steps find their board
         Start-Sleep -Milliseconds 800
     }

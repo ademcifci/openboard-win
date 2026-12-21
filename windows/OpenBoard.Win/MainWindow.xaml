@@ -350,6 +350,18 @@
                             TextWrapping="Wrap"
                             Visibility="Collapsed" />
                         <Button
+                            x:Name="NewProjectIconButton"
+                            AutomationProperties.Name="Project icon"
+                            Click="OnNewProjectIconClick"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Foreground="{StaticResource SidebarSecondaryBrush}"
+                            Style="{StaticResource ObSubtleButtonStyle}" />
+                        <ComboBox
+                            x:Name="NewProjectColorsBox"
+                            AutomationProperties.Name="Project colors"
+                            HorizontalAlignment="Stretch" />
+                        <Button
                             x:Name="CreateProjectButton"
                             Click="OnCreateProjectClick"
                             Content="Create project"

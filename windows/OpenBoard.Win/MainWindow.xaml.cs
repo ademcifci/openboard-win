@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private bool _compactLayout;
     private bool _sidebarAutoCollapsed;
     private bool _spaceComposerOpen;
+    private string? _newProjectIcon;
     private int _sidebarBuildSerial;
     private Microsoft.UI.Xaml.DispatcherTimer? _storePollTimer;
     private bool _storePollBusy;
@@ -45,6 +46,7 @@ public sealed partial class MainWindow : Window
     {
         ShellNav = new ShellNavigation(Session, ShellProjects);
         InitializeComponent();
+        FillNewProjectColors();
         SidebarColumn.Width = new GridLength(AppPreferences.SidebarWidth);
         _inspectorPreferredWidth = AppPreferences.InspectorWidth;
         App.MainWindowInstance = this;
@@ -280,6 +282,9 @@ public sealed partial class MainWindow : Window
         _spaceComposerOpen = false;
         NewProjectBox.Text = string.Empty;
         NewProjectKeyBox.Text = string.Empty;
+        _newProjectIcon = null;
+        NewProjectIconButton.Content = "Icon...";
+        NewProjectColorsBox.SelectedIndex = 0;
         if (ShellNav.ActiveProject is null)
         {
             NewSpaceRevealButton.Visibility = Visibility.Visible;
