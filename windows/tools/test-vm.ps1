@@ -6,6 +6,7 @@
 # Needs: Hyper-V Administrators membership, a signed-in desktop in the VM, and the account saved with
 #   Get-Credential | Export-Clixml "$env:LOCALAPPDATA\OpenBoard-dev\vm-cred.xml"
 # Before each run the VM goes back to its checkpoint "clean" (take it with the VM idle and signed in, .NET SDK installed).
+# While it runs, a background powershell.exe (about 50 MB) samples the host every 5 s into host-health.csv in the run folder.
 # Unit tests (cargo, xUnit, PresetCheck, BackupCheck) stay on this PC: test-windows.ps1.
 param(
     [ValidateSet("smoke", "keys", "narrow", "seedtwo", "corrupt", "mcp", "installers")]
@@ -49,6 +50,45 @@ function Get-ExpectedSteps([string]$suite) {
         if ($last) { return "~$(@($last.steps).Count)" }
     } catch { }
     "?"
+}
+
+# A freeze or a bugcheck leaves these behind: Kernel-Power 41 or a new kernel dump (WER 1001 is left out: this PC logs hundreds of old GPU reports a day). Returns one text line per hit since $since.
+function Get-HostEvents([DateTime]$since) {
+    $power = Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = "Microsoft-Windows-Kernel-Power"; Id = 41; StartTime = $since } -ErrorAction SilentlyContinue
+    @($power) | Where-Object { $_ } | ForEach-Object { "{0:s} Kernel-Power 41: the PC restarted without a clean shutdown" -f $_.TimeCreated }
+    Get-ChildItem "C:\Windows\LiveKernelReports" -Recurse -Filter *.dmp -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $since } |
+        ForEach-Object { "{0:s} kernel dump {1}" -f $_.LastWriteTime, $_.FullName }
+}
+
+# Host load every 5 s into host-health.csv (one row per append, so a freeze leaves data up to the last 5 s). CIM in a job, not Get-Counter.
+function Start-HealthSampler([string]$csv, [string]$vm) {
+    Start-Job -ArgumentList $csv, $vm -ScriptBlock {
+        param($csv, $vm)
+        [IO.File]::AppendAllText($csv, "time,cpuPct,freeMB,diskPct,vmCpuPct`r`n")
+        while ($true) {
+            try {
+                $cpu = [int](Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+                $free = [int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)
+                $disk = [int](Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'").PercentDiskTime
+                $vmCpu = [int](Get-VM -Name $vm -ErrorAction SilentlyContinue).CPUUsage
+                [IO.File]::AppendAllText($csv, ("{0:HH:mm:ss},{1},{2},{3},{4}`r`n" -f (Get-Date), $cpu, $free, [Math]::Min($disk, 100), $vmCpu))
+            } catch { }
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+
+# When the last recorded run finished (or 7 days ago): anything the host logged as an unexpected shutdown since then.
+$lastFinished = (Get-Date).AddDays(-7)
+try {
+    $lastLine = Get-Content (Join-Path $env:LOCALAPPDATA "OpenBoard-dev\vm-history.jsonl") -Tail 1 -ErrorAction Stop | ConvertFrom-Json
+    if ($lastLine.finished) { $lastFinished = [DateTime]$lastLine.finished }
+} catch { }
+$runStarted = Get-Date
+$hostEvents = @(Get-HostEvents $lastFinished)
+if ($hostEvents) {
+    Set-Content (Join-Path $results "host-events.txt") $hostEvents
+    Write-Live "WARNING: the host logged an unexpected shutdown since the last run ($($hostEvents.Count) events, see host-events.txt)"
 }
 
 function Wait-Guest {
@@ -116,7 +156,7 @@ function Save-SuiteResult([string]$suite, [int]$code, [DateTime]$started) {
     }
     $result = [ordered]@{
         run = Split-Path $results -Leaf; suite = $suite; version = $version; commit = $commit; only = $Only; vm = $VmName
-        started = $started.ToString("s"); finished = (Get-Date).ToString("s"); exit = $code; hostEvents = @(); steps = $steps
+        started = $started.ToString("s"); finished = (Get-Date).ToString("s"); exit = $code; hostEvents = @($hostEvents); steps = $steps
     }
     try {
         ConvertTo-Json -InputObject $result -Depth 5 | Set-Content (Join-Path $results "$suite.json") -Encoding UTF8
@@ -144,9 +184,19 @@ function Write-Summary {
     $flaky = @($suiteResults | ForEach-Object { $_.Steps } | Where-Object { $_.retried -and $_.status -ne "FAIL" } | ForEach-Object { $_.name })
     if ($bad) { Write-Host "  Failed steps:  $($bad -join '; ')" }
     if ($flaky) { Write-Host "  Retried steps: $($flaky -join '; ')" }
+    try {
+        $rows = @(Import-Csv $healthCsv)
+        if ($rows.Count) {
+            $peak = ($rows | ForEach-Object { [int]$_.cpuPct } | Measure-Object -Maximum).Maximum
+            $min = ($rows | ForEach-Object { [int]$_.freeMB } | Measure-Object -Minimum).Minimum
+            Write-Host "  Host: peak CPU $peak %, min free memory $min MB, unexpected shutdowns: $($hostEvents.Count)"
+        }
+    } catch { }
     Write-Host "  Run folder: $results"
 }
 
+$healthCsv = Join-Path $results "host-health.csv"
+$health = Start-HealthSampler $healthCsv $VmName
 $session = New-PSSession -VMName $VmName -Credential $cred
 $failed = @()
 $ruleName = "OpenBoard temporary test $([guid]::NewGuid().ToString('N'))"
@@ -252,6 +302,13 @@ try {
     Invoke-Command -Session $session -ArgumentList $ruleName -ScriptBlock { param($name) Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule } -ErrorAction SilentlyContinue
     Copy-Item "C:\ob-results\*" $results -FromSession $session -Recurse -Force -ErrorAction SilentlyContinue
     Remove-PSSession $session
+    Stop-Job $health -ErrorAction SilentlyContinue; Remove-Job $health -Force -ErrorAction SilentlyContinue
+    $after = @(Get-HostEvents $runStarted)
+    if ($after) {
+        Add-Content (Join-Path $results "host-events.txt") $after
+        $hostEvents += $after
+        Write-Live "WARNING: the host logged an unexpected shutdown during this run (see host-events.txt)"
+    }
     Write-Summary
 }
 
