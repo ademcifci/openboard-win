@@ -70,7 +70,7 @@ app's idle CPU and memory haven't been measured yet.
   row changes that value.
 - **Projects.** The sidebar shows Home and the project's Overview, Board, Modules, and Labels, then
   pins, modules, and labels. Switch projects from the list, the row of project dots, Alt+1–9,
-  Ctrl+Alt+←/→, or View → Previous / Next project. The board works from the keyboard and with a screen
+  Ctrl+Alt+←/→, or View → Previous / Next project. Drag a project (in Manage projects or on Home) or use Alt+Shift+the arrow keys on a project dot or row to reorder them. The board works from the keyboard and with a screen
   reader: Tab in, arrows to move, Enter to open a card. F11 is full screen.
 - **A theme per project**: sidebar colors, light or dark, with an emoji or symbol as its icon
   (Ctrl+Shift+T).
@@ -90,7 +90,7 @@ app's idle CPU and memory haven't been measured yet.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list, add,
   edit, move, and archive work items. The app shows each change within a few seconds. See
   [AGENTS.md](AGENTS.md).
-- **Keyboard first**: every action has a menu item, and most have a shortcut, shown on the menu. Ctrl+/ lists them all.
+- **Keyboard first**: every action has a menu item, and most have a shortcut, shown on the menu. Ctrl+/ lists them all. Help › About shows the version and release date.
 
 Try it with test data: File › Import… and pick `samples/sample-data.json`.
 

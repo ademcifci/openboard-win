@@ -1398,7 +1398,8 @@ try {
         foreach ($open in $opens) {
             & $open[1]
             if (-not (Find-Text "Version $ver" 4000)) { throw "About did not open from $($open[0]), or does not show 'Version $ver'." }
-            if (-not (Find-Text "Development build" 2000)) { throw "About should say 'Development build' for a build without a release date." }
+            # A packaged build carries the date package.ps1 ran; a plain build says it is a development build.
+            if (-not (Find-TextContains "Released" 2000) -and -not (Find-Text "Development build" 2000)) { throw "About shows neither a release date nor 'Development build'." }
             $link = [Windows.Automation.ControlType]::Hyperlink
             if (-not (Find-ByNameAndType "github.com/ademcifci/openboard-win" $link 2000)) { throw "About has no link to this repository." }
             if (-not (Find-ByNameAndType "github.com/igorsyrbu/openboard" $link 2000)) { throw "About has no link to the original OpenBoard." }
