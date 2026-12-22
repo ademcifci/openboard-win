@@ -745,7 +745,16 @@ function Click-Card([string] $titleFragment, [switch] $Right) {
     # A card just added from the CLI can vanish from UIA for a moment while the board redraws.
     for ($i = 0; $i -lt 10 -and -not $card; $i++) { Start-Sleep -Milliseconds 500; $card = Find-CardTitleElement $titleFragment }
     if (-not $card) { throw "Card containing '$titleFragment' not found." }
-    Invoke-ClickCardElement $card -Right:$Right
+    # The board redraws from scratch after a store change, so a card found a moment ago can be gone: find it again.
+    for ($i = 0; ; $i++) {
+        try { Invoke-ClickCardElement $card -Right:$Right; return }
+        catch {
+            if ($i -ge 5 -or -not $_.Exception.Message.Contains("no visible bounds")) { throw }
+            Start-Sleep -Milliseconds 500
+            $fresh = Find-CardTitleElement $titleFragment
+            if ($fresh) { $card = $fresh }
+        }
+    }
 }
 
 $script:stepTasks = @()
@@ -1901,6 +1910,8 @@ try {
         finally {
             Dismiss-Overlays
             if ($anchor) { & $cli --store $store delete $anchor --yes 2>$null | Out-Null }
+            # A card left on the board crowds the lane and breaks the Board keyboard steps that follow.
+            & $cli --store $store delete $drag.id --yes 2>$null | Out-Null
             try { Invoke-Palette "layout-kanban" "Show work items as Kanban" } catch { Dismiss-Overlays }
         }
     } -Retry

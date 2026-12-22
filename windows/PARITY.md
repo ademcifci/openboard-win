@@ -21,8 +21,9 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
   (suites `smoke`, `keys`, `narrow`, `seedtwo`, `corrupt`, `mcp`, `installers`; it needs a Release build, and
   `installers` also needs `package.ps1 -Installer -Msi`), never on the desktop. `narrow` runs a layout subset at
   800 px. The pure-logic tests (cargo, xUnit, `PresetCheck`, `BackupCheck`, `SyncCheck`) stay on this PC in
-  `tools/test-windows.ps1`. Last full VM run: 0.15.6, every suite passed (one connectors step failed once in
-  `seedtwo` and passed alone: a flake, see `tools/vm-flakes.ps1`).
+  `tools/test-windows.ps1`. Last full VM run: 0.16.5, every suite passed except one keys step, "Ctrl+click in
+  the notes ticks the checklist item", which failed once and passed alone and in the other full runs (a flake; see
+  `tools/vm-flakes.ps1`).
 - Not yet built or run: the ARM64 build (`build.ps1 -Arch arm64`); this machine is x64 with no ARM64 Rust target.
   The installers are unsigned and were tested only on x64, for the current user.
 - Mac source: `mac-reference/AGENTS.md`, `mac-reference/Sources/OpenBoard/*.swift`. Windows source: `windows/OpenBoard.Win`.
@@ -211,7 +212,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Installer | DMG, drag into Applications | Windows-native: `OpenBoard-Setup.exe` (Inno Setup): per user, no administrator rights, Start menu shortcut and optional desktop one, uninstaller in Settings > Apps, upgrades in place, shows the MIT license, keeps projects on uninstall. The name has no version, so `releases/latest/download/OpenBoard-Setup.exe` always works | `installer/OpenBoard.iss`, `package.ps1 -Installer` | win-installers (install, shortcut, Apps entry, app starts, re-run upgrades, uninstall) |
 | MSI for deployment tools | n/a | Windows-native: per-user `OpenBoard-<version>-win-x64.msi` (WiX 5 from NuGet), `msiexec /i <file> /qn`; a newer one upgrades an older, an older is refused; no wizard. Four WiX checks are suppressed (reasons in the project file) | `installer/msi`, `package.ps1 -Msi` | win-installers (install, newer upgrades with one entry, older refused, uninstall leaves nothing) |
 | Portable zip | n/a | Windows-native: `OpenBoard-<version>-win-x64.zip` | `package.ps1` | Unzipped and launched by hand once |
-| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.15.6), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
+| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.16.5), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
 | winget | n/a | Template only: needs the real release URL and installer SHA256 | `dist/winget/OpenBoard.Wininstaller.yaml` | n/a |
 | Code signing or notarization | not notarized (README) | Not signed: SmartScreen may warn on first run | n/a | n/a |
 | Updates | "in a later release" | None: download the new installer; it upgrades in place | n/a | n/a |
@@ -228,6 +229,6 @@ Not parity, but still open:
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
 - **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-  Size of the 0.15.6 package folder: 127 MB in 298 files, mostly the bundled .NET 10 runtime and the Windows App
+  Size of the 0.16.5 package folder: 127 MB in 298 files, mostly the bundled .NET 10 runtime and the Windows App
   SDK components the app uses; `openboard_core.dll` and `openboard.exe` are 26.6 MB of it (13.8 and 12.8 MB).
   The installer is 31.8 MB and the MSI 36.6 MB.
