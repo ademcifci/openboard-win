@@ -31,7 +31,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Sidebar with projects, resizable, hide (Ctrl/Cmd+S) | yes | Windows-native (menu "Hide sidebar") | `MainWindow.xaml` (`MenuToggleSidebarItem`), `SidebarProjectRow.cs` | win-smoke (navigation) |
 | Arc-style project pages, swipe paging, sidebar peek | yes | Skipped by design | n/a | n/a |
 | Project dots at the bottom of the sidebar (one coloured dot per project, click to open, tooltip with key and name) | yes | Same | `MainWindow.xaml.cs` (`RebuildSpaceDots`) | Manual only |
-| Home page | yes | Same | `MainPage.xaml.cs`, `HomeProjectTile.cs`, `HomeTaskRow.cs` | win-smoke |
+| Home page; a right-click, Shift+F10 or the Menu key on a task row opens Open, Mark done, Copy ID, Archive and Delete… (project tiles have their own menu) | yes | Same | `MainPage.xaml.cs`, `HomeProjectTile.cs`, `HomeTaskRow.cs`, `MainWindow.Tasks.cs` (`RunHomeTaskCommandAsync`) | win-smoke; win-keys (Shift+F10 on a Home task row) |
 | Project tabs: Overview, Board, Modules, Labels | yes | Same | `ProjectPage.xaml.cs`, `OverviewPage`, `ModulesPage`, `LabelsPage` | win-smoke |
 | Pins (tasks, modules) in sidebar, reorder by drag or Move up/down | yes | Same | `MainWindow.xaml.cs` (`AddSidebarPinsSection`, `AddSidebarPinRow`) | Manual only (drag not tested) |
 | Sidebar sections for modules and labels | yes | Same (setting "Show modules and labels in the sidebar") | `AppSettingsDialog.cs` | Manual only |
@@ -78,8 +78,8 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
 | Kanban board, backlog as first column | yes | Same | `BoardPage.xaml.cs`, `BoardPage.Loading.cs` | win-smoke |
-| List layout, default layout setting | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | win-keys (palette list/Kanban); win-smoke (session list toggle) |
-| Drag cards between lanes / reorder | yes | Windows-native (own drag code) | `BoardPage.Drag.cs` | Manual only |
+| List layout; Kanban or List is remembered per project (Settings › Board › Default board layout is the default for the rest) | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | win-keys (palette list/Kanban); win-smoke (session list toggle) |
+| Drag cards between lanes / reorder; in List a group header (first in that lane) and the collapsed Done row (mark done) are drop targets; empty lanes are not drawn in List, so move into one with Ctrl+] / Ctrl+[ or the Status menu | yes | Windows-native (own drag code) | `BoardPage.Drag.cs`, `BoardPage.xaml.cs` (`RenderList`) | self-test `CheckListDropTargetsAsync`; win-keys (List drag with the mouse, Ctrl+[ back); Kanban drag manual |
 | Card actions: `...` button, top right (Open editor, Rename, Mark done, Status, Priority, Type, Labels, Pin, Copy ID, Archive, Delete); no right-click menu | yes | Windows-native | `BoardPage.Menu.cs` | win-keys (Mark done, Copy ID, Archive, Pin via palette); Labels Manual |
 | Priority chip on cards and rows: a coloured dot (red urgent, orange high, amber medium, blue low) before the priority text; grey on done cards | yes | Windows-native (the text stays, so colour is never the only cue; dot colours are fixed, not High Contrast aware) | `Design/TaskChrome.cs` (`CreatePriorityChip`), `BoardPage.Drag.cs`, `BoardPage.List.cs` | Checked by eye in light and dark; High Contrast Manual |
 | Board display kept per project: card display toggles (ID, priority, due, labels, module), compact cards, backlog column, Done window. A project nobody changed uses the old global values | Mac: one set for all projects | Windows-native (stored in `preferences.json`, not synced) | `BoardDisplayMenu.cs`, `AppPreferences.cs` (`Board`, `UpdateBoard`), `OpenBoard.Shell/BoardDisplay.cs` | `BoardDisplayTests`; compact density in self-test `CheckLinksAsync` |
@@ -117,12 +117,12 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
-| Markdown editor with Live Preview (hides markup off the caret line) | yes | Windows-native (editor with toolbar plus rendered preview) | `LiveMarkdownNotesControl.cs`, `MarkdownPreview.cs` | Manual only |
+| Markdown editor with Live Preview (hides markup off the caret line) | yes | Windows-native: editor with toolbar plus rendered preview; in-place Live Preview is Skipped (a text box cannot style ranges; a rich editor costs too much with long notes). Toolbar toggle "Preview while editing" (off by default, per PC) keeps the rendered note on show while you type | `LiveMarkdownNotesControl.cs`, `MarkdownPreview.cs` | Manual only |
 | Bold / italic shortcuts | Cmd+B / Cmd+I | Same (Ctrl+B / Ctrl+I) | `LiveMarkdownNotesControl.cs` | Manual only |
 | Headings, quote, checklist, inline code buttons | no toolbar | Windows-native | `LiveMarkdownNotesControl.cs` | Manual only |
 | Enter continues a list or quote (bullets; numbers that count up; a fresh unticked checkbox; `>`), splits an item with its marker, and ends the list on an empty item | not found in the Mac editor (`Markdown.swift`) | Windows-native (extra) | `ListContinuation.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (31 cases); win-keys (real Enter presses, saved note read back) |
 | Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped | n/a | n/a |
-| Fenced code panel with language label, copy button and syntax colors (light and dark) | yes | Same (in the preview; a regex tokenizer, fewer languages than the Mac) | `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | win-smoke (in-app self-test checks the text and that color is applied) |
+| Fenced code panel with language label, copy button and per-language syntax colors (16 grammars and their aliases; comments italic, keywords SemiBold; plain system colours in High Contrast) | yes | Same (in the preview), plus C# and PowerShell | `OpenBoard.Shell/CodeTokens.cs`, `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | `CodeTokensTests` (incl. contrast of every colour); win-smoke (python fence); High Contrast by eye is Manual |
 | Checklist boxes you can click (real check boxes in the preview; the click rewrites the note and autosaves). In the editor, Ctrl+Enter or Ctrl+click ticks the box on the caret's line or opens the http(s) link under it (one undoable edit; no Live Preview) | yes | Windows-native | `MarkdownPreview.cs`, `ChecklistText.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (line rewrite); win-keys (tick a box, note saved) |
 | Links (http/https), strikethrough, horizontal rules | yes | Same | `MarkdownPreview.cs` | win-smoke (in-app self-test) |
 
@@ -155,7 +155,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
-| Settings window (Ctrl+,) | yes | Same | `AppSettingsDialog.cs` | win-keys |
+| Settings window (Ctrl+,): six pages (General, Board, Appearance, Data, Connections, Shortcuts) in a left list; search covers every page | yes | Windows-native | `AppSettingsDialog.cs` | win-keys |
 | Search in Settings (box at the top) | PR #17 | Windows-native; the Sync button round trip reopens Settings without the query | `AppSettingsDialog.cs`, `OpenBoard.Shell/SettingsCatalog.cs` | Shell tests, self-test, win-keys (VM, with narrow) |
 | Mouse back/forward switch projects (sidebar) | issue #42 | Windows-native; XButton1/XButton2 over the sidebar, wraps like Ctrl+Alt+←/→ | `MainWindow.Accelerators.cs`, `OpenBoard.Shell/ShellKeys.cs` | Shell tests; manual check (win-keys can't press XButtons) |
 | Page frame and inset | yes | Same | `AppSettingsDialog.cs` | Manual only |
