@@ -102,10 +102,23 @@ function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
     return $null
 }
 
+# Settings has a page list on the left: select a page by name (Settings shows one page's rows at a time).
+function Select-SettingsPage([string] $name) {
+    $list = Find-Text "Settings pages" 3000
+    if (-not $list) { throw "No Settings pages list." }
+    $item = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)))))
+    if (-not $item) { throw "No Settings page named $name." }
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 300
+}
+
 function Open-SyncDialog() {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
-    if (-not (Find-TextContains "Sync" 1000)) { throw "Settings has no Sync section." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
+    if (-not (Find-ByNameAndType "Sync settings" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Settings has no Sync section." }
     Invoke-ConfirmButton "Sync settings"
     if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
 }
@@ -129,7 +142,8 @@ function Add-BrokenConnector() {
     & $script:cli --store $script:store connector add $folder --yes | Out-Null
     & $script:cli --store $script:store connector enable broken | Out-Null
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
     Invoke-ConfirmButton "Connectors"
     if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
     Invoke-ConfirmButton "Run Broken now"
@@ -170,7 +184,8 @@ function Remove-TestConnector([string] $id, [string] $folder) {
 
 function Open-ConnectorsDialog() {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
     Invoke-ConfirmButton "Connectors"
 }
 
@@ -186,7 +201,8 @@ function Expand-ConnectorRow([string] $name) {
 # The Swimlanes switch in Settings (Settings saves it when it closes).
 function Set-SwimlanesSetting([bool] $on) {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Board"
     try {
         # The header text has the same name but no Toggle pattern: take the switch itself by its automation id.
         $idCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, "SwimlanesToggle")
@@ -1181,7 +1197,9 @@ try {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000
                 if (-not $box) { throw "Settings did not open with a search box." }
                 $win = $main.Current.BoundingRectangle
+                $pageOf = @{ "Show in Explorer" = "Data"; "Back up now" = "Data"; "Show backups" = "Data"; "Add openboard to PATH" = "Connections"; "Copy MCP command" = "Connections"; "Copy MCP command for WSL" = "Connections"; "Sync settings" = "Connections"; "Window appearance" = "Appearance"; "Default board layout" = "Board"; "Confirm before deleting tasks" = "General" }
                 foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Copy MCP command", "Copy MCP command for WSL", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
+                    if ($pageOf.ContainsKey($label)) { Select-SettingsPage $pageOf[$label] }
                     $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $label))
                     if ($hits.Count -eq 0) { throw "No '$label' control." }
                     $control = $hits[-1] # a labelled control comes after its visible label
@@ -1254,18 +1272,18 @@ try {
 
     Step "Ctrl+, opens Settings" {
         Send "^,"
-        if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+        if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
         Send "{ESC}"
         Start-Sleep -Milliseconds 400
-        if (Find-Text "Command line" 1500) { throw "Escape did not close Settings." }
+        if (Find-Text "Settings pages" 1500) { throw "Escape did not close Settings." }
     }
 
     Step "Ctrl+, does nothing while Settings is already open" {
         Send "^,"
-        if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+        if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
         Send "^,"
         Send "{ESC}"
-        if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+        if (Find-Text "Settings pages" 1500) { throw "A second Settings dialog was left open." }
     }
 
     Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
@@ -1282,6 +1300,25 @@ try {
             Start-Sleep -Milliseconds 600
             if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
         }
+    }
+
+    Step "Settings pages: arrows switch the page and Tab goes from the pages to the page's first control" {
+        Send "^,"
+        try {
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            if (-not (Find-Text "Open on launch" 2000)) { throw "Settings did not open on the General page." }
+            if (Find-Text "Default board layout" 500) { throw "Default board layout shows on the General page." }
+            Select-SettingsPage "General"
+            $list = Find-Text "Settings pages" 2000
+            $general = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "General")))
+            try { $general.SetFocus() } catch { throw "SetFocus on the General page failed: $($_.Exception.Message)" }
+            Send "{DOWN}"
+            if (-not (Find-Text "Default board layout" 3000)) { throw "Down did not switch to the Board page." }
+            if (Find-Text "Open on launch" 500) { throw "Open on launch still shows after switching to Board." }
+            Send "{TAB}"
+            $f = (Get-FocusedInfo).Name
+            if ($f -notlike "*Default board layout*") { throw "Tab from the pages did not reach the first control of the page (focus: '$f')." }
+        } finally { Close-Settings }
     }
 
     Step "Settings search narrows the list, counts the matches, and Esc clears before it closes" {
@@ -1314,22 +1351,23 @@ try {
             if (Find-Text "Default board layout" 800) { throw "Default board layout is still shown for 'backup'." }
             Send "{ESC}"
             if (Find-Text "2 settings found" 800) { throw "Esc did not clear the search." }
-            if (-not (Find-Text "Default board layout" 2000)) { throw "Clearing the search did not show every row again." }
+            if (-not (Find-Text "Open on launch" 2000)) { throw "Clearing the search did not show the selected page again." }
             Send "{ESC}"
             Start-Sleep -Milliseconds 400
-            if (Find-Text "Command line" 1500) { throw "Esc on an empty search box did not close Settings." }
+            if (Find-Text "Settings pages" 1500) { throw "Esc on an empty search box did not close Settings." }
         } finally { Close-Settings }
     }
 
     Step "Settings opens the Connectors dialog, which says so when none are installed" {
         try {
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            Select-SettingsPage "Connections"
             Invoke-ConfirmButton "Connectors"
             if (-not (Find-TextContains "No connectors" 4000)) { throw "The Connectors dialog did not open with its empty message." }
             if (Find-ByNameAndType "Run all" ([Windows.Automation.ControlType]::Button) 500) { throw "Run all showed with no connectors." }
             Send "{ESC}"
-            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+            if (-not (Find-Text "Settings pages" 4000)) { throw "Escape did not return to Settings." }
         } finally { Close-Settings }
     }
 
@@ -1342,7 +1380,8 @@ try {
         try {
             & $cli --store $store connector add $folder --yes | Out-Null
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            Select-SettingsPage "Connections"
             Invoke-ConfirmButton "Connectors"
             if (-not (Find-Text "Echo 1.0.0" 6000)) { throw "The installed connector is not listed." }
             Invoke-ConfirmButton "Run Echo now"
@@ -1364,7 +1403,7 @@ try {
             Send "{TAB}"
             Start-Sleep -Milliseconds 1200
             Send "{ESC}"
-            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+            if (-not (Find-Text "Settings pages" 4000)) { throw "Escape did not return to Settings." }
             Send "{ESC}"
             Start-Sleep -Milliseconds 500
             $shown = (& $cli --store $store connector show echo | Out-String)
@@ -1385,6 +1424,7 @@ try {
         try {
             & $cli --store $store connector add $folder --yes | Out-Null
             Dismiss-Overlays
+            Ensure-BoardOpen
             Invoke-Palette "project-settings" $null
             if (-not (Find-Text "Connector: Per Project" 6000)) { throw "Project settings does not list the per-project connector." }
             $on = Find-ByNameAndType "Turn Per Project on for this project" ([Windows.Automation.ControlType]::Button) 3000
@@ -1603,7 +1643,7 @@ try {
     Step "Settings copies the MCP command for Windows and WSL" {
         try {
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
             Send "mcp"
             foreach ($case in @(@("Copy MCP command", '^claude mcp add openboard -- "(.+\\openboard\.exe)" mcp$'),
                     @("Copy MCP command for WSL", '^claude mcp add openboard -- "?/mnt/[a-z]/.+/openboard\.exe"? mcp$'))) {
@@ -1705,7 +1745,7 @@ try {
         Start-Sleep -Milliseconds 600
         Send "{ESC}"
         Start-Sleep -Milliseconds 400
-        if (Find-Text "Command line" 1500) { throw "Escape did not close the dialogs." }
+        if (Find-Text "Settings pages" 1500) { throw "Escape did not close the dialogs." }
     }
 
     Step "Ctrl+K opens search and Escape closes it" {

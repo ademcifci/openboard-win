@@ -793,6 +793,17 @@ public sealed partial class MainWindow
             var catalog = OpenBoard.Shell.SettingsCatalog.Entries.Select(entry => entry.Key).Order().ToList();
             if (!dialog.Rows.Keys.Order().SequenceEqual(catalog))
                 throw new InvalidOperationException($"Settings rows [{string.Join(",", dialog.Rows.Keys)}] do not match the search catalog [{string.Join(",", catalog)}].");
+            // Each page shows exactly its own rows.
+            foreach (var pageName in OpenBoard.Shell.SettingsCatalog.Pages)
+            {
+                dialog.Pages.SelectedItem = pageName;
+                await Task.Delay(100);
+                var onPage = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).Order().ToList();
+                var wanted = OpenBoard.Shell.SettingsCatalog.Entries.Where(entry => entry.Section == pageName).Select(entry => entry.Key).Order().ToList();
+                if (!onPage.SequenceEqual(wanted))
+                    throw new InvalidOperationException($"Settings page {pageName} showed [{string.Join(",", onPage)}], expected [{string.Join(",", wanted)}].");
+            }
+
             dialog.SearchBox.Text = "dark";
             // TextChanged is raised asynchronously: wait for the real search path to apply.
             for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length == 0; attempt++) await Task.Delay(50);
@@ -804,10 +815,11 @@ public sealed partial class MainWindow
                 || dialog.Headings["Appearance"].Visibility != Visibility.Visible)
                 throw new InvalidOperationException($"Settings search left the wrong headings or status ('{dialog.SearchStatus.Text}').");
             var cleared = dialog.ClearSearch();
-            for (var attempt = 0; attempt < 40 && dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible); attempt++) await Task.Delay(50);
+            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length != 0; attempt++) await Task.Delay(50);
             if (!cleared || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
-                || dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible) || dialog.SearchStatus.Text.Length != 0)
-                throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
+                || dialog.Rows.Values.Count(row => row.Visibility == Visibility.Visible) != OpenBoard.Shell.SettingsCatalog.Entries.Count(entry => entry.Section == dialog.SelectedPage)
+                || dialog.SearchStatus.Text.Length != 0)
+                throw new InvalidOperationException("Clearing the Settings search did not restore the selected page.");
         }
         finally { dialog.Hide(); await showing; }
         var picked = new AppSettingsDialog(_storePath, "dark", "appearance") { XamlRoot = Content.XamlRoot };
@@ -821,6 +833,8 @@ public sealed partial class MainWindow
             await Task.Delay(300);
             if (picked.Rows["appearance"].BorderThickness.Left != 2)
                 throw new InvalidOperationException("The Settings row picked from the palette is not highlighted.");
+            if (picked.SelectedPage != "Appearance")
+                throw new InvalidOperationException($"A palette pick opened the {picked.SelectedPage} page, not Appearance.");
         }
         finally { picked.Hide(); await pickedShowing; }
         return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores, a palette pick is highlighted.";
