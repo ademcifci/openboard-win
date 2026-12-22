@@ -16,7 +16,7 @@ Write-Host "Packaging OpenBoard $Version"
 $dist = Join-Path $here "dist"
 $stage = Join-Path $dist "OpenBoard-$Version-win-x64"
 
-& (Join-Path $here "build.ps1")
+& (Join-Path $here "build.ps1") -Version $Version -ReleaseDate (Get-Date -Format "yyyy-MM-dd")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $outRoot = Join-Path $here "OpenBoard.Win\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64"

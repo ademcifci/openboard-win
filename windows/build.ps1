@@ -7,11 +7,16 @@
 param(
     [switch]$Debug,
     [switch]$Run,
-    [ValidateSet("x64", "arm64")] [string]$Arch = "x64"
+    [ValidateSet("x64", "arm64")] [string]$Arch = "x64",
+    [string]$Version = "",      # package.ps1 passes the release version and date so the exe carries them
+    [string]$ReleaseDate = ""
 )
 
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
+$stamp = @()
+if ($Version) { $stamp += "-p:Version=$Version" }
+if ($ReleaseDate) { $stamp += "-p:OpenBoardReleaseDate=$ReleaseDate" }
 $repo = Split-Path $here -Parent
 $core = Join-Path $repo "full"
 $env:CARGO_TARGET_DIR = Join-Path $core "target"
@@ -84,9 +89,9 @@ Push-Location $here
 try {
     if ($arm) {
         # The solution only lists x64, so build the app project directly (it builds the core project it references).
-        & dotnet build $winProj -c $dotnetConfig -p:Platform=ARM64 -p:RuntimeIdentifier=$rid -p:OpenBoardNativeRid=$rid -p:SelfContained=false
+        & dotnet build $winProj -c $dotnetConfig -p:Platform=ARM64 -p:RuntimeIdentifier=$rid -p:OpenBoardNativeRid=$rid -p:SelfContained=false @stamp
     } else {
-        & dotnet build OpenBoard.sln -c $dotnetConfig -p:Platform=$platform -p:SelfContained=false
+        & dotnet build OpenBoard.sln -c $dotnetConfig -p:Platform=$platform -p:SelfContained=false @stamp
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $cliExe = Join-Path $rustOutDir "openboard.exe"
