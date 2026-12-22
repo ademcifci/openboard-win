@@ -740,6 +740,43 @@ function Send([string] $keys) {
     Start-Sleep -Milliseconds 500
 }
 
+# A real mouse drag from one point to another. The platform drag only starts from real mouse input (absolute move events,
+# like a mouse reports them) and after a few pixels of movement; setting the cursor position alone is not enough.
+function Move-MouseTo([double] $x, [double] $y) {
+    $screen = [Windows.Forms.SystemInformation]::PrimaryMonitorSize
+    $ax = [int]($x * 65535 / ($screen.Width - 1)); $ay = [int]($y * 65535 / ($screen.Height - 1))
+    [Ob.Win]::mouse_event(0x8001, $ax, $ay, 0, [IntPtr]::Zero)
+}
+
+function Drag-Between([double] $x0, [double] $y0, [double] $x1, [double] $y1) {
+    Ensure-Foreground
+    Move-MouseTo $x0 $y0
+    Start-Sleep -Milliseconds 300
+    [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 150
+    Move-MouseTo ($x0 + 8) ($y0 + 8)
+    Start-Sleep -Milliseconds 150
+    foreach ($step in 1..20) {
+        Move-MouseTo ($x0 + ($x1 - $x0) * $step / 20) ($y0 + ($y1 - $y0) * $step / 20)
+        Start-Sleep -Milliseconds 50
+    }
+    Start-Sleep -Milliseconds 400
+    [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+
+# The keys of the projects in the order the store keeps them (the CLI lists keys and names, no ids).
+function Get-ProjectOrder() {
+    @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { $_.key })
+}
+
+function Wait-ProjectFirst([string] $id) {
+    for ($i = 0; $i -lt 20; $i++) {
+        if ((Get-ProjectOrder)[0] -eq $id) { return $true }
+        Start-Sleep -Milliseconds 400
+    }
+    return $false
+}
+
 function Click-Card([string] $titleFragment, [switch] $Right) {
     $card = Find-CardTitleElement $titleFragment
     # A card just added from the CLI can vanish from UIA for a moment while the board redraws.
@@ -1245,6 +1282,21 @@ try {
                     if ($reached -notcontains $name) { throw "Tab never reached '$name'. Focus went through: $($reached -join ' | ')" }
                     $r = (Find-Text $name 2000).Current.BoundingRectangle
                     if ($r.Right -gt $win.Right + 1 -or $r.Left -lt $win.Left - 1) { throw "'$name' is outside the window horizontally." }
+                }
+            } finally { Send "{ESC}" }
+        }
+
+        Step "Manage projects fits at 800x600" {
+            Ensure-BoardOpen
+            try {
+                Send "^%p"
+                if (-not (Find-Text "Manage projects" 4000)) { throw "Manage projects did not open." }
+                $win = $main.Current.BoundingRectangle
+                foreach ($name in "Move up", "Move down", "Archive", "Restore", "Done") {
+                    $b = Find-ByNameAndType $name ([Windows.Automation.ControlType]::Button) 4000
+                    if (-not $b) { throw "Button '$name' not found in Manage projects." }
+                    $r = $b.Current.BoundingRectangle
+                    if ($r.Bottom -gt $win.Bottom + 1 -or $r.Right -gt $win.Right + 1) { throw "Button '$name' is outside the window at 800x600." }
                 }
             } finally { Send "{ESC}" }
         }
@@ -3023,6 +3075,41 @@ try {
             Send "%1"
             Ensure-BoardOpen
         }
+
+        Step "Manage projects: dragging a project reorders it and Move up puts it back" {
+            Ensure-BoardOpen
+            $order = Get-ProjectOrder
+            if ($order.Count -lt 2) { throw "The seeded store has fewer than two active projects." }
+            try {
+                Send "^%p"
+                if (-not (Find-Text "Manage projects" 4000)) { throw "Manage projects did not open." }
+                $list = [Windows.Automation.ControlType]::ListItem
+                $first = Find-ByNameAndType "Smoke test" $list 4000
+                $second = Find-ByNameAndType "Second project" $list 4000
+                if (-not $first -or -not $second) { throw "The two projects are not listed in Manage projects." }
+                $a = $first.Current.BoundingRectangle; $b = $second.Current.BoundingRectangle
+                Drag-Between ($a.X + $a.Width / 2) ($a.Y + $a.Height / 2) ($b.X + $b.Width / 2) ($b.Y + $b.Height * 0.8)
+                if (-not (Wait-ProjectFirst $order[1])) { throw "Dragging the first project below the second did not change the order." }
+                $moved = Find-ByNameAndType "Smoke test" $list 4000
+                $moved.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                $up = Find-ByNameAndType "Move up" ([Windows.Automation.ControlType]::Button) 4000
+                $up.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                if (-not (Wait-ProjectFirst $order[0])) { throw "Move up did not put the project back." }
+            } finally {
+                Send "{ESC}"
+                Start-Sleep -Milliseconds 500
+                if ((Get-ProjectOrder)[0] -ne $order[0]) {
+                    # No CLI command moves a project: put it back with the dialog's own Move up.
+                    try {
+                        Send "^%p"
+                        $undo = Find-ByNameAndType "Smoke test" ([Windows.Automation.ControlType]::ListItem) 4000
+                        $undo.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                        (Find-ByNameAndType "Move up" ([Windows.Automation.ControlType]::Button) 4000).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        Start-Sleep -Milliseconds 800
+                    } finally { Send "{ESC}" }
+                }
+            }
+        } -Retry
 
         Step "Kanban or List is remembered per project" {
             Ensure-BoardOpen
