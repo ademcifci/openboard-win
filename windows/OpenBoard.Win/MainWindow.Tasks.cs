@@ -232,6 +232,40 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>Mark done, archive or delete a task from a Home row; true when it ran.</summary>
+    internal async Task<bool> RunHomeTaskCommandAsync(HomeTaskRow row, string verb)
+    {
+        if (verb == "delete" && AppPreferences.ConfirmDeletes)
+        {
+            var dialog = DialogChrome.Confirm(
+                "Delete task",
+                $"Delete “{row.Title}” permanently? This cannot be undone.",
+                "Delete",
+                destructive: true);
+            dialog.XamlRoot = Content.XamlRoot;
+            if (await ShellDialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return false;
+        }
+
+        try
+        {
+            var path = _storePath;
+            var snapshot = await Task.Run(() => verb switch
+            {
+                "done" => ShellTaskCommands.MarkDone(path, row.ProjectId, row.TaskId),
+                "archive" => ShellTaskCommands.Archive(path, row.ProjectId, row.TaskId),
+                _ => ShellTaskCommands.Delete(path, row.ProjectId, row.TaskId),
+            });
+            if (Session.Project?.Project.Id == row.ProjectId) Session.SetBoard(snapshot);
+            ShowShellNotice(verb switch { "done" => "Marked done", "archive" => "Archived", _ => "Deleted" }, row.Label);
+            return true;
+        }
+        catch (Exception error)
+        {
+            await ShowMenuErrorAsync(error.Message);
+            return false;
+        }
+    }
+
     private async Task ShowMenuErrorAsync(string message)
     {
         var dialog = DialogChrome.Alert("OpenBoard", message);

@@ -22,15 +22,19 @@ public sealed class AppSettingsDialog : ContentDialog
     private readonly TextBox _searchBox = new() { Header = "Search settings" };
     private readonly TextBlock _searchStatus = DialogChrome.LiveHint();
     private readonly TextBlock _noMatch = DialogChrome.Hint("No settings match");
+    private readonly ListView _pages = new() { SelectionMode = ListViewSelectionMode.Single, Name = "SettingsPages" };
 
     /// <summary>The rows by catalog key; the self-test checks they match <see cref="SettingsCatalog"/>.</summary>
     internal IReadOnlyDictionary<string, StackPanel> Rows => _rows;
     internal IReadOnlyDictionary<string, TextBlock> Headings => _headings;
     internal TextBox SearchBox => _searchBox;
     internal TextBlock SearchStatus => _searchStatus;
+    internal ListView Pages => _pages;
+    internal string SelectedPage => _pages.SelectedItem as string ?? SettingsCatalog.Pages[0];
 
-    public AppSettingsDialog(string storePath, string? query = null, string? highlight = null)
+    public AppSettingsDialog(string storePath, string? query = null, string? highlight = null, string? page = null)
     {
+        Tag = ShellDialogs.WideDialogTag;
         Title = "Settings";
         CloseButtonText = "Close";
         var frameToggle = new ToggleSwitch
@@ -239,26 +243,20 @@ public sealed class AppSettingsDialog : ContentDialog
             Children =
             {
                 _noMatch,
-                Heading("Data"),
-                Row("store", DialogChrome.Mono(storePath), showStore),
-                Row("auto-backup", DialogChrome.EnsureLabeled(autoBackup)),
-                Row("backups", backupNow, showBackups, lastBackup, backupStatus),
-                Row("import-export", DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON.")),
-                Heading("Command line"),
-                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus, copyMcp, copyMcpWsl, mcpStatus),
-                Heading("Sync"),
-                Row("sync", syncSummary, openSync),
-                Heading("Connectors"),
-                Row("connectors", DialogChrome.Hint("Connectors keep OpenBoard in step with the services you use."), openConnectors),
-                Heading("Launch"),
+                Heading("General"),
                 Row("start-with-windows", DialogChrome.EnsureLabeled(startWithWindows)),
                 Row("launch-page", DialogChrome.EnsureLabeled(launchBox)),
-                Row("default-layout", DialogChrome.EnsureLabeled(defaultLayout)),
-                Row("new-task-position", DialogChrome.EnsureLabeled(newTaskPosition)),
                 Row("open-task-in", DialogChrome.EnsureLabeled(openTaskIn)),
+                Row("confirm-deletes", DialogChrome.EnsureLabeled(confirmDeletes)),
+                Heading("Board"),
+                Row("default-layout",
+    DialogChrome.EnsureLabeled(defaultLayout),
+    DialogChrome.Hint("Projects use this until you switch one to Kanban or List on its Board tab.")),
+                Row("new-task-position", DialogChrome.EnsureLabeled(newTaskPosition)),
                 Row("swimlanes",
                     DialogChrome.EnsureLabeled(swimlanes),
                     DialogChrome.Hint("Off by default. When on, Board → Display → Swimlanes splits the Kanban board into rows, per project.")),
+                Row("board-display", DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display.")),
                 Heading("Appearance"),
                 Row("appearance",
                     DialogChrome.EnsureLabeled(appearanceBox),
@@ -267,21 +265,33 @@ public sealed class AppSettingsDialog : ContentDialog
                         : DialogChrome.Hint("Each project's colors are set in Edit theme. High Contrast turns them off.")),
                 Row("theme-tint", DialogChrome.EnsureLabeled(tintBox)),
                 Row("page-frame", DialogChrome.EnsureLabeled(frameToggle), DialogChrome.EnsureLabeled(insetSlider)),
-                Heading("Sidebar"),
                 Row("sidebar",
                     DialogChrome.EnsureLabeled(sidebarPlanning),
                     DialogChrome.Hint("Modules and labels remain available from their project pages.")),
-                Heading("Safety"),
-                Row("confirm-deletes", DialogChrome.EnsureLabeled(confirmDeletes)),
+                Heading("Data"),
+                Row("store", DialogChrome.Mono(storePath), showStore),
+                Row("auto-backup", DialogChrome.EnsureLabeled(autoBackup)),
+                Row("backups", backupNow, showBackups, lastBackup, backupStatus),
+                Row("import-export", DialogChrome.Hint("Import supports merge or replace (File menu). Export is the full store JSON.")),
+                Heading("Connections"),
+                Row("sync", syncSummary, openSync),
+                Row("connectors", DialogChrome.Hint("Connectors keep OpenBoard in step with the services you use."), openConnectors),
+                Row("cli", DialogChrome.Hint("openboard lets scripts and AI agents read and change your tasks."), addToPath, pathStatus, copyMcp, copyMcpWsl, mcpStatus),
                 Heading("Shortcuts"),
                 Row("shortcuts",
                     DialogChrome.Mono(string.Join("\n\n", ShellShortcuts.All.GroupBy(s => s.Group).Select(g =>
                         g.Key + "\n" + string.Join("\n", g.Select(s => $"{s.Keys}  {s.Action}"))))),
                     DialogChrome.Hint("Ctrl+/ shows this list anywhere.")),
-                Row("board-display", DialogChrome.Hint("Board display (backlog column, done window, card fields) lives on the Board tab → Display.")),
             },
         };
         _noMatch.Visibility = Visibility.Collapsed;
+
+        foreach (var name in SettingsCatalog.Pages) _pages.Items.Add(name);
+        var startPage = page ?? (highlight is not null ? SettingsCatalog.Entries.FirstOrDefault(entry => entry.Key == highlight)?.Section : null) ?? SettingsCatalog.Pages[0];
+        _pages.SelectedItem = SettingsCatalog.Pages.Contains(startPage) ? startPage : SettingsCatalog.Pages[0];
+        AutomationProperties.SetName(_pages, "Settings pages");
+        _pages.SelectionChanged += (_, _) => ApplySearch();
+        ApplySearch();
 
         // The search box stays above the scrolling list. Its visible label is the automation name (EnsureLabeled).
         _searchBox.TextChanged += (_, _) => ApplySearch();
@@ -312,7 +322,12 @@ public sealed class AppSettingsDialog : ContentDialog
         }
 
         // The search box and status take about 70 px, so the list gets that much less: the dialog keeps its height at 800 x 600.
-        Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, DialogChrome.Scroll(body, 410) } };
+        var split = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(140) }, new ColumnDefinition() } };
+        split.Children.Add(_pages);
+        var scroll = DialogChrome.Scroll(body, 410);
+        Grid.SetColumn((FrameworkElement)scroll, 1);
+        split.Children.Add(scroll);
+        Content = new StackPanel { Spacing = 8, Children = { search, _searchStatus, split } };
     }
 
     /// <summary>Clears the search box; false when it was already empty.</summary>
@@ -326,11 +341,14 @@ public sealed class AppSettingsDialog : ContentDialog
     private void ApplySearch()
     {
         var query = _searchBox.Text.Trim();
-        var matches = SettingsCatalog.Search(query).ToHashSet();
+        // No query: the selected page's rows. A query searches every page and groups the hits under page headings.
+        var matches = (query.Length == 0
+            ? SettingsCatalog.Entries.Where(entry => entry.Section == SelectedPage).Select(entry => entry.Key)
+            : SettingsCatalog.Search(query)).ToHashSet();
         foreach (var (key, row) in _rows) row.Visibility = matches.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (name, heading) in _headings)
         {
-            heading.Visibility = SettingsCatalog.Entries.Any(entry => entry.Section == name && matches.Contains(entry.Key))
+            heading.Visibility = query.Length > 0 && SettingsCatalog.Entries.Any(entry => entry.Section == name && matches.Contains(entry.Key))
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 

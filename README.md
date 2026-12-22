@@ -42,7 +42,7 @@ app's idle CPU and memory haven't been measured yet.
 
 ## Features
 
-- **Kanban or List.** Backlog as the first column, your own lanes after it (rename, reorder, delete,
+- **Kanban or List**, remembered per project. Backlog as the first column, your own lanes after it (rename, reorder, delete,
   and choose whether a lane counts as To Do, In Progress, or Done). Drag a card and the lane makes
   room; Ctrl+] and Ctrl+[ move it a lane, Ctrl+Enter marks it done.
 - **Work items** with ids like `WEB-12`, four types, five priorities, colored labels, due dates (with
@@ -74,12 +74,14 @@ app's idle CPU and memory haven't been measured yet.
   reader: Tab in, arrows to move, Enter to open a card. F11 is full screen.
 - **A theme per project**: sidebar colors, light or dark, with an emoji or symbol as its icon
   (Ctrl+Shift+T).
-- **Home** (Ctrl+0): what's overdue, due this week, and in progress across every project.
+- **Home** (Ctrl+0): what's overdue, due this week, and in progress across every project. A right-click
+  or Shift+F10 on a task opens a menu (Open, Mark done, Copy ID, Archive, Delete).
 - **Ctrl+K** searches every project (titles, ids, notes, labels, modules; words in any order, any
   language) and runs commands: new work item, mark done, rename, pin, archive, move to a lane, go to
   a tab, switch the layout, and more. Type the name of a setting to jump straight to it in Settings.
-- **Notes** are Markdown with a toolbar and a Preview. Enter continues a list, checklist boxes can be
-  clicked in the preview, and fenced code has a copy button.
+- **Notes** are Markdown with a toolbar and a Preview (a toggle keeps it on show while you type). Enter
+  continues a list, checklist boxes can be clicked in the preview, and fenced code has a copy button and
+  colours for 16 languages.
 - **Window**: Ctrl+\ hides the sidebar, the page sits in a frame (Ctrl+Alt+F), and the app follows
   light, dark, or system and your Windows accent color.
 - **Archive** work items: off the board and out of search, history kept, back in a click.

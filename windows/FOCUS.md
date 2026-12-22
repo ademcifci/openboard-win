@@ -124,3 +124,7 @@ swap their fill to `ObTheme.CardFillHover` (the same token over the card, opaque
 - Sidebar project rows (a `ListView`) still use WinUI's own hover; sidebar nav buttons use the shared token and 4px spacing so rings do not overlap neighbours.
 
 `CheckFocusVisualsAsync` checks the tokens, hover/rest difference, 4.5:1 text on the hover fill, the dialog field focus and rest contrast in both themes.
+
+## Settings pages
+
+Settings has a left list of six pages (General, Board, Appearance, Data, Connections, Shortcuts). Tab order: search box, the pages list (one stop; the arrow keys move and the selection follows focus), the page's controls, then Close. Esc clears the search first, then closes the dialog. A search shows matches from every page; with an empty search only the selected page's rows show. The `win-keys` step "Settings pages" checks the arrows and the Tab hand-off.

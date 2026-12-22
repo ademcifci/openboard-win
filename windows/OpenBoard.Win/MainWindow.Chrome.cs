@@ -154,7 +154,7 @@ public sealed partial class MainWindow
     }
     private Microsoft.UI.Xaml.DispatcherTimer? _noticeTimer;
 
-    private void ShowShellNotice(string title, string message)
+    internal void ShowShellNotice(string title, string message)
     {
         ShellNotice.Title = title;
         ShellNotice.Message = message;

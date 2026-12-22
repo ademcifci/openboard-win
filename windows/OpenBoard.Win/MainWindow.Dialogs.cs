@@ -403,7 +403,7 @@ public sealed partial class MainWindow
             case "layout-list":
                 // Re-navigating rebuilds the board page and drops focus (the task panel's title box, say).
                 if (ShellNav.ActiveTab != ProjectPageTab.Board) SwitchTab(ProjectPageTab.Board);
-                Session.SetBoardListView(id == "layout-list");
+                SetProjectLayout(id == "layout-list");
                 break;
             case "task-done": await MarkSelectedTaskDoneAsync(); break;
             case "task-release":
@@ -505,12 +505,14 @@ public sealed partial class MainWindow
             }
         }
 
+        string? page = null;
         // One modal at a time: Settings closes itself to open Sync, and comes back when Sync closes.
         while (true)
         {
-            var dialog = new AppSettingsDialog(_storePath, query, highlight) { XamlRoot = Content.XamlRoot };
+            var dialog = new AppSettingsDialog(_storePath, query, highlight, page) { XamlRoot = Content.XamlRoot };
             query = null;
-            highlight = null; // only the first pass is filtered; coming back from Sync or Connectors shows everything
+            highlight = null; // only the first pass is filtered; coming back from Sync or Connectors reopens on Connections
+            page = "Connections";
             await ShellDialogs.ShowAsync(dialog);
             if (dialog.ConnectorsRequested)
             {

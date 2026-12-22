@@ -102,10 +102,23 @@ function Find-ByNameAndType([string] $name, $type, [int] $timeoutMs = 4000) {
     return $null
 }
 
+# Settings has a page list on the left: select a page by name (Settings shows one page's rows at a time).
+function Select-SettingsPage([string] $name) {
+    $list = Find-Text "Settings pages" 3000
+    if (-not $list) { throw "No Settings pages list." }
+    $item = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.AndCondition(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)))))
+    if (-not $item) { throw "No Settings page named $name." }
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 300
+}
+
 function Open-SyncDialog() {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
-    if (-not (Find-TextContains "Sync" 1000)) { throw "Settings has no Sync section." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
+    if (-not (Find-ByNameAndType "Sync settings" ([Windows.Automation.ControlType]::Button) 2000)) { throw "Settings has no Sync section." }
     Invoke-ConfirmButton "Sync settings"
     if (-not (Find-Text "Name of this PC" 4000) -and -not (Find-TextContains "This PC:" 1000)) { throw "The Sync dialog did not open." }
 }
@@ -129,7 +142,8 @@ function Add-BrokenConnector() {
     & $script:cli --store $script:store connector add $folder --yes | Out-Null
     & $script:cli --store $script:store connector enable broken | Out-Null
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
     Invoke-ConfirmButton "Connectors"
     if (-not (Find-Text "Broken 1.0.0" 6000)) { throw "The connector is not listed." }
     Invoke-ConfirmButton "Run Broken now"
@@ -170,7 +184,8 @@ function Remove-TestConnector([string] $id, [string] $folder) {
 
 function Open-ConnectorsDialog() {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Connections"
     Invoke-ConfirmButton "Connectors"
 }
 
@@ -186,7 +201,8 @@ function Expand-ConnectorRow([string] $name) {
 # The Swimlanes switch in Settings (Settings saves it when it closes).
 function Set-SwimlanesSetting([bool] $on) {
     Send "^,"
-    if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+    if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+    Select-SettingsPage "Board"
     try {
         # The header text has the same name but no Toggle pattern: take the switch itself by its automation id.
         $idCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, "SwimlanesToggle")
@@ -729,7 +745,16 @@ function Click-Card([string] $titleFragment, [switch] $Right) {
     # A card just added from the CLI can vanish from UIA for a moment while the board redraws.
     for ($i = 0; $i -lt 10 -and -not $card; $i++) { Start-Sleep -Milliseconds 500; $card = Find-CardTitleElement $titleFragment }
     if (-not $card) { throw "Card containing '$titleFragment' not found." }
-    Invoke-ClickCardElement $card -Right:$Right
+    # The board redraws from scratch after a store change, so a card found a moment ago can be gone: find it again.
+    for ($i = 0; ; $i++) {
+        try { Invoke-ClickCardElement $card -Right:$Right; return }
+        catch {
+            if ($i -ge 5 -or -not $_.Exception.Message.Contains("no visible bounds")) { throw }
+            Start-Sleep -Milliseconds 500
+            $fresh = Find-CardTitleElement $titleFragment
+            if ($fresh) { $card = $fresh }
+        }
+    }
 }
 
 $script:stepTasks = @()
@@ -1181,7 +1206,9 @@ try {
                 $box = Find-ByNameAndType "Search settings" ([Windows.Automation.ControlType]::Edit) 4000
                 if (-not $box) { throw "Settings did not open with a search box." }
                 $win = $main.Current.BoundingRectangle
+                $pageOf = @{ "Show in Explorer" = "Data"; "Back up now" = "Data"; "Show backups" = "Data"; "Add openboard to PATH" = "Connections"; "Copy MCP command" = "Connections"; "Copy MCP command for WSL" = "Connections"; "Sync settings" = "Connections"; "Window appearance" = "Appearance"; "Default board layout" = "Board"; "Confirm before deleting tasks" = "General" }
                 foreach ($label in "Show in Explorer", "Back up now", "Show backups", "Add openboard to PATH", "Copy MCP command", "Copy MCP command for WSL", "Sync settings", "Window appearance", "Default board layout", "Confirm before deleting tasks", "Close") {
+                    if ($pageOf.ContainsKey($label)) { Select-SettingsPage $pageOf[$label] }
                     $hits = Find-AllSafe (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $label))
                     if ($hits.Count -eq 0) { throw "No '$label' control." }
                     $control = $hits[-1] # a labelled control comes after its visible label
@@ -1254,18 +1281,18 @@ try {
 
     Step "Ctrl+, opens Settings" {
         Send "^,"
-        if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+        if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
         Send "{ESC}"
         Start-Sleep -Milliseconds 400
-        if (Find-Text "Command line" 1500) { throw "Escape did not close Settings." }
+        if (Find-Text "Settings pages" 1500) { throw "Escape did not close Settings." }
     }
 
     Step "Ctrl+, does nothing while Settings is already open" {
         Send "^,"
-        if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+        if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
         Send "^,"
         Send "{ESC}"
-        if (Find-Text "Command line" 1500) { throw "A second Settings dialog was left open." }
+        if (Find-Text "Settings pages" 1500) { throw "A second Settings dialog was left open." }
     }
 
     Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
@@ -1282,6 +1309,25 @@ try {
             Start-Sleep -Milliseconds 600
             if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
         }
+    }
+
+    Step "Settings pages: arrows switch the page and Tab goes from the pages to the page's first control" {
+        Send "^,"
+        try {
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            if (-not (Find-Text "Open on launch" 2000)) { throw "Settings did not open on the General page." }
+            if (Find-Text "Default board layout" 500) { throw "Default board layout shows on the General page." }
+            Select-SettingsPage "General"
+            $list = Find-Text "Settings pages" 2000
+            $general = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "General")))
+            try { $general.SetFocus() } catch { throw "SetFocus on the General page failed: $($_.Exception.Message)" }
+            Send "{DOWN}"
+            if (-not (Find-Text "Default board layout" 3000)) { throw "Down did not switch to the Board page." }
+            if (Find-Text "Open on launch" 500) { throw "Open on launch still shows after switching to Board." }
+            Send "{TAB}"
+            $f = (Get-FocusedInfo).Name
+            if ($f -notlike "*Default board layout*") { throw "Tab from the pages did not reach the first control of the page (focus: '$f')." }
+        } finally { Close-Settings }
     }
 
     Step "Settings search narrows the list, counts the matches, and Esc clears before it closes" {
@@ -1314,22 +1360,23 @@ try {
             if (Find-Text "Default board layout" 800) { throw "Default board layout is still shown for 'backup'." }
             Send "{ESC}"
             if (Find-Text "2 settings found" 800) { throw "Esc did not clear the search." }
-            if (-not (Find-Text "Default board layout" 2000)) { throw "Clearing the search did not show every row again." }
+            if (-not (Find-Text "Open on launch" 2000)) { throw "Clearing the search did not show the selected page again." }
             Send "{ESC}"
             Start-Sleep -Milliseconds 400
-            if (Find-Text "Command line" 1500) { throw "Esc on an empty search box did not close Settings." }
+            if (Find-Text "Settings pages" 1500) { throw "Esc on an empty search box did not close Settings." }
         } finally { Close-Settings }
     }
 
     Step "Settings opens the Connectors dialog, which says so when none are installed" {
         try {
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            Select-SettingsPage "Connections"
             Invoke-ConfirmButton "Connectors"
             if (-not (Find-TextContains "No connectors" 4000)) { throw "The Connectors dialog did not open with its empty message." }
             if (Find-ByNameAndType "Run all" ([Windows.Automation.ControlType]::Button) 500) { throw "Run all showed with no connectors." }
             Send "{ESC}"
-            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+            if (-not (Find-Text "Settings pages" 4000)) { throw "Escape did not return to Settings." }
         } finally { Close-Settings }
     }
 
@@ -1342,7 +1389,8 @@ try {
         try {
             & $cli --store $store connector add $folder --yes | Out-Null
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
+            Select-SettingsPage "Connections"
             Invoke-ConfirmButton "Connectors"
             if (-not (Find-Text "Echo 1.0.0" 6000)) { throw "The installed connector is not listed." }
             Invoke-ConfirmButton "Run Echo now"
@@ -1364,7 +1412,7 @@ try {
             Send "{TAB}"
             Start-Sleep -Milliseconds 1200
             Send "{ESC}"
-            if (-not (Find-Text "Command line" 4000)) { throw "Escape did not return to Settings." }
+            if (-not (Find-Text "Settings pages" 4000)) { throw "Escape did not return to Settings." }
             Send "{ESC}"
             Start-Sleep -Milliseconds 500
             $shown = (& $cli --store $store connector show echo | Out-String)
@@ -1385,6 +1433,7 @@ try {
         try {
             & $cli --store $store connector add $folder --yes | Out-Null
             Dismiss-Overlays
+            Ensure-BoardOpen
             Invoke-Palette "project-settings" $null
             if (-not (Find-Text "Connector: Per Project" 6000)) { throw "Project settings does not list the per-project connector." }
             $on = Find-ByNameAndType "Turn Per Project on for this project" ([Windows.Automation.ControlType]::Button) 3000
@@ -1603,7 +1652,7 @@ try {
     Step "Settings copies the MCP command for Windows and WSL" {
         try {
             Send "^,"
-            if (-not (Find-Text "Command line")) { throw "Settings did not open." }
+            if (-not (Find-Text "Settings pages")) { throw "Settings did not open." }
             Send "mcp"
             foreach ($case in @(@("Copy MCP command", '^claude mcp add openboard -- "(.+\\openboard\.exe)" mcp$'),
                     @("Copy MCP command for WSL", '^claude mcp add openboard -- "?/mnt/[a-z]/.+/openboard\.exe"? mcp$'))) {
@@ -1705,7 +1754,7 @@ try {
         Start-Sleep -Milliseconds 600
         Send "{ESC}"
         Start-Sleep -Milliseconds 400
-        if (Find-Text "Command line" 1500) { throw "Escape did not close the dialogs." }
+        if (Find-Text "Settings pages" 1500) { throw "Escape did not close the dialogs." }
     }
 
     Step "Ctrl+K opens search and Escape closes it" {
@@ -1817,6 +1866,54 @@ try {
         Test-BoardListLayout $true
         Invoke-Palette "layout-kanban" "Show work items as Kanban"
         Test-BoardListLayout $false
+    } -Retry
+
+    Step "List drag moves a row to another lane, and Ctrl+[ moves it back" {
+        Ensure-BoardOpen
+        $drag = Add-BoardTask "List drag task"
+        $anchor = $null
+        try {
+            # List hides empty lanes, so the target lane needs a row of its own to have a header.
+            $anchor = (& $cli --store $store add $key "List drag anchor" --status doing | ConvertFrom-Json).id
+            if ((Wait-ForCard "List drag anchor") -lt 0) { throw "The anchor card did not appear." }
+            Invoke-Palette "layout-list" "Show work items as list"
+            Test-BoardListLayout $true
+            function Wait-TaskStatus([string] $want) {
+                for ($i = 0; $i -lt 16; $i++) {
+                    if ((& $cli --store $store show $drag.id | ConvertFrom-Json).status -eq $want) { return $true }
+                    Start-Sleep -Milliseconds 400
+                }
+                return $false
+            }
+            $row = Find-NameContains "List drag task" 4000
+            $header = Find-NameContains "In Progress," 4000
+            if (-not $row -or -not $header) { throw "The List row or the In Progress group header was not found." }
+            $r = $row.Current.BoundingRectangle; $h = $header.Current.BoundingRectangle
+            Ensure-Foreground
+            [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+            Start-Sleep -Milliseconds 200
+            [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+            $x0 = $r.X + $r.Width / 2; $y0 = $r.Y + $r.Height / 2
+            $x1 = $h.X + $h.Width / 2; $y1 = $h.Y + $h.Height / 2
+            foreach ($step in 1..12) {
+                [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($x0 + ($x1 - $x0) * $step / 12), [int]($y0 + ($y1 - $y0) * $step / 12))
+                [Ob.Win]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 30
+            }
+            Start-Sleep -Milliseconds 200
+            [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            if (-not (Wait-TaskStatus "doing")) { throw "Dragging the List row onto the In Progress header did not move the task." }
+            Click-Card "List drag task"
+            Send "^["
+            if (-not (Wait-TaskStatus "todo")) { throw "Ctrl+[ did not move the task back to To Do." }
+        }
+        finally {
+            Dismiss-Overlays
+            if ($anchor) { & $cli --store $store delete $anchor --yes 2>$null | Out-Null }
+            # A card left on the board crowds the lane and breaks the Board keyboard steps that follow.
+            & $cli --store $store delete $drag.id --yes 2>$null | Out-Null
+            try { Invoke-Palette "layout-kanban" "Show work items as Kanban" } catch { Dismiss-Overlays }
+        }
     } -Retry
 
     Step "The command palette can mark a task done" {
@@ -2058,6 +2155,33 @@ try {
             Send "+{F10}"
             if (-not (Find-NameContains "Edit theme" 3000)) { throw "Shift+F10 on a dot did not open the project menu." }
         } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 600 }
+    }
+
+    Step "Shift+F10 on a Home task row opens its menu and Mark done works" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $id = $null
+        try {
+            $id = (& $cli --store $store add $key "Home row menu task" --status doing | ConvertFrom-Json).id
+            Send "^{0}"
+            Start-Sleep -Milliseconds 1500
+            foreach ($round in 1..2) {  # the second round proves focus comes back after the Home refresh
+                $row = Find-NameContains "Home row menu task" 5000
+                if (-not $row) { throw "The Home row for the task was not found (round $round)." }
+                try { $row.SetFocus() } catch { throw "SetFocus on the Home row failed: $($_.Exception.Message)" }
+                Send "+{F10}"
+                $done = Find-Text "Mark done" 3000
+                if (-not $done) { throw "Shift+F10 on a Home task row did not open its menu (round $round)." }
+                if ($round -eq 1) { Send "{ESC}"; Start-Sleep -Milliseconds 500; continue }
+                $done.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            }
+            if (-not (Wait-TaskDone $id)) { throw "Mark done from the Home row menu did not move the task to Done." }
+        }
+        finally {
+            Dismiss-Overlays
+            if ($id) { & $cli --store $store delete $id --yes 2>$null | Out-Null }
+            Send "%1"; Start-Sleep -Milliseconds 600
+        }
     }
 
     Step "Ctrl+Alt+M opens the new-module field" {
@@ -2455,6 +2579,41 @@ try {
         }
     } -Retry
 
+    Step "Preview while editing shows the rendered note while typing" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        # The toolbar shows only while the notes have focus; at panel width the toggle sits in "More formatting".
+        function Set-PreviewWhileEditing([bool] $on) {
+            Focus-NotesEditor
+            $name = [Windows.Automation.AutomationElement]::NameProperty
+            $item = Find-Text "Preview while editing" 1500
+            if (-not $item) {
+                $more = Find-Text "More formatting" 1500
+                if (-not $more) { throw "Neither 'Preview while editing' nor 'More formatting' is in the notes toolbar." }
+                $more.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $item = Find-Text "Preview while editing" 2000
+                if (-not $item) { throw "'Preview while editing' is not in the More formatting menu." }
+            }
+            $toggle = $null
+            try { $toggle = $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern) } catch { }
+            if ($toggle) {
+                if (($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $on) { $toggle.Toggle() }
+            }
+            else { $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        }
+        try {
+            Click-Card "Checklist task"
+            Set-PreviewWhileEditing $true
+            Focus-NotesEditor
+            Send "^{END}{ENTER}**zz bold**"
+            if (-not (Find-Text "zz bold" 5000)) { throw "The rendered note did not show while the notes editor had focus." }
+        }
+        finally {
+            try { Click-Card "Checklist task"; Set-PreviewWhileEditing $false } catch { }
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
     Step "Clicking a checklist box in the notes preview saves the change" {
         Dismiss-Overlays
         Ensure-BoardOpen
@@ -2851,6 +3010,31 @@ try {
             if (-not (Find-Text "Backlog" 5000)) { throw "Second project board not shown after Alt+2." }
             Send "%1"
             Ensure-BoardOpen
+        }
+
+        Step "Kanban or List is remembered per project" {
+            Ensure-BoardOpen
+            $prefFile = Join-Path $env:OPENBOARD_PREFERENCES_DIR "OpenBoard\preferences.json"
+            try {
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Invoke-Palette "layout-list" "Show work items as list"
+                Test-BoardListLayout $true
+                Send "%2"
+                Start-Sleep -Milliseconds 900
+                Test-BoardListLayout $false
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Test-BoardListLayout $true
+                $saved = $null
+                for ($i = 0; $i -lt 20 -and $saved -ne $true; $i++) { Start-Sleep -Milliseconds 300; $saved = @((Get-Content -Raw $prefFile | ConvertFrom-Json).Boards.PSObject.Properties | ForEach-Object { $_.Value.ListLayout } | Where-Object { $_ -eq $true })[0] }
+                if ($saved -ne $true) { throw ("preferences.json has no ListLayout for the first project: " + (Get-Content -Raw $prefFile)) }
+            } finally {
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+                Invoke-Palette "layout-kanban" "Show work items as Kanban"
+                Test-BoardListLayout $false
+            }
         }
 
         Step "Ctrl+Alt+Right and Ctrl+Alt+Left switch projects" {

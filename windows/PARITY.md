@@ -17,9 +17,13 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
   keeps) and Delete in the title field (does nothing), F2, ticking a checklist box saves the note, the small round
   buttons are square, Enter continues lists, and a task added with the command line appears.
 - Rows were checked by reading code, not by running every feature; `Manual only` means no automated test exists.
-  The tests drive the real mouse and keyboard, so leave the machine alone while `win-keys` runs.
-  At minimum width, `win-keys -Narrow` (or `test-windows.ps1 -Ui -Narrow`) runs a layout subset at 800 px.
-  `test-windows.ps1 -Ui` also runs `win-keys -SeedTwo` and `win-mcp-smoke.ps1`; pass `-Installers` after packaging to run `win-installers.ps1`.
+  The UI tests drive the real mouse and keyboard, so they run in the Hyper-V VM through `tools/test-vm.ps1`
+  (suites `smoke`, `keys`, `narrow`, `seedtwo`, `corrupt`, `mcp`, `installers`; it needs a Release build, and
+  `installers` also needs `package.ps1 -Installer -Msi`), never on the desktop. `narrow` runs a layout subset at
+  800 px. The pure-logic tests (cargo, xUnit, `PresetCheck`, `BackupCheck`, `SyncCheck`) stay on this PC in
+  `tools/test-windows.ps1`. Last full VM run: 0.16.5, every suite passed except one keys step, "Ctrl+click in
+  the notes ticks the checklist item", which failed once and passed alone and in the other full runs (a flake; see
+  `tools/vm-flakes.ps1`).
 - Not yet built or run: the ARM64 build (`build.ps1 -Arch arm64`); this machine is x64 with no ARM64 Rust target.
   The installers are unsigned and were tested only on x64, for the current user.
 - Mac source: `mac-reference/AGENTS.md`, `mac-reference/Sources/OpenBoard/*.swift`. Windows source: `windows/OpenBoard.Win`.
@@ -31,7 +35,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Sidebar with projects, resizable, hide (Ctrl/Cmd+S) | yes | Windows-native (menu "Hide sidebar") | `MainWindow.xaml` (`MenuToggleSidebarItem`), `SidebarProjectRow.cs` | win-smoke (navigation) |
 | Arc-style project pages, swipe paging, sidebar peek | yes | Skipped by design | n/a | n/a |
 | Project dots at the bottom of the sidebar (one coloured dot per project, click to open, tooltip with key and name) | yes | Same | `MainWindow.xaml.cs` (`RebuildSpaceDots`) | Manual only |
-| Home page | yes | Same | `MainPage.xaml.cs`, `HomeProjectTile.cs`, `HomeTaskRow.cs` | win-smoke |
+| Home page; a right-click, Shift+F10 or the Menu key on a task row opens Open, Mark done, Copy ID, Archive and Delete… (project tiles have their own menu) | yes | Same | `MainPage.xaml.cs`, `HomeProjectTile.cs`, `HomeTaskRow.cs`, `MainWindow.Tasks.cs` (`RunHomeTaskCommandAsync`) | win-smoke; win-keys (Shift+F10 on a Home task row) |
 | Project tabs: Overview, Board, Modules, Labels | yes | Same | `ProjectPage.xaml.cs`, `OverviewPage`, `ModulesPage`, `LabelsPage` | win-smoke |
 | Pins (tasks, modules) in sidebar, reorder by drag or Move up/down | yes | Same | `MainWindow.xaml.cs` (`AddSidebarPinsSection`, `AddSidebarPinRow`) | Manual only (drag not tested) |
 | Sidebar sections for modules and labels | yes | Same (setting "Show modules and labels in the sidebar") | `AppSettingsDialog.cs` | Manual only |
@@ -78,8 +82,8 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
 | Kanban board, backlog as first column | yes | Same | `BoardPage.xaml.cs`, `BoardPage.Loading.cs` | win-smoke |
-| List layout, default layout setting | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | win-keys (palette list/Kanban); win-smoke (session list toggle) |
-| Drag cards between lanes / reorder | yes | Windows-native (own drag code) | `BoardPage.Drag.cs` | Manual only |
+| List layout; Kanban or List is remembered per project (Settings › Board › Default board layout is the default for the rest) | yes | Same | `BoardPage.List.cs`, `AppSettingsDialog.cs` | win-keys (palette list/Kanban); win-smoke (session list toggle) |
+| Drag cards between lanes / reorder; in List a group header (first in that lane) and the collapsed Done row (mark done) are drop targets; empty lanes are not drawn in List, so move into one with Ctrl+] / Ctrl+[ or the Status menu | yes | Windows-native (own drag code) | `BoardPage.Drag.cs`, `BoardPage.xaml.cs` (`RenderList`) | self-test `CheckListDropTargetsAsync`; win-keys (List drag with the mouse, Ctrl+[ back); Kanban drag manual |
 | Card actions: `...` button, top right (Open editor, Rename, Mark done, Status, Priority, Type, Labels, Pin, Copy ID, Archive, Delete); no right-click menu | yes | Windows-native | `BoardPage.Menu.cs` | win-keys (Mark done, Copy ID, Archive, Pin via palette); Labels Manual |
 | Priority chip on cards and rows: a coloured dot (red urgent, orange high, amber medium, blue low) before the priority text; grey on done cards | yes | Windows-native (the text stays, so colour is never the only cue; dot colours are fixed, not High Contrast aware) | `Design/TaskChrome.cs` (`CreatePriorityChip`), `BoardPage.Drag.cs`, `BoardPage.List.cs` | Checked by eye in light and dark; High Contrast Manual |
 | Board display kept per project: card display toggles (ID, priority, due, labels, module), compact cards, backlog column, Done window. A project nobody changed uses the old global values | Mac: one set for all projects | Windows-native (stored in `preferences.json`, not synced) | `BoardDisplayMenu.cs`, `AppPreferences.cs` (`Board`, `UpdateBoard`), `OpenBoard.Shell/BoardDisplay.cs` | `BoardDisplayTests`; compact density in self-test `CheckLinksAsync` |
@@ -117,12 +121,12 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
-| Markdown editor with Live Preview (hides markup off the caret line) | yes | Windows-native (editor with toolbar plus rendered preview) | `LiveMarkdownNotesControl.cs`, `MarkdownPreview.cs` | Manual only |
+| Markdown editor with Live Preview (hides markup off the caret line) | yes | Windows-native: editor with toolbar plus rendered preview; in-place Live Preview is Skipped (a text box cannot style ranges; a rich editor costs too much with long notes). Toolbar toggle "Preview while editing" (off by default, per PC) keeps the rendered note on show while you type | `LiveMarkdownNotesControl.cs`, `MarkdownPreview.cs` | Manual only |
 | Bold / italic shortcuts | Cmd+B / Cmd+I | Same (Ctrl+B / Ctrl+I) | `LiveMarkdownNotesControl.cs` | Manual only |
 | Headings, quote, checklist, inline code buttons | no toolbar | Windows-native | `LiveMarkdownNotesControl.cs` | Manual only |
 | Enter continues a list or quote (bullets; numbers that count up; a fresh unticked checkbox; `>`), splits an item with its marker, and ends the list on an empty item | not found in the Mac editor (`Markdown.swift`) | Windows-native (extra) | `ListContinuation.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (31 cases); win-keys (real Enter presses, saved note read back) |
 | Markdown styled in place while typing, with markers hidden off the caret line | yes | Skipped: prototyped on a `RichEditBox` with Markdig and dropped. Worked: plain-text round trip, hidden markers, typing (3-4 ms a character on 2,000 lines), own undo. Blocked by the first styling of a 2,000-line note (20 s or more: about 1 ms per formatting call). Not shipped | n/a | n/a |
-| Fenced code panel with language label, copy button and syntax colors (light and dark) | yes | Same (in the preview; a regex tokenizer, fewer languages than the Mac) | `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | win-smoke (in-app self-test checks the text and that color is applied) |
+| Fenced code panel with language label, copy button and per-language syntax colors (16 grammars and their aliases; comments italic, keywords SemiBold; plain system colours in High Contrast) | yes | Same (in the preview), plus C# and PowerShell | `OpenBoard.Shell/CodeTokens.cs`, `MarkdownPreview.cs` (`BuildCodeFence`, `AppendCode`) | `CodeTokensTests` (incl. contrast of every colour); win-smoke (python fence); High Contrast by eye is Manual |
 | Checklist boxes you can click (real check boxes in the preview; the click rewrites the note and autosaves). In the editor, Ctrl+Enter or Ctrl+click ticks the box on the caret's line or opens the http(s) link under it (one undoable edit; no Live Preview) | yes | Windows-native | `MarkdownPreview.cs`, `ChecklistText.cs`, `LiveMarkdownNotesControl.cs` | PresetCheck (line rewrite); win-keys (tick a box, note saved) |
 | Links (http/https), strikethrough, horizontal rules | yes | Same | `MarkdownPreview.cs` | win-smoke (in-app self-test) |
 
@@ -155,7 +159,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 
 | Feature | Mac | Windows status | Where on Windows | How tested |
 |---|---|---|---|---|
-| Settings window (Ctrl+,) | yes | Same | `AppSettingsDialog.cs` | win-keys |
+| Settings window (Ctrl+,): six pages (General, Board, Appearance, Data, Connections, Shortcuts) in a left list; search covers every page | yes | Windows-native | `AppSettingsDialog.cs` | win-keys |
 | Search in Settings (box at the top) | PR #17 | Windows-native; the Sync button round trip reopens Settings without the query | `AppSettingsDialog.cs`, `OpenBoard.Shell/SettingsCatalog.cs` | Shell tests, self-test, win-keys (VM, with narrow) |
 | Mouse back/forward switch projects (sidebar) | issue #42 | Windows-native; XButton1/XButton2 over the sidebar, wraps like Ctrl+Alt+←/→ | `MainWindow.Accelerators.cs`, `OpenBoard.Shell/ShellKeys.cs` | Shell tests; manual check (win-keys can't press XButtons) |
 | Page frame and inset | yes | Same | `AppSettingsDialog.cs` | Manual only |
@@ -208,7 +212,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Installer | DMG, drag into Applications | Windows-native: `OpenBoard-Setup.exe` (Inno Setup): per user, no administrator rights, Start menu shortcut and optional desktop one, uninstaller in Settings > Apps, upgrades in place, shows the MIT license, keeps projects on uninstall. The name has no version, so `releases/latest/download/OpenBoard-Setup.exe` always works | `installer/OpenBoard.iss`, `package.ps1 -Installer` | win-installers (install, shortcut, Apps entry, app starts, re-run upgrades, uninstall) |
 | MSI for deployment tools | n/a | Windows-native: per-user `OpenBoard-<version>-win-x64.msi` (WiX 5 from NuGet), `msiexec /i <file> /qn`; a newer one upgrades an older, an older is refused; no wizard. Four WiX checks are suppressed (reasons in the project file) | `installer/msi`, `package.ps1 -Msi` | win-installers (install, newer upgrades with one entry, older refused, uninstall leaves nothing) |
 | Portable zip | n/a | Windows-native: `OpenBoard-<version>-win-x64.zip` | `package.ps1` | Unzipped and launched by hand once |
-| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.3.1), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
+| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.16.5), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
 | winget | n/a | Template only: needs the real release URL and installer SHA256 | `dist/winget/OpenBoard.Wininstaller.yaml` | n/a |
 | Code signing or notarization | not notarized (README) | Not signed: SmartScreen may warn on first run | n/a | n/a |
 | Updates | "in a later release" | None: download the new installer; it upgrades in place | n/a | n/a |
@@ -225,6 +229,6 @@ Not parity, but still open:
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
 - **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-  Installed size (0.7.0): 200 MB in 482 files, mostly the bundled .NET 10 runtime and the Windows App SDK
-  components the app uses; the Rust core and the `openboard` command are 23.1 MB of it, about 15 MB of that sync
-  (iroh, QUIC, TLS).
+  Size of the 0.16.5 package folder: 127 MB in 298 files, mostly the bundled .NET 10 runtime and the Windows App
+  SDK components the app uses; `openboard_core.dll` and `openboard.exe` are 26.6 MB of it (13.8 and 12.8 MB).
+  The installer is 31.8 MB and the MSI 36.6 MB.

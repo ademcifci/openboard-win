@@ -62,6 +62,13 @@ public sealed partial class MainWindow
         RootFrame.Navigate(typeof(MainPage));
     }
 
+    /// <summary>Kanban or List for the open project: shown now and remembered on this PC for that project.</summary>
+    internal void SetProjectLayout(bool list)
+    {
+        Session.SetBoardListView(list);
+        if (ShellNav.ActiveProject is { } p) AppPreferences.UpdateBoard(p.Id, d => d with { ListLayout = list });
+    }
+
     public void OpenProject(
         ProjectSummary project,
         string? selectedTaskId = null,
@@ -99,7 +106,7 @@ public sealed partial class MainWindow
         AppPreferences.LastProjectId = project.Id;
         if (wasNew)
         {
-            Session.SetBoardListView(AppPreferences.DefaultBoardListView);
+            Session.SetBoardListView(AppPreferences.Board(project.Id).ListLayout ?? AppPreferences.DefaultBoardListView);
         }
 
         Title = $"{project.Name} — OpenBoard";

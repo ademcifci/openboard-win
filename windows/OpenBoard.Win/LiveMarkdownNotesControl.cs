@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.System;
 
 namespace OpenBoard_Win;
@@ -16,6 +17,9 @@ public sealed class LiveMarkdownNotesControl : UserControl
     private bool _suppressEvents;
     private bool _toolbarOnFocus;
     private bool _focusWithin;
+    private readonly ToggleButton _previewToggle;
+    private readonly ToggleMenuFlyoutItem _previewMenuItem;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _previewTimer;
 
     public LiveMarkdownNotesControl()
     {
@@ -71,10 +75,20 @@ public sealed class LiveMarkdownNotesControl : UserControl
         AddTool(tools, "", "Quote", () => PrefixLines("> "));
         AddTool(tools, "", "Code", () => WrapSelection("`", "`"));
         AddTool(tools, "", "Link", InsertLink);
+        _previewToggle = new ToggleButton
+        {
+            Content = new FontIcon { Glyph = "\uE7B3", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(IconFont), FontSize = 13 },
+            Width = 32, Height = 28, MinWidth = 0, Padding = new Thickness(0),
+            IsChecked = AppPreferences.NotesPreviewWhileEditing,
+        };
+        AutomationProperties.SetName(_previewToggle, "Preview while editing");
+        ToolTipService.SetToolTip(_previewToggle, "Preview while editing");
+        _previewToggle.Click += (_, _) => SetPreviewWhileEditing(_previewToggle.IsChecked == true);
+        tools.Children.Add(_previewToggle);
         // Roving tabindex: toolbar is one Tab stop, arrows move between buttons
-        foreach (var child in tools.Children.OfType<Button>())
+        foreach (var child in tools.Children.OfType<ButtonBase>())
             child.IsTabStop = false;
-        if (tools.Children.OfType<Button>().FirstOrDefault() is { } first)
+        if (tools.Children.OfType<ButtonBase>().FirstOrDefault() is { } first)
             first.IsTabStop = true;
         tools.PreviewKeyDown += OnToolbarKeyDown;
         AutomationProperties.SetName(tools, "Notes formatting");
@@ -109,6 +123,10 @@ public sealed class LiveMarkdownNotesControl : UserControl
         overflowMenu.Items.Add(new MenuFlyoutSeparator());
         overflowMenu.Items.Add(MakeFlyoutItem("Code", () => WrapSelection("`", "`")));
         overflowMenu.Items.Add(MakeFlyoutItem("Link", InsertLink));
+        overflowMenu.Items.Add(new MenuFlyoutSeparator());
+        _previewMenuItem = new ToggleMenuFlyoutItem { Text = "Preview while editing", IsChecked = AppPreferences.NotesPreviewWhileEditing };
+        _previewMenuItem.Click += (_, _) => SetPreviewWhileEditing(_previewMenuItem.IsChecked);
+        overflowMenu.Items.Add(_previewMenuItem);
         overflow.Flyout = overflowMenu;
         tools.Children.Add(overflow);
         _toolbarHost = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -129,7 +147,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
                 return;
             }
 
-            RefreshPreview();
+            SchedulePreview();
             TextChanged?.Invoke(this, EventArgs.Empty);
         };
         var bold = new KeyboardAccelerator { Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control };
@@ -149,7 +167,15 @@ public sealed class LiveMarkdownNotesControl : UserControl
                 SetFocusWithin(false);
             }
         });
-        _editor.GotFocus += (_, _) => _previewChrome.Visibility = Visibility.Collapsed;
+        _previewTimer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _previewTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _previewTimer.IsRepeating = false;
+        _previewTimer.Tick += (_, _) => RefreshPreview();
+        _editor.GotFocus += (_, _) =>
+        {
+            if (!AppPreferences.NotesPreviewWhileEditing) _previewChrome.Visibility = Visibility.Collapsed;
+            else RefreshPreview();
+        };
         _editor.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (XamlRoot is null || !IsInside(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject))
@@ -183,9 +209,9 @@ public sealed class LiveMarkdownNotesControl : UserControl
     }
 
     /// <summary>Toolbar buttons in order; the last one is the overflow ("More formatting") button.</summary>
-    internal IReadOnlyList<Button> ToolButtons =>
+    internal IReadOnlyList<ButtonBase> ToolButtons =>
         _toolbarHost.Children[0] is StackPanel panel
-            ? panel.Children.OfType<Button>().ToList()
+            ? panel.Children.OfType<ButtonBase>().ToList()
             : [];
 
     // Fixed sizes: tool buttons 32 wide, overflow 28 wide, spacing 4. Last child is the overflow button.
@@ -193,7 +219,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
     {
         var width = _editor.ActualWidth;
         if (width <= 0 || _toolbarHost.Children[0] is not StackPanel panel) return;
-        var buttons = panel.Children.OfType<Button>().ToList();
+        var buttons = panel.Children.OfType<ButtonBase>().ToList();
         var overflow = buttons[^1];
         var tools = buttons.Take(buttons.Count - 1).ToList();
         var fitsAll = tools.Count * 36 - 4 <= width;
@@ -285,7 +311,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
     private void OnToolbarKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (sender is not StackPanel panel) return;
-        var buttons = panel.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).ToList();
+        var buttons = panel.Children.OfType<ButtonBase>().Where(b => b.Visibility == Visibility.Visible).ToList();
         var focused = buttons.FindIndex(b => b.FocusState != FocusState.Unfocused);
         if (focused < 0) return;
 
@@ -475,8 +501,31 @@ public sealed class LiveMarkdownNotesControl : UserControl
         TextChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // Typing rebuilds the preview at most every 250 ms; focus-out and toggles refresh at once.
+    private void SchedulePreview()
+    {
+        if (AppPreferences.NotesPreviewWhileEditing && _editor.FocusState != FocusState.Unfocused)
+        {
+            _previewTimer.Stop();
+            _previewTimer.Start();
+        }
+        else RefreshPreview();
+    }
+
+    private void SetPreviewWhileEditing(bool on)
+    {
+        AppPreferences.NotesPreviewWhileEditing = on;
+        _previewToggle.IsChecked = on;
+        _previewMenuItem.IsChecked = on;
+        if (!on && _editor.FocusState != FocusState.Unfocused) _previewChrome.Visibility = Visibility.Collapsed;
+        else RefreshPreview();
+    }
+
+    internal void SetPreviewWhileEditingForTest(bool on) => SetPreviewWhileEditing(on);
+
     private void RefreshPreview()
     {
+        _previewTimer?.Stop();
         if (string.IsNullOrWhiteSpace(_editor.Text))
         {
             _previewHost.Children.Clear();
@@ -485,8 +534,8 @@ public sealed class LiveMarkdownNotesControl : UserControl
         else
         {
             MarkdownPreview.Populate(_previewHost, _editor.Text, ToggleChecklistLine);
-            // Show preview only when editor is unfocused
-            if (_editor.FocusState == FocusState.Unfocused)
+            // While the editor has focus the preview shows only when "Preview while editing" is on
+            if (_editor.FocusState == FocusState.Unfocused || AppPreferences.NotesPreviewWhileEditing)
                 _previewChrome.Visibility = Visibility.Visible;
         }
     }

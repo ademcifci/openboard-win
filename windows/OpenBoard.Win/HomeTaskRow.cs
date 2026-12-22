@@ -19,6 +19,9 @@ public sealed class HomeTaskRow(
   public string Section { get; } = section;
   public string Due { get; } = due;
 
+  public string AccessibleName =>
+      $"{Label} {Title}, {Section}" + (string.IsNullOrEmpty(Due) ? "" : $", due {Due}");
+
   /// <summary>Show due date when available, otherwise the project key.</summary>
   public string DueOrProject => string.IsNullOrEmpty(Due) ? ProjectKey : Due;
 

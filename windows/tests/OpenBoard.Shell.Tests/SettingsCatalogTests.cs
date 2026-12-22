@@ -46,6 +46,13 @@ public class SettingsCatalogTests
     }
 
     [Fact]
+    public void Every_entry_is_on_a_page_and_every_page_has_an_entry()
+    {
+        Assert.All(SettingsCatalog.Entries, entry => Assert.Contains(entry.Section, SettingsCatalog.Pages));
+        Assert.All(SettingsCatalog.Pages, page => Assert.Contains(SettingsCatalog.Entries, entry => entry.Section == page));
+    }
+
+    [Fact]
     public void Keys_are_unique() =>
         Assert.Equal(SettingsCatalog.Entries.Count, SettingsCatalog.Entries.Select(entry => entry.Key).Distinct().Count());
 }

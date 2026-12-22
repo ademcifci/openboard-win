@@ -124,6 +124,7 @@ public sealed partial class MainWindow
                     var linksResult = await CheckLinksAsync();
                     var doneLaneResult = await CheckDoneLaneAsync();
                     var swimlanesResult = await CheckSwimlanesAsync();
+                    var listDropResult = await CheckListDropTargetsAsync();
                     var titleBarResult = CheckTitleBarRegions();
                     var markdownResult = CheckMarkdownPreview();
                     var moduleResult = await CheckNewModuleCommandAsync() + "\n" + CheckProjectMenu();
@@ -139,7 +140,7 @@ public sealed partial class MainWindow
                         && Environment.GetEnvironmentVariable("OPENBOARD_NAV_SELFTEST_WIDTH") == "800")
                         await CheckSampleImportAsync();
                     var navState = $"shell-nav: home={ShellNav.IsHome}; project={ShellNav.ActiveProject?.Id ?? "none"}; tab={ShellNav.ActiveTab}";
-                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + swimlanesResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
+                    global::System.IO.File.WriteAllText(logPath, snapshot + "\n" + navState + "\n" + dialogResult + "\n" + conflictResult + "\n" + panelResult + "\n" + panelPickersResult + "\n" + layoutResult + "\n" + exportResult + "\n" + notesSwapResult + "\n" + fullScreenResult + "\n" + boardKeyResult + "\n" + boardListKeyResult + "\n" + boardListFocusResult + "\n" + boardFocusResult + "\n" + boardCommandFocusResult + "\n" + linksResult + "\n" + doneLaneResult + "\n" + swimlanesResult + "\n" + listDropResult + "\n" + titleBarResult + "\n" + markdownResult + "\n" + moduleResult + "\n" + settingsResult + "\n" + chromeResult + "\n" + focusVisualResult + "\n" + dirtyNavResult + "\n" + overviewResult + "\n" + homeNames + "\n" + _panelNames + "\n" + _dialogNames);
                     Environment.Exit(0);
                 }
                 catch (Exception error)
@@ -792,6 +793,17 @@ public sealed partial class MainWindow
             var catalog = OpenBoard.Shell.SettingsCatalog.Entries.Select(entry => entry.Key).Order().ToList();
             if (!dialog.Rows.Keys.Order().SequenceEqual(catalog))
                 throw new InvalidOperationException($"Settings rows [{string.Join(",", dialog.Rows.Keys)}] do not match the search catalog [{string.Join(",", catalog)}].");
+            // Each page shows exactly its own rows.
+            foreach (var pageName in OpenBoard.Shell.SettingsCatalog.Pages)
+            {
+                dialog.Pages.SelectedItem = pageName;
+                await Task.Delay(100);
+                var onPage = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).Order().ToList();
+                var wanted = OpenBoard.Shell.SettingsCatalog.Entries.Where(entry => entry.Section == pageName).Select(entry => entry.Key).Order().ToList();
+                if (!onPage.SequenceEqual(wanted))
+                    throw new InvalidOperationException($"Settings page {pageName} showed [{string.Join(",", onPage)}], expected [{string.Join(",", wanted)}].");
+            }
+
             dialog.SearchBox.Text = "dark";
             // TextChanged is raised asynchronously: wait for the real search path to apply.
             for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length == 0; attempt++) await Task.Delay(50);
@@ -803,10 +815,11 @@ public sealed partial class MainWindow
                 || dialog.Headings["Appearance"].Visibility != Visibility.Visible)
                 throw new InvalidOperationException($"Settings search left the wrong headings or status ('{dialog.SearchStatus.Text}').");
             var cleared = dialog.ClearSearch();
-            for (var attempt = 0; attempt < 40 && dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible); attempt++) await Task.Delay(50);
+            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length != 0; attempt++) await Task.Delay(50);
             if (!cleared || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
-                || dialog.Rows.Values.Any(row => row.Visibility != Visibility.Visible) || dialog.SearchStatus.Text.Length != 0)
-                throw new InvalidOperationException("Clearing the Settings search did not restore every row.");
+                || dialog.Rows.Values.Count(row => row.Visibility == Visibility.Visible) != OpenBoard.Shell.SettingsCatalog.Entries.Count(entry => entry.Section == dialog.SelectedPage)
+                || dialog.SearchStatus.Text.Length != 0)
+                throw new InvalidOperationException("Clearing the Settings search did not restore the selected page.");
         }
         finally { dialog.Hide(); await showing; }
         var picked = new AppSettingsDialog(_storePath, "dark", "appearance") { XamlRoot = Content.XamlRoot };
@@ -820,6 +833,8 @@ public sealed partial class MainWindow
             await Task.Delay(300);
             if (picked.Rows["appearance"].BorderThickness.Left != 2)
                 throw new InvalidOperationException("The Settings row picked from the palette is not highlighted.");
+            if (picked.SelectedPage != "Appearance")
+                throw new InvalidOperationException($"A palette pick opened the {picked.SelectedPage} page, not Appearance.");
         }
         finally { picked.Hide(); await pickedShowing; }
         return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores, a palette pick is highlighted.";
@@ -861,6 +876,13 @@ public sealed partial class MainWindow
         if (string.Concat(code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Select(run => run.Text)) != "let value = 42;"
             || !code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => run.Foreground is not null))
             throw new InvalidOperationException("Markdown code highlighting lost text or did not apply color.");
+        MarkdownPreview.Populate(host, "```python\ndef f(): # note\n```");
+        var pyCode = (TextBlock)((StackPanel)((ScrollViewer)((StackPanel)((Border)host.Children[0]).Child).Children[1]).Content).Children[0];
+        var pyRuns = pyCode.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().ToList();
+        if (string.Concat(pyRuns.Select(run => run.Text)) != "def f(): # note"
+            || !pyRuns.Any(run => run.Text == "# note" && run.FontStyle == Windows.UI.Text.FontStyle.Italic)
+            || !pyRuns.Any(run => run.Text == "def" && run.FontWeight == Microsoft.UI.Text.FontWeights.SemiBold))
+            throw new InvalidOperationException("Python code fence lost text or its comment and keyword cues.");
         MarkdownPreview.Populate(host, "#### A **bold** heading\n_italic_ and __bold__\nnormal_identifier");
         if (host.Children.Count != 3 || host.Children[0] is not TextBlock heading
             || !heading.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => run.Text == "bold"
@@ -1223,6 +1245,26 @@ public sealed partial class MainWindow
             {
                 if (!InsideHorizontalBounds(item, host))
                     throw new InvalidOperationException($"Markdown toolbar button '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item)}' is clipped: host={host.ActualWidth}.");
+            }
+            var previewNotes = ((NewTaskDialog)dialog).Notes;
+            var wasPreviewing = AppPreferences.NotesPreviewWhileEditing;
+            try
+            {
+                previewNotes.Text = "preview **check**";
+                previewNotes.SetPreviewWhileEditingForTest(true);
+                previewNotes.EditorBox.Focus(FocusState.Programmatic);
+                await Task.Delay(400);
+                if (previewNotes.PreviewBox.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("Preview while editing is on but the preview is hidden while the editor has focus.");
+                previewNotes.SetPreviewWhileEditingForTest(false);
+                await Task.Delay(100);
+                if (previewNotes.PreviewBox.Visibility != Visibility.Collapsed)
+                    throw new InvalidOperationException("Preview while editing is off but the preview shows while the editor has focus.");
+            }
+            finally
+            {
+                previewNotes.SetPreviewWhileEditingForTest(wasPreviewing);
+                previewNotes.Text = "";
             }
             if (pickers.Count != 6)
                 throw new InvalidOperationException($"Expected six task property dropdowns, found {pickers.Count}.");
@@ -2870,6 +2912,7 @@ public sealed partial class MainWindow
             ResetInspectorDirty();
             Session.SelectTask(null);
             Session.SetBoardListView(false);
+            AppPreferences.UpdateBoard(project.Id, bd => bd with { ListLayout = null }); // the palette steps above remembered List for this project
             foreach (var id in created)
             {
                 try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); }
@@ -3129,6 +3172,67 @@ public sealed partial class MainWindow
 
             Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
             await Task.Delay(400);
+        }
+    }
+
+    // List layout: a drop on a group header lands first in that lane, on a row in that lane, and on the collapsed Done row marks done.
+    private async Task<string> CheckListDropTargetsAsync()
+    {
+        var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");
+        if (!TryGetBoardPage(out var page) || page is null) throw new InvalidOperationException("No board page for the list drop check.");
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var previousDisplay = AppPreferences.Board(project.Id);
+        var previousList = Session.BoardListView;
+        var made = new List<string>();
+        var created = new List<string>();
+        var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
+        var lane0 = board.Lanes[0].Id;
+        try
+        {
+            foreach (var (name, status) in new[] { ("A", "doing"), ("B", "doing"), ("D", "done") })
+            {
+                board = await Task.Run(() => StoreClient.CreateLane(_storePath, project.Id, $"LD {name} {suffix}", status));
+                var lane = board.Lanes.Single(l => l.Name == $"LD {name} {suffix}").Id;
+                made.Add(lane);
+                board = await Task.Run(() => StoreClient.CreateTask(_storePath, lane, $"LD task {name} {suffix}"));
+                created.Add(board.Tasks.Single(t => t.Title == $"LD task {name} {suffix}").Id);
+            }
+
+            AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Expanded });
+            Session.SetBoard(board);
+            Session.SetBoardListView(true);
+            await Task.Delay(500);
+            if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
+            void Expect(string laneId, string part, string want)
+            {
+                var got = page.ListDropForTest(laneId, part);
+                if (got != want) throw new InvalidOperationException($"List drop on the {part} of {laneId}: got {got}, wanted {want}.");
+            }
+
+            Expect(made[1], "header", $"{made[1]}:0");
+            Expect(made[0], "header", $"{made[0]}:0");
+            Expect(made[1], "row", $"{made[1]}:1");
+            AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Collapsed });
+            await Task.Delay(500);
+            var done = board.Lanes.Where(l => l.Status.Equals("done", StringComparison.OrdinalIgnoreCase)).Select(l => l.Id).First(id => made.Contains(id));
+            if (!page.ListDropForTest(done, "stack").StartsWith(done + ":", StringComparison.Ordinal))
+                throw new InvalidOperationException("The collapsed Done row in List is not a drop target.");
+            return "List drop targets: headers, rows and the collapsed Done row resolve to their lane.";
+        }
+        finally
+        {
+            Session.SetBoardListView(previousList);
+            AppPreferences.UpdateBoard(project.Id, _ => previousDisplay);
+            foreach (var id in created)
+            {
+                try { await Task.Run(() => StoreClient.DeleteTask(_storePath, project.Id, id)); } catch { }
+            }
+            foreach (var id in made)
+            {
+                try { await Task.Run(() => StoreClient.DeleteLane(_storePath, project.Id, id, lane0)); } catch { }
+            }
+            Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id)));
+            await Task.Delay(300);
         }
     }
 
