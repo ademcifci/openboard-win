@@ -32,14 +32,15 @@ public sealed partial class MainWindow
     internal TaskSummary? CommandTarget() =>
         TryGetBoardPage(out var b) && b.KeyboardFocusedTask is { } t ? t : Session.SelectedTask;
 
+    private static bool KeyIsDown(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+        .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var ctrl = Down(VirtualKey.Control);
-        var alt = Down(VirtualKey.Menu);
-        var shift = Down(VirtualKey.Shift);
-        var rightAlt = Down(VirtualKey.RightMenu);
+        var ctrl = KeyIsDown(VirtualKey.Control);
+        var alt = KeyIsDown(VirtualKey.Menu);
+        var shift = KeyIsDown(VirtualKey.Shift);
+        var rightAlt = KeyIsDown(VirtualKey.RightMenu);
 
         switch (ShellKeys.Route((int)e.Key, ctrl, alt, shift, rightAlt, IsTyping(), ShellDialogs.IsDialogOpen,
                     CommandTarget() is not null && TryGetBoardPage(out _)))

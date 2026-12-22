@@ -244,9 +244,14 @@
                         Grid.Row="5"
                         Margin="0,0,0,6"
                         Padding="4"
+                        AllowDrop="True"
+                        CanDragItems="True"
+                        CanReorderItems="True"
+                        DragItemsCompleted="OnSidebarProjectsDragCompleted"
                         IsItemClickEnabled="True"
                         ContextRequested="OnSidebarProjectsContextRequested"
                         ItemClick="OnSidebarProjectItemClick"
+                        PreviewKeyDown="OnSidebarProjectsPreviewKeyDown"
                         SelectionChanged="OnSidebarProjectSelectionChanged"
                         SelectionMode="Single">
                         <ListView.ItemContainerStyle>
@@ -258,6 +263,7 @@
                                 <Setter Property="Margin" Value="0,2" />
                                 <Setter Property="Background" Value="Transparent" />
                                 <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="AutomationProperties.HelpText" Value="Drag, or Alt+Shift+Up or Down, to move this project" />
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>

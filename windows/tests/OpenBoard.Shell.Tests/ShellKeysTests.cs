@@ -52,6 +52,20 @@ public sealed class ShellKeysTests
 
 
     [Fact]
+    public void Project_move_needs_alt_and_shift_and_no_ctrl_or_altgr()
+    {
+        Assert.Equal(-1, ShellKeys.ProjectMove(0x25, false, true, true, false));
+        Assert.Equal(-1, ShellKeys.ProjectMove(0x26, false, true, true, false));
+        Assert.Equal(1, ShellKeys.ProjectMove(0x27, false, true, true, false));
+        Assert.Equal(1, ShellKeys.ProjectMove(0x28, false, true, true, false));
+        Assert.Equal(0, ShellKeys.ProjectMove(0x27, true, true, true, false));
+        Assert.Equal(0, ShellKeys.ProjectMove(0x27, false, true, true, true));
+        Assert.Equal(0, ShellKeys.ProjectMove(0x27, false, true, false, false));
+        Assert.Equal(0, ShellKeys.ProjectMove(0x27, false, false, true, false));
+        Assert.Equal(0, ShellKeys.ProjectMove(0x41, false, true, true, false));
+    }
+
+    [Fact]
     public void CtrlAltL_releases_the_task() => Assert.Equal(ShellKeyAction.ReleaseTask, Route(L, alt: true));
 
     [Fact]

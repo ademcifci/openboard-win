@@ -750,16 +750,19 @@ function Move-MouseTo([double] $x, [double] $y) {
 
 function Drag-Between([double] $x0, [double] $y0, [double] $x1, [double] $y1) {
     Ensure-Foreground
+    $dx = [Math]::Sign($x1 - $x0) * 10; $dy = [Math]::Sign($y1 - $y0) * 10
     Move-MouseTo $x0 $y0
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 500
     [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
-    Move-MouseTo ($x0 + 8) ($y0 + 8)
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds 400
+    # A few slow steps away from the start first: that is what starts the drag; then the path to the target.
+    foreach ($i in 1..4) { Move-MouseTo ($x0 + $dx * $i / 4) ($y0 + $dy * $i / 4); Start-Sleep -Milliseconds 100 }
     foreach ($step in 1..20) {
-        Move-MouseTo ($x0 + ($x1 - $x0) * $step / 20) ($y0 + ($y1 - $y0) * $step / 20)
-        Start-Sleep -Milliseconds 50
+        Move-MouseTo ($x0 + $dx + ($x1 - $x0 - $dx) * $step / 20) ($y0 + $dy + ($y1 - $y0 - $dy) * $step / 20)
+        Start-Sleep -Milliseconds 60
     }
+    # Wiggle on the target so it sees the drag over it before the button goes up.
+    foreach ($i in 1..4) { Move-MouseTo ($x1 + ($i % 2)) ($y1 + ($i % 2)); Start-Sleep -Milliseconds 100 }
     Start-Sleep -Milliseconds 400
     [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
 }
@@ -3108,6 +3111,66 @@ try {
                         Start-Sleep -Milliseconds 800
                     } finally { Send "{ESC}" }
                 }
+            }
+        } -Retry
+
+        Step "Alt+Shift+Right on a project dot moves the project and focus stays on the dot" {
+            Ensure-BoardOpen
+            $projects = @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ })
+            $name1 = "$($projects[0].key) $([char]0x00B7) $($projects[0].name)"
+            try {
+                $dot = Find-ByNameAndType $name1 ([Windows.Automation.ControlType]::Button) 4000
+                if (-not $dot) { throw "The first project's dot '$name1' was not found." }
+                $dot.SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{RIGHT}"
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Alt+Shift+Right did not move the project after the next one." }
+                Start-Sleep -Milliseconds 700
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $name1) { throw "Focus left the moved project's dot (now on '$focused')." }
+                Send "%+{LEFT}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Left did not move the project back." }
+            } finally {
+                if ((Get-ProjectOrder)[0] -ne $projects[0].key) {
+                    try { (Find-ByNameAndType $name1 ([Windows.Automation.ControlType]::Button) 4000).SetFocus(); Send "%+{LEFT}" } catch { }
+                }
+            }
+        } -Retry
+
+        Step "Sidebar project rows: dragging a row and Alt+Shift+Up and Down reorder the projects on Home" {
+            Ensure-BoardOpen
+            $projects = @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ })
+            $name1 = "$($projects[0].key) $($projects[0].name)"
+            $name2 = "$($projects[1].key) $($projects[1].name)"
+            $item = [Windows.Automation.ControlType]::ListItem
+            try {
+                Send "^0"
+                $row1 = Find-ByNameAndType $name1 $item 4000
+                $row2 = Find-ByNameAndType $name2 $item 4000
+                if (-not $row1 -or -not $row2) { throw "The two project rows '$name1' and '$name2' were not found on Home." }
+                $a = $row1.Current.BoundingRectangle; $b = $row2.Current.BoundingRectangle
+                Drag-Between ($a.X + $a.Width / 2) ($a.Y + $a.Height / 2) ($b.X + $b.Width / 2) ($b.Y + $b.Height * 0.8)
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Dragging the first project row below the second did not change the order." }
+                Start-Sleep -Milliseconds 700
+                $app.Refresh()
+                if ($app.MainWindowTitle -match "Smoke test|Second project") { throw "Dragging a row opened a project (title '$($app.MainWindowTitle)')." }
+                (Find-ByNameAndType $name1 $item 4000).SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{UP}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Up did not move the project row up." }
+                Start-Sleep -Milliseconds 700
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $name1) { throw "Focus left the moved project row (now on '$focused')." }
+                Send "%+{DOWN}"
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Alt+Shift+Down did not move the project row down." }
+                Start-Sleep -Milliseconds 700
+                (Find-ByNameAndType $name1 $item 4000).SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{UP}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Up did not put the project row back." }
+            } finally {
+                if ((Get-ProjectOrder)[0] -ne $projects[0].key) {
+                    try { (Find-ByNameAndType $name1 $item 4000).SetFocus(); Send "%+{UP}"; Wait-ProjectFirst $projects[0].key | Out-Null } catch { }
+                }
+                Send "%1"
+                Start-Sleep -Milliseconds 900
             }
         } -Retry
 
