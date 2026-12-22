@@ -269,6 +269,7 @@ public sealed partial class MainWindow
             ("archived", () => new ArchivedTasksDialog(_storePath, project.Id, project.Key)),
             ("palette", () => new CommandPaletteDialog(_storePath, false)),
             ("shortcuts", () => new KeyboardShortcutsDialog()),
+            ("about", () => new AboutDialog()),
             ("import", () => new ImportJsonDialog()),
             ("icon-picker", () => new IconPickerDialog()),
             ("confirm", () => DialogChrome.Confirm("Delete work item?", "This work item will be permanently deleted.", "Delete", destructive: true)),

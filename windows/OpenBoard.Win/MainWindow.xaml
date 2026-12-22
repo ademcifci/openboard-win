@@ -105,8 +105,11 @@
                             Tag="frame" Click="OnMenuTogglePageFrameClick"
                             Text="Hide page frame" />
                         <MenuFlyoutItem x:Name="MenuToggleSidebarItem" Tag="sidebar" Click="OnMenuToggleSidebarClick" Text="Hide sidebar" />
+                    </MenuBarItem>
+                    <MenuBarItem Title="Help" AccessKey="H">
+                        <MenuFlyoutItem Tag="shortcuts" Click="OnMenuShortcutsClick" Text="Keyboard shortcuts…" AccessKey="K" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Tag="shortcuts" Click="OnMenuShortcutsClick" Text="Keyboard shortcuts…" />
+                        <MenuFlyoutItem Tag="about" Click="OnMenuAboutClick" Text="About OpenBoard for Windows" AccessKey="A" />
                     </MenuBarItem>
                 </MenuBar>
                 <Button

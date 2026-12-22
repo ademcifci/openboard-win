@@ -643,14 +643,14 @@ function Wait-LaneChange([string] $taskId, [string] $notLane, [int] $attempts = 
     return $notLane
 }
 
-function Invoke-ViewMenuItem([string] $itemName) {
+function Invoke-ViewMenuItem([string] $itemName, [string] $menu = "View") {
     $view = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "View")))
-    if (-not $view) { throw "View menu not found." }
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $menu)))
+    if (-not $view) { throw "$menu menu not found." }
     try {
         $view.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     } catch {
-        try { $view.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { throw "Could not open the View menu." }
+        try { $view.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { throw "Could not open the $menu menu." }
     }
     Start-Sleep -Milliseconds 500
     Invoke-DesktopMenuItem $itemName
@@ -1289,6 +1289,22 @@ try {
             } finally { Send "{ESC}" }
         }
 
+        Step "About fits at 800x600 and Tab reaches both links and Close" {
+            Ensure-BoardOpen
+            try {
+                Invoke-Palette "about" $null
+                if (-not (Find-TextContains "Version" 4000)) { throw "About did not open." }
+                $win = $main.Current.BoundingRectangle
+                $names = @((Get-FocusedInfo).Name)
+                foreach ($i in 1..4) { Send "{TAB}"; $names += (Get-FocusedInfo).Name }
+                foreach ($want in "github.com/ademcifci/openboard-win", "github.com/igorsyrbu/openboard", "Close") {
+                    if ($names -notcontains $want) { throw "Tab did not reach '$want' (reached: $($names -join ' | '))." }
+                }
+                $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button) 4000).Current.BoundingRectangle
+                if ($close.Bottom -gt $win.Bottom + 1 -or $close.Right -gt $win.Right + 1) { throw "About's Close button is outside the window at 800x600." }
+            } finally { Send "{ESC}" }
+        }
+
         Step "Manage projects fits at 800x600" {
             Ensure-BoardOpen
             try {
@@ -1356,13 +1372,13 @@ try {
         if (Find-Text "Settings pages" 1500) { throw "A second Settings dialog was left open." }
     }
 
-    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
+    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the Help menu, and Esc closes it" {
         Dismiss-Overlays
         $row = "Search, Ctrl+K"  # a row only the dialog has; the title alone also matches the palette and menu entries
         $opens = @(
             @("Ctrl+/", { Send "^/" }),
             @("the palette", { Invoke-Palette "shortcuts" $null }),
-            @("the View menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" }))
+            @("the Help menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" "Help" }))
         foreach ($open in $opens) {
             & $open[1]
             if (-not (Find-Text "Keyboard shortcuts" 4000) -or -not (Find-Text $row 4000)) { throw "Keyboard shortcuts did not open from $($open[0])." }
@@ -1371,6 +1387,27 @@ try {
             if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
         }
     }
+
+    Step "About opens from the Help menu and the palette, shows the version, and Esc closes it" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $ver = (Get-Content (Join-Path $PSScriptRoot "..\VERSION") -Raw).Trim()
+        $opens = @(
+            @("the Help menu", { Invoke-ViewMenuItem "About OpenBoard for Windows" "Help" }),
+            @("the palette", { Invoke-Palette "about" $null }))
+        foreach ($open in $opens) {
+            & $open[1]
+            if (-not (Find-Text "Version $ver" 4000)) { throw "About did not open from $($open[0]), or does not show 'Version $ver'." }
+            if (-not (Find-Text "Development build" 2000)) { throw "About should say 'Development build' for a build without a release date." }
+            $link = [Windows.Automation.ControlType]::Hyperlink
+            if (-not (Find-ByNameAndType "github.com/ademcifci/openboard-win" $link 2000)) { throw "About has no link to this repository." }
+            if (-not (Find-ByNameAndType "github.com/igorsyrbu/openboard" $link 2000)) { throw "About has no link to the original OpenBoard." }
+            if (-not (Find-TextContains "Igor Syrbu" 2000)) { throw "About does not credit Igor Syrbu." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 500
+            if (Find-Text "Version $ver" 1000) { throw "Esc did not close About." }
+        }
+    } -Retry
 
     Step "Settings pages: arrows switch the page and Tab goes from the pages to the page's first control" {
         Send "^,"

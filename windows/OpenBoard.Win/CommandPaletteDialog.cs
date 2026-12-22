@@ -452,6 +452,7 @@ internal static class PaletteCommands
             new("manage-projects", "Manage projects…", "Navigation", HomeOnly: true),
             new("settings", "Settings…", "App"),
             new("shortcuts", "Keyboard shortcuts…", "App"),
+            new("about", "About OpenBoard for Windows", "App"),
             new("connectors", "Show connectors…", "App"),
             new("run-connectors", "Run all connectors", "App"),
             new("frame", "Toggle page frame", "Appearance"),
