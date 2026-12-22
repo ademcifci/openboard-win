@@ -88,7 +88,7 @@ script prints the installer's SHA256 for it.
 (WiX 5, restored from NuGet, so nothing to install; the project is `installer/msi`). Like the `.exe` it is
 per user: no administrator rights, installs to `%LOCALAPPDATA%\Programs\OpenBoard`, adds a Start menu
 shortcut, appears in Settings › Apps, and keeps your projects when uninstalled. Silent install:
-`msiexec /i OpenBoard-0.3.1-win-x64.msi /qn`. A newer MSI upgrades an older one, and an older one is
+`msiexec /i OpenBoard-<version>-win-x64.msi /qn`. A newer MSI upgrades an older one, and an older one is
 refused. It has no wizard, only a progress bar. Install the `.exe` or the MSI on an account, not both: they
 use the same folder.
 
@@ -175,4 +175,4 @@ it is tested.
 - **Projects and data:** modules (archive and unarchive; archived ones sit under Archived on the Modules page and leave the sidebar), labels, pins, themes (pick an icon and colours when you create a project; Settings has a Theme colors choice: window and sidebar, sidebar only or off; one project menu on sidebar rows, dots and Home tiles via right-click, Shift+F10 or the Menu key), import (merge or replace), per-project export, archive, daily backups (checked at startup and every hour while the app runs; a failed check shows a notice), the CLI and MCP.
 - **Releases:** an installer, an MSI and a zip, all per user.
 
-Run `.\tools\win-smoke.ps1` and `.\tools\win-keys.ps1 -Debug` after changes.
+After changes, build Release with `.\build.ps1` and run `.\tools\test-vm.ps1`; it needs a Release build (Debug is too slow for the VM UI tests).

@@ -17,9 +17,12 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
   keeps) and Delete in the title field (does nothing), F2, ticking a checklist box saves the note, the small round
   buttons are square, Enter continues lists, and a task added with the command line appears.
 - Rows were checked by reading code, not by running every feature; `Manual only` means no automated test exists.
-  The tests drive the real mouse and keyboard, so leave the machine alone while `win-keys` runs.
-  At minimum width, `win-keys -Narrow` (or `test-windows.ps1 -Ui -Narrow`) runs a layout subset at 800 px.
-  `test-windows.ps1 -Ui` also runs `win-keys -SeedTwo` and `win-mcp-smoke.ps1`; pass `-Installers` after packaging to run `win-installers.ps1`.
+  The UI tests drive the real mouse and keyboard, so they run in the Hyper-V VM through `tools/test-vm.ps1`
+  (suites `smoke`, `keys`, `narrow`, `seedtwo`, `corrupt`, `mcp`, `installers`; it needs a Release build, and
+  `installers` also needs `package.ps1 -Installer -Msi`), never on the desktop. `narrow` runs a layout subset at
+  800 px. The pure-logic tests (cargo, xUnit, `PresetCheck`, `BackupCheck`, `SyncCheck`) stay on this PC in
+  `tools/test-windows.ps1`. Last full VM run: 0.15.6, every suite passed (one connectors step failed once in
+  `seedtwo` and passed alone: a flake, see `tools/vm-flakes.ps1`).
 - Not yet built or run: the ARM64 build (`build.ps1 -Arch arm64`); this machine is x64 with no ARM64 Rust target.
   The installers are unsigned and were tested only on x64, for the current user.
 - Mac source: `mac-reference/AGENTS.md`, `mac-reference/Sources/OpenBoard/*.swift`. Windows source: `windows/OpenBoard.Win`.
@@ -208,7 +211,7 @@ guidance and skips Mac-only features on purpose. This list shows where the two d
 | Installer | DMG, drag into Applications | Windows-native: `OpenBoard-Setup.exe` (Inno Setup): per user, no administrator rights, Start menu shortcut and optional desktop one, uninstaller in Settings > Apps, upgrades in place, shows the MIT license, keeps projects on uninstall. The name has no version, so `releases/latest/download/OpenBoard-Setup.exe` always works | `installer/OpenBoard.iss`, `package.ps1 -Installer` | win-installers (install, shortcut, Apps entry, app starts, re-run upgrades, uninstall) |
 | MSI for deployment tools | n/a | Windows-native: per-user `OpenBoard-<version>-win-x64.msi` (WiX 5 from NuGet), `msiexec /i <file> /qn`; a newer one upgrades an older, an older is refused; no wizard. Four WiX checks are suppressed (reasons in the project file) | `installer/msi`, `package.ps1 -Msi` | win-installers (install, newer upgrades with one entry, older refused, uninstall leaves nothing) |
 | Portable zip | n/a | Windows-native: `OpenBoard-<version>-win-x64.zip` | `package.ps1` | Unzipped and launched by hand once |
-| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.3.1), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
+| Release version | Cargo and tags (0.1.0) | `windows/VERSION` (0.15.6), read by `package.ps1`; nothing stamps it into the program, so the app has no "About" version | `VERSION`, `package.ps1` | win-installers (the MSI file name matches the version Windows reports) |
 | winget | n/a | Template only: needs the real release URL and installer SHA256 | `dist/winget/OpenBoard.Wininstaller.yaml` | n/a |
 | Code signing or notarization | not notarized (README) | Not signed: SmartScreen may warn on first run | n/a | n/a |
 | Updates | "in a later release" | None: download the new installer; it upgrades in place | n/a | n/a |
@@ -225,6 +228,6 @@ Not parity, but still open:
   notice's close button; the new notice and card buttons at 800 x 600 and 150 % scaling.
 - **Releases:** the installers are unsigned; the winget manifest still has placeholders.
 - **Not measured or built:** idle CPU and memory of the Windows app; the ARM64 build; an all-users install.
-  Installed size (0.7.0): 200 MB in 482 files, mostly the bundled .NET 10 runtime and the Windows App SDK
-  components the app uses; the Rust core and the `openboard` command are 23.1 MB of it, about 15 MB of that sync
-  (iroh, QUIC, TLS).
+  Size of the 0.15.6 package folder: 127 MB in 298 files, mostly the bundled .NET 10 runtime and the Windows App
+  SDK components the app uses; `openboard_core.dll` and `openboard.exe` are 26.6 MB of it (13.8 and 12.8 MB).
+  The installer is 31.8 MB and the MSI 36.6 MB.

@@ -16,9 +16,9 @@ no accounts or servers. Changes that keep it lean are the easiest to take.
 2. Rules and data changes go in the Rust core (`core/`), each with a test: `cd core && cargo test`.
 3. A new stored field needs a migration appended to `MIGRATIONS` in `core/src/db.rs`, so existing
    data keeps loading.
-4. UI changes: run `.\tools\win-smoke.ps1` and `.\tools\win-keys.ps1 -Debug` from `windows/`, and look at the
-   result on screen in light and dark. The second one drives the real mouse and keyboard, so leave the
-   machine alone while it runs.
+4. UI changes: build Release (`.\build.ps1`) and run `.\tools\test-vm.ps1` from `windows/`, then look at the
+   result on screen in light and dark. It runs the UI tests in a Hyper-V VM, because they drive the real mouse
+   and keyboard (see `windows/README.md`).
 5. Every new action gets a menu item and a keyboard shortcut.
 
 The Windows app follows Windows conventions and does not copy the Mac app's interface;
