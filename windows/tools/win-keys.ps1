@@ -1022,11 +1022,17 @@ try {
     }
 
     Push-Location $out
-    $app = Start-Process -FilePath $ui -PassThru
-    Register-TestApp $app
+    # The first launch after the VM is restored from its checkpoint is cold (nothing cached) and has not shown a window in 30 s:
+    # wait 60 s, then start it once more.
+    for ($launch = 1; $launch -le 2; $launch++) {
+        $app = Start-Process -FilePath $ui -PassThru
+        Register-TestApp $app
+        $end = [DateTime]::Now.AddSeconds(60)
+        while ($app.MainWindowHandle -eq 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300; $app.Refresh() }
+        if ($app.MainWindowHandle -ne 0) { break }
+        if ($launch -eq 1) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+    }
     Pop-Location
-    $end = [DateTime]::Now.AddSeconds(30)
-    while ($app.MainWindowHandle -eq 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300; $app.Refresh() }
     if ($app.MainWindowHandle -eq 0) { throw "OpenBoard did not show a window." }
     $main = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $script:main = $main
@@ -2560,9 +2566,15 @@ try {
             Click-Card "Checklist task"
             Focus-NotesEditor
             Send "^{END}"
-            Start-Sleep -Milliseconds 800 # the previous step's notes revert reloads the editor; let it settle before the click
-            $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+            # The previous step's notes revert reloads the editor: click only once it shows the unticked item again (up to 8 s).
+            $editor = $null
+            for ($i = 0; $i -lt 20; $i++) {
+                Start-Sleep -Milliseconds 400
+                $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+                $text = try { $editor.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { "" }
+                if ($text -match "\[ \] first item") { break }
+            }
             $r = $editor.Current.BoundingRectangle
             Ensure-Foreground
             [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + 30), [int]($r.Y + 18))
