@@ -32,6 +32,13 @@ public static class ShellKeys
         return vk switch { 0xDD => ShellKeyAction.NextLane, 0xDB => ShellKeyAction.PreviousLane, _ => ShellKeyAction.None };
     }
 
+    /// <summary>Alt+Shift+arrow on a focused project dot or row: -1 moves it earlier, +1 later, 0 is not this chord (Ctrl and AltGr never count).</summary>
+    public static int ProjectMove(int vk, bool ctrl, bool alt, bool shift, bool rightAlt)
+    {
+        if (!alt || !shift || ctrl || rightAlt) return 0;
+        return vk switch { 0x25 or 0x26 => -1, 0x27 or 0x28 => 1, _ => 0 };
+    }
+
     /// <summary>Mouse back (XButton1) and forward (XButton2) switch projects; ignored while a dialog is open.</summary>
     public static ShellKeyAction RouteXButton(bool xButton1, bool xButton2, bool dialogOpen) =>
         dialogOpen ? ShellKeyAction.None

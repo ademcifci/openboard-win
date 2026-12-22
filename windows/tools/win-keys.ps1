@@ -643,14 +643,14 @@ function Wait-LaneChange([string] $taskId, [string] $notLane, [int] $attempts = 
     return $notLane
 }
 
-function Invoke-ViewMenuItem([string] $itemName) {
+function Invoke-ViewMenuItem([string] $itemName, [string] $menu = "View") {
     $view = $script:main.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "View")))
-    if (-not $view) { throw "View menu not found." }
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $menu)))
+    if (-not $view) { throw "$menu menu not found." }
     try {
         $view.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     } catch {
-        try { $view.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { throw "Could not open the View menu." }
+        try { $view.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { throw "Could not open the $menu menu." }
     }
     Start-Sleep -Milliseconds 500
     Invoke-DesktopMenuItem $itemName
@@ -738,6 +738,46 @@ function Send([string] $keys) {
     if ([Ob.Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "OpenBoard is not the foreground window; refusing to send keys ($(Get-ForegroundInfo))." }
     [Windows.Forms.SendKeys]::SendWait($keys)
     Start-Sleep -Milliseconds 500
+}
+
+# A real mouse drag from one point to another. The platform drag only starts from real mouse input (absolute move events,
+# like a mouse reports them) and after a few pixels of movement; setting the cursor position alone is not enough.
+function Move-MouseTo([double] $x, [double] $y) {
+    $screen = [Windows.Forms.SystemInformation]::PrimaryMonitorSize
+    $ax = [int]($x * 65535 / ($screen.Width - 1)); $ay = [int]($y * 65535 / ($screen.Height - 1))
+    [Ob.Win]::mouse_event(0x8001, $ax, $ay, 0, [IntPtr]::Zero)
+}
+
+function Drag-Between([double] $x0, [double] $y0, [double] $x1, [double] $y1) {
+    Ensure-Foreground
+    $dx = [Math]::Sign($x1 - $x0) * 10; $dy = [Math]::Sign($y1 - $y0) * 10
+    Move-MouseTo $x0 $y0
+    Start-Sleep -Milliseconds 500
+    [Ob.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    # A few slow steps away from the start first: that is what starts the drag; then the path to the target.
+    foreach ($i in 1..4) { Move-MouseTo ($x0 + $dx * $i / 4) ($y0 + $dy * $i / 4); Start-Sleep -Milliseconds 100 }
+    foreach ($step in 1..20) {
+        Move-MouseTo ($x0 + $dx + ($x1 - $x0 - $dx) * $step / 20) ($y0 + $dy + ($y1 - $y0 - $dy) * $step / 20)
+        Start-Sleep -Milliseconds 60
+    }
+    # Wiggle on the target so it sees the drag over it before the button goes up.
+    foreach ($i in 1..4) { Move-MouseTo ($x1 + ($i % 2)) ($y1 + ($i % 2)); Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 400
+    [Ob.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+
+# The keys of the projects in the order the store keeps them (the CLI lists keys and names, no ids).
+function Get-ProjectOrder() {
+    @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { $_.key })
+}
+
+function Wait-ProjectFirst([string] $id) {
+    for ($i = 0; $i -lt 20; $i++) {
+        if ((Get-ProjectOrder)[0] -eq $id) { return $true }
+        Start-Sleep -Milliseconds 400
+    }
+    return $false
 }
 
 function Click-Card([string] $titleFragment, [switch] $Right) {
@@ -1022,11 +1062,17 @@ try {
     }
 
     Push-Location $out
-    $app = Start-Process -FilePath $ui -PassThru
-    Register-TestApp $app
+    # The first launch after the VM is restored from its checkpoint is cold (nothing cached) and has not shown a window in 30 s:
+    # wait 60 s, then start it once more.
+    for ($launch = 1; $launch -le 2; $launch++) {
+        $app = Start-Process -FilePath $ui -PassThru
+        Register-TestApp $app
+        $end = [DateTime]::Now.AddSeconds(60)
+        while ($app.MainWindowHandle -eq 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300; $app.Refresh() }
+        if ($app.MainWindowHandle -ne 0) { break }
+        if ($launch -eq 1) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+    }
     Pop-Location
-    $end = [DateTime]::Now.AddSeconds(30)
-    while ($app.MainWindowHandle -eq 0 -and [DateTime]::Now -lt $end) { Start-Sleep -Milliseconds 300; $app.Refresh() }
     if ($app.MainWindowHandle -eq 0) { throw "OpenBoard did not show a window." }
     $main = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $script:main = $main
@@ -1243,6 +1289,37 @@ try {
             } finally { Send "{ESC}" }
         }
 
+        Step "About fits at 800x600 and Tab reaches both links and Close" {
+            Ensure-BoardOpen
+            try {
+                Invoke-Palette "about" $null
+                if (-not (Find-TextContains "Version" 4000)) { throw "About did not open." }
+                $win = $main.Current.BoundingRectangle
+                $names = @((Get-FocusedInfo).Name)
+                foreach ($i in 1..4) { Send "{TAB}"; $names += (Get-FocusedInfo).Name }
+                foreach ($want in "github.com/ademcifci/openboard-win", "github.com/igorsyrbu/openboard", "Close") {
+                    if ($names -notcontains $want) { throw "Tab did not reach '$want' (reached: $($names -join ' | '))." }
+                }
+                $close = (Find-ByNameAndType "Close" ([Windows.Automation.ControlType]::Button) 4000).Current.BoundingRectangle
+                if ($close.Bottom -gt $win.Bottom + 1 -or $close.Right -gt $win.Right + 1) { throw "About's Close button is outside the window at 800x600." }
+            } finally { Send "{ESC}" }
+        }
+
+        Step "Manage projects fits at 800x600" {
+            Ensure-BoardOpen
+            try {
+                Send "^%p"
+                if (-not (Find-Text "Manage projects" 4000)) { throw "Manage projects did not open." }
+                $win = $main.Current.BoundingRectangle
+                foreach ($name in "Move up", "Move down", "Archive", "Restore", "Done") {
+                    $b = Find-ByNameAndType $name ([Windows.Automation.ControlType]::Button) 4000
+                    if (-not $b) { throw "Button '$name' not found in Manage projects." }
+                    $r = $b.Current.BoundingRectangle
+                    if ($r.Bottom -gt $win.Bottom + 1 -or $r.Right -gt $win.Right + 1) { throw "Button '$name' is outside the window at 800x600." }
+                }
+            } finally { Send "{ESC}" }
+        }
+
         Step "Project settings fits at 800x600 with a connector section" {
             Dismiss-Overlays
             $folder = $null
@@ -1295,13 +1372,13 @@ try {
         if (Find-Text "Settings pages" 1500) { throw "A second Settings dialog was left open." }
     }
 
-    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the View menu, and Esc closes it" {
+    Step "Keyboard shortcuts opens from Ctrl+/, the palette and the Help menu, and Esc closes it" {
         Dismiss-Overlays
         $row = "Search, Ctrl+K"  # a row only the dialog has; the title alone also matches the palette and menu entries
         $opens = @(
             @("Ctrl+/", { Send "^/" }),
             @("the palette", { Invoke-Palette "shortcuts" $null }),
-            @("the View menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" }))
+            @("the Help menu", { Invoke-ViewMenuItem "Keyboard shortcuts$([char]0x2026)" "Help" }))
         foreach ($open in $opens) {
             & $open[1]
             if (-not (Find-Text "Keyboard shortcuts" 4000) -or -not (Find-Text $row 4000)) { throw "Keyboard shortcuts did not open from $($open[0])." }
@@ -1310,6 +1387,28 @@ try {
             if (Find-Text $row 1500) { throw "Escape did not close Keyboard shortcuts opened from $($open[0])." }
         }
     }
+
+    Step "About opens from the Help menu and the palette, shows the version, and Esc closes it" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        $ver = (Get-Content (Join-Path $PSScriptRoot "..\VERSION") -Raw).Trim()
+        $opens = @(
+            @("the Help menu", { Invoke-ViewMenuItem "About OpenBoard for Windows" "Help" }),
+            @("the palette", { Invoke-Palette "about" $null }))
+        foreach ($open in $opens) {
+            & $open[1]
+            if (-not (Find-Text "Version $ver" 4000)) { throw "About did not open from $($open[0]), or does not show 'Version $ver'." }
+            # A packaged build carries the date package.ps1 ran; a plain build says it is a development build.
+            if (-not (Find-TextContains "Released" 2000) -and -not (Find-Text "Development build" 2000)) { throw "About shows neither a release date nor 'Development build'." }
+            $link = [Windows.Automation.ControlType]::Hyperlink
+            if (-not (Find-ByNameAndType "github.com/ademcifci/openboard-win" $link 2000)) { throw "About has no link to this repository." }
+            if (-not (Find-ByNameAndType "github.com/igorsyrbu/openboard" $link 2000)) { throw "About has no link to the original OpenBoard." }
+            if (-not (Find-TextContains "Igor Syrbu" 2000)) { throw "About does not credit Igor Syrbu." }
+            Send "{ESC}"
+            Start-Sleep -Milliseconds 500
+            if (Find-Text "Version $ver" 1000) { throw "Esc did not close About." }
+        }
+    } -Retry
 
     Step "Settings pages: arrows switch the page and Tab goes from the pages to the page's first control" {
         Send "^,"
@@ -2560,9 +2659,15 @@ try {
             Click-Card "Checklist task"
             Focus-NotesEditor
             Send "^{END}"
-            Start-Sleep -Milliseconds 800 # the previous step's notes revert reloads the editor; let it settle before the click
-            $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+            # The previous step's notes revert reloads the editor: click only once it shows the unticked item again (up to 8 s).
+            $editor = $null
+            for ($i = 0; $i -lt 20; $i++) {
+                Start-Sleep -Milliseconds 400
+                $editor = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, "Task notes")))
+                $text = try { $editor.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { "" }
+                if ($text -match "\[ \] first item") { break }
+            }
             $r = $editor.Current.BoundingRectangle
             Ensure-Foreground
             [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]($r.X + 30), [int]($r.Y + 18))
@@ -3011,6 +3116,101 @@ try {
             Send "%1"
             Ensure-BoardOpen
         }
+
+        Step "Manage projects: dragging a project reorders it and Move up puts it back" {
+            Ensure-BoardOpen
+            $order = Get-ProjectOrder
+            if ($order.Count -lt 2) { throw "The seeded store has fewer than two active projects." }
+            try {
+                Send "^%p"
+                if (-not (Find-Text "Manage projects" 4000)) { throw "Manage projects did not open." }
+                $list = [Windows.Automation.ControlType]::ListItem
+                $first = Find-ByNameAndType "Smoke test" $list 4000
+                $second = Find-ByNameAndType "Second project" $list 4000
+                if (-not $first -or -not $second) { throw "The two projects are not listed in Manage projects." }
+                $a = $first.Current.BoundingRectangle; $b = $second.Current.BoundingRectangle
+                Drag-Between ($a.X + $a.Width / 2) ($a.Y + $a.Height / 2) ($b.X + $b.Width / 2) ($b.Y + $b.Height * 0.8)
+                if (-not (Wait-ProjectFirst $order[1])) { throw "Dragging the first project below the second did not change the order." }
+                $moved = Find-ByNameAndType "Smoke test" $list 4000
+                $moved.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                $up = Find-ByNameAndType "Move up" ([Windows.Automation.ControlType]::Button) 4000
+                $up.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                if (-not (Wait-ProjectFirst $order[0])) { throw "Move up did not put the project back." }
+            } finally {
+                Send "{ESC}"
+                Start-Sleep -Milliseconds 500
+                if ((Get-ProjectOrder)[0] -ne $order[0]) {
+                    # No CLI command moves a project: put it back with the dialog's own Move up.
+                    try {
+                        Send "^%p"
+                        $undo = Find-ByNameAndType "Smoke test" ([Windows.Automation.ControlType]::ListItem) 4000
+                        $undo.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                        (Find-ByNameAndType "Move up" ([Windows.Automation.ControlType]::Button) 4000).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        Start-Sleep -Milliseconds 800
+                    } finally { Send "{ESC}" }
+                }
+            }
+        } -Retry
+
+        Step "Alt+Shift+Right on a project dot moves the project and focus stays on the dot" {
+            Ensure-BoardOpen
+            $projects = @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ })
+            $name1 = "$($projects[0].key) $([char]0x00B7) $($projects[0].name)"
+            try {
+                $dot = Find-ByNameAndType $name1 ([Windows.Automation.ControlType]::Button) 4000
+                if (-not $dot) { throw "The first project's dot '$name1' was not found." }
+                $dot.SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{RIGHT}"
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Alt+Shift+Right did not move the project after the next one." }
+                Start-Sleep -Milliseconds 700
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $name1) { throw "Focus left the moved project's dot (now on '$focused')." }
+                Send "%+{LEFT}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Left did not move the project back." }
+            } finally {
+                if ((Get-ProjectOrder)[0] -ne $projects[0].key) {
+                    try { (Find-ByNameAndType $name1 ([Windows.Automation.ControlType]::Button) 4000).SetFocus(); Send "%+{LEFT}" } catch { }
+                }
+            }
+        } -Retry
+
+        Step "Sidebar project rows: dragging a row and Alt+Shift+Up and Down reorder the projects on Home" {
+            Ensure-BoardOpen
+            $projects = @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ })
+            $name1 = "$($projects[0].key) $($projects[0].name)"
+            $name2 = "$($projects[1].key) $($projects[1].name)"
+            $item = [Windows.Automation.ControlType]::ListItem
+            try {
+                Send "^0"
+                $row1 = Find-ByNameAndType $name1 $item 4000
+                $row2 = Find-ByNameAndType $name2 $item 4000
+                if (-not $row1 -or -not $row2) { throw "The two project rows '$name1' and '$name2' were not found on Home." }
+                $a = $row1.Current.BoundingRectangle; $b = $row2.Current.BoundingRectangle
+                Drag-Between ($a.X + $a.Width / 2) ($a.Y + $a.Height / 2) ($b.X + $b.Width / 2) ($b.Y + $b.Height * 0.8)
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Dragging the first project row below the second did not change the order." }
+                Start-Sleep -Milliseconds 700
+                $app.Refresh()
+                if ($app.MainWindowTitle -match "Smoke test|Second project") { throw "Dragging a row opened a project (title '$($app.MainWindowTitle)')." }
+                (Find-ByNameAndType $name1 $item 4000).SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{UP}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Up did not move the project row up." }
+                Start-Sleep -Milliseconds 700
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $name1) { throw "Focus left the moved project row (now on '$focused')." }
+                Send "%+{DOWN}"
+                if (-not (Wait-ProjectFirst $projects[1].key)) { throw "Alt+Shift+Down did not move the project row down." }
+                Start-Sleep -Milliseconds 700
+                (Find-ByNameAndType $name1 $item 4000).SetFocus(); Start-Sleep -Milliseconds 300
+                Send "%+{UP}"
+                if (-not (Wait-ProjectFirst $projects[0].key)) { throw "Alt+Shift+Up did not put the project row back." }
+            } finally {
+                if ((Get-ProjectOrder)[0] -ne $projects[0].key) {
+                    try { (Find-ByNameAndType $name1 $item 4000).SetFocus(); Send "%+{UP}"; Wait-ProjectFirst $projects[0].key | Out-Null } catch { }
+                }
+                Send "%1"
+                Start-Sleep -Milliseconds 900
+            }
+        } -Retry
 
         Step "Kanban or List is remembered per project" {
             Ensure-BoardOpen

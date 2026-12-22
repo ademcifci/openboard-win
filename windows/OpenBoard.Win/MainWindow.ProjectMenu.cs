@@ -78,6 +78,32 @@ public sealed partial class MainWindow
         if (node is ListViewItem { Content: SidebarProjectRow row } item) ShowProjectMenuById(item, row.Id, e);
     }
 
+    // The dots can be dragged, announce their place ("2 of 5"), and keep keyboard focus on the same project when rebuilt.
+    private async Task<string> CheckProjectDotsReorderAsync()
+    {
+        var dots = SpaceDotsHost.Children.OfType<Button>().ToList();
+        if (dots.Count != _projects.Count || dots.Count == 0)
+            throw new InvalidOperationException($"Project dots: {dots.Count} dots for {_projects.Count} projects.");
+        for (var i = 0; i < dots.Count; i++)
+        {
+            if (!dots[i].CanDrag || !dots[i].AllowDrop)
+                throw new InvalidOperationException($"Project dot {i + 1} cannot be dragged or dropped on.");
+            if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetPositionInSet(dots[i]) != i + 1)
+                throw new InvalidOperationException($"Project dot {i + 1} does not say its place.");
+        }
+
+        var id = ((ProjectSummary)dots[0].Tag).Id;
+        dots[0].Focus(FocusState.Keyboard);
+        RebuildSpaceDots();
+        await Task.Delay(200);
+        var after = SpaceDotsHost.Children.OfType<Button>().FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
+        if (after?.Tag is not ProjectSummary kept || kept.Id != id)
+            throw new InvalidOperationException("Rebuilding the project dots lost keyboard focus.");
+        if (!SidebarProjects.CanReorderItems || SidebarProjects.ItemsSource is not System.Collections.ObjectModel.ObservableCollection<SidebarProjectRow>)
+            throw new InvalidOperationException("The sidebar project list cannot be reordered.");
+        return $"Project dots: {dots.Count} draggable, numbered, focus kept on rebuild; the sidebar list reorders.";
+    }
+
     private string CheckProjectMenu()
     {
         var project = ShellNav.ActiveProject ?? throw new InvalidOperationException("No active project.");

@@ -23,7 +23,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The release version is windows\VERSION (a global -p:Version from package.ps1 -Version wins). No +commit suffix. -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\VERSION').Trim())</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
+
+  <!-- Only package.ps1 passes a release date; a dev build has none and About says "Development build". -->
+  <ItemGroup Condition="'$(OpenBoardReleaseDate)' != ''">
+    <AssemblyMetadata Include="ReleaseDate" Value="$(OpenBoardReleaseDate)" />
+  </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\SplashScreen.scale-200.png" />

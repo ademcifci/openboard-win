@@ -328,9 +328,14 @@ public sealed partial class MainWindow : Window
 
     private void RebuildSpaceDots()
     {
+        // Every move reloads the projects and rebuilds the dots: keep keyboard focus on the same project's dot.
+        var focusedId = SpaceDotsHost.Children.OfType<Button>()
+            .FirstOrDefault(b => b.FocusState != FocusState.Unfocused)?.Tag is ProjectSummary focused ? focused.Id : null;
         SpaceDotsHost.Children.Clear();
-        foreach (var project in _projects)
+        for (var index = 0; index < _projects.Count; index++)
         {
+            var project = _projects[index];
+            var position = index;
             var active = ShellNav.ActiveProject?.Id == project.Id;
             var dotSize = active ? 12.0 : 9.0;
             var dot = new Button
@@ -356,8 +361,48 @@ public sealed partial class MainWindow : Window
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot, $"{project.Key} · {project.Name}");
             ToolTipService.SetToolTip(dot, $"{project.Key} · {project.Name}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetPositionInSet(dot, index + 1);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetSizeOfSet(dot, _projects.Count);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(dot, "Drag, or Alt+Shift+Left or Right, to move this project");
             dot.Click += (_, _) => OpenProject(project);
             dot.ContextRequested += (_, e) => ShowProjectMenu(dot, project, e);
+            // Drag a dot onto another to take its place; Alt+Shift+Left or Right is the keyboard way.
+            dot.CanDrag = true;
+            dot.AllowDrop = true;
+            dot.DragStarting += (_, args) =>
+            {
+                _draggedProjectId = project.Id;
+                args.Data.SetText(project.Id);
+            };
+            dot.DragOver += (_, args) =>
+                args.AcceptedOperation = _draggedProjectId is not null && _draggedProjectId != project.Id
+                    ? Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move
+                    : Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+            dot.Drop += async (_, _) =>
+            {
+                var dragged = _draggedProjectId;
+                _draggedProjectId = null;
+                if (dragged is not null && dragged != project.Id)
+                {
+                    await MoveProjectAsync(dragged, position);
+                }
+            };
+            dot.DropCompleted += (_, _) => _draggedProjectId = null;
+            dot.KeyDown += (_, e) =>
+            {
+                var delta = ShellKeys.ProjectMove((int)e.Key, KeyIsDown(VirtualKey.Control), KeyIsDown(VirtualKey.Menu),
+                    KeyIsDown(VirtualKey.Shift), KeyIsDown(VirtualKey.RightMenu));
+                if (delta != 0)
+                {
+                    e.Handled = true;
+                    _ = MoveProjectAsync(project.Id, position + delta);
+                }
+            };
+            if (project.Id == focusedId)
+            {
+                dot.Loaded += (_, _) => dot.Focus(FocusState.Keyboard);
+            }
+
             SpaceDotsHost.Children.Add(dot);
         }
     }

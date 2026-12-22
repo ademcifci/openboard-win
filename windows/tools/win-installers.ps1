@@ -89,6 +89,9 @@ try {
             Assert ($code -eq 0) "Setup exited with $code."
             Assert (Test-Path (Join-Path $install "OpenBoard.Win.exe")) "OpenBoard.Win.exe is not in $install."
             Assert (Test-Path (Join-Path $install "openboard.exe")) "The openboard command is not in $install."
+            $exeVersion = (Get-Item (Join-Path $install "OpenBoard.Win.exe")).VersionInfo.ProductVersion
+            $wantVersion = (Get-Content (Join-Path $PSScriptRoot "..\VERSION") -Raw).Trim()
+            Assert ($exeVersion -eq $wantVersion) "The installed exe says version '$exeVersion', expected '$wantVersion'."
             $count = (Get-ChildItem $install -Recurse -File | Measure-Object).Count
             # The installer adds its own uninstaller (unins000.exe and .dat).
             Assert ($count -eq $stagedFiles + 2) "Installed $count files, expected $($stagedFiles + 2)."
@@ -127,6 +130,8 @@ try {
             Assert ($code -eq 0) "msiexec exited with $code."
             Assert (Test-Path (Join-Path $install "OpenBoard.Win.exe")) "OpenBoard.Win.exe is not in $install."
             Assert (Test-Path (Join-Path $install "openboard.exe")) "The openboard command is not in $install."
+            $exeVersion = (Get-Item (Join-Path $install "OpenBoard.Win.exe")).VersionInfo.ProductVersion
+            Assert ($exeVersion -eq $nameVersion) "The installed exe says version '$exeVersion', the MSI is $nameVersion."
             $count = (Get-ChildItem $install -Recurse -File | Measure-Object).Count
             Assert ($count -eq $stagedFiles) "Installed $count files, expected $stagedFiles."
         }

@@ -63,8 +63,49 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RefreshSidebarProjects() =>
-        SidebarProjects.ItemsSource = _projects.Select(MakeSidebarRow).ToList();
+    private void RefreshSidebarProjects()
+    {
+        // Every move reloads the projects and replaces the rows: keep keyboard focus on the same project's row.
+        var focusedId = FocusManager.GetFocusedElement(Content.XamlRoot) is ListViewItem { Content: SidebarProjectRow focused }
+            ? focused.Id : null;
+        var rows = new System.Collections.ObjectModel.ObservableCollection<SidebarProjectRow>(_projects.Select(MakeSidebarRow));
+        SidebarProjects.ItemsSource = rows;
+        if (focusedId is not null && rows.FirstOrDefault(row => row.Id == focusedId) is { } again)
+        {
+            // The new rows need a layout pass before they have containers to focus.
+            SidebarProjects.UpdateLayout();
+            if (SidebarProjects.ContainerFromItem(again) is not ListViewItem item || !item.Focus(FocusState.Keyboard))
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                    () => (SidebarProjects.ContainerFromItem(again) as ListViewItem)?.Focus(FocusState.Keyboard));
+            }
+        }
+    }
+
+    // The list moves the row on screen; the store decides the real order. Compare orders instead of trusting the drop result.
+    private async void OnSidebarProjectsDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e)
+    {
+        if (e.Items.FirstOrDefault() is SidebarProjectRow row && SidebarProjects.ItemsSource is IList<SidebarProjectRow> shown)
+        {
+            await MoveProjectAsync(row.Id, shown.IndexOf(row));
+        }
+    }
+
+    private void OnSidebarProjectsPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.OriginalSource is not ListViewItem { Content: SidebarProjectRow row })
+        {
+            return;
+        }
+
+        var delta = ShellKeys.ProjectMove((int)e.Key, KeyIsDown(VirtualKey.Control), KeyIsDown(VirtualKey.Menu),
+            KeyIsDown(VirtualKey.Shift), KeyIsDown(VirtualKey.RightMenu));
+        if (delta != 0)
+        {
+            e.Handled = true;
+            _ = MoveProjectAsync(row.Id, _projects.FindIndex(project => project.Id == row.Id) + delta);
+        }
+    }
 
     private bool DarkSidebar(ProjectSummary? project) =>
         ObChrome.ResolveDarkSidebar(project, RootGrid.ActualTheme);
@@ -460,6 +501,29 @@ public sealed partial class MainWindow
     }
 
     private string? _draggedPinId;
+    private string? _draggedProjectId;
+
+    // Moves a project to a place in the active list (drag, or Alt+Shift+arrow on a dot or row). The store write reloads the
+    // sidebar and the dots, which keep keyboard focus on the same project.
+    internal async Task MoveProjectAsync(string id, int index)
+    {
+        var from = _projects.FindIndex(project => project.Id == id);
+        if (ShellDialogs.IsDialogOpen || string.IsNullOrEmpty(_storePath) || from < 0 || index < 0 || index >= _projects.Count || index == from)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => StoreClient.MoveProject(_storePath, id, (uint)index));
+        }
+        catch (Exception ex)
+        {
+            ShowShellError("Could not move project", ex.Message);
+        }
+
+        await ReloadProjectsAsync();
+    }
 
     private async Task MovePinAsync(PinSummary pin, IReadOnlyList<PinSummary> allPins, int delta)
     {

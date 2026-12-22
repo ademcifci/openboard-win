@@ -28,6 +28,7 @@ public static class ShellShortcuts
         new("go-project", "Navigation", "Go to project 1 to 9", "Alt+1-9"),
         new("next-project", "Navigation", "Next project", "Ctrl+Alt+Right"),
         new("prev-project", "Navigation", "Previous project", "Ctrl+Alt+Left"),
+        new("move-project", "Navigation", "Move the focused project dot or row", "Alt+Shift+Arrow keys"),
 
         new("new-project", "Project", "New project", "Ctrl+Alt+O"),
         new("change-icon", "Project", "Change project icon", "Ctrl+Alt+I"),

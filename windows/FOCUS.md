@@ -128,3 +128,7 @@ swap their fill to `ObTheme.CardFillHover` (the same token over the card, opaque
 ## Settings pages
 
 Settings has a left list of six pages (General, Board, Appearance, Data, Connections, Shortcuts). Tab order: search box, the pages list (one stop; the arrow keys move and the selection follows focus), the page's controls, then Close. Esc clears the search first, then closes the dialog. A search shows matches from every page; with an empty search only the selected page's rows show. The `win-keys` step "Settings pages" checks the arrows and the Tab hand-off.
+
+## Moving projects
+
+Alt+Shift+Left/Right on a focused project dot, or Alt+Shift+Up/Down on a focused row on Home, moves that project one place (no wrap; Ctrl, AltGr and typing never count). Every move reloads the store and rebuilds the dots and rows, so each rebuild puts keyboard focus back on the same project's dot or row (`RebuildSpaceDots`, `RefreshSidebarProjects`): a focus fix that only ran inside the move command would be lost at the reload. Each dot says its place ("2 of 5") and its row and dot say how to move them. Manage projects keeps Move up and Move down next to the drag. The `win-keys` seedtwo steps check the keys and that focus stays.

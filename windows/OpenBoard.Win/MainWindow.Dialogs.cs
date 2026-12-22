@@ -392,6 +392,7 @@ public sealed partial class MainWindow
         {
             case "sidebar": ToggleSidebar(); break;
             case "shortcuts": await ShowShortcutsAsync(); break;
+            case "about": await ShowAboutAsync(); break;
             case "new-project": FocusNewProjectComposer(); break;
             case "new-module": OnMenuNewModuleClick(this, new RoutedEventArgs()); break;
             case "archive-project": OnMenuArchiveProjectClick(this, new RoutedEventArgs()); break;
@@ -968,6 +969,11 @@ public sealed partial class MainWindow
     private async void OnMenuSearchClick(object sender, RoutedEventArgs e) => await ShowPaletteAsync();
 
     private async void OnMenuShortcutsClick(object sender, RoutedEventArgs e) => await ShowShortcutsAsync();
+
+    private async void OnMenuAboutClick(object sender, RoutedEventArgs e) => await ShowAboutAsync();
+
+    internal async Task ShowAboutAsync() =>
+        await ShellDialogs.ShowAsync(new AboutDialog { XamlRoot = Content.XamlRoot });
 
     internal async Task ShowShortcutsAsync() =>
         await ShellDialogs.ShowAsync(new KeyboardShortcutsDialog { XamlRoot = Content.XamlRoot });

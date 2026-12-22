@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenBoard.Core;
@@ -24,7 +25,11 @@ public sealed class ManageProjectsDialog : ContentDialog
             MinHeight = 120,
             SelectionMode = ListViewSelectionMode.Single,
             DisplayMemberPath = nameof(ProjectSummary.Name),
+            CanDragItems = true,
+            CanReorderItems = true,
+            AllowDrop = true,
         };
+        _activeList.DragItemsCompleted += OnActiveDragCompleted;
         _archivedList = new ListView
         {
             MinHeight = 90,
@@ -65,7 +70,7 @@ public sealed class ManageProjectsDialog : ContentDialog
             Children =
             {
                 DialogChrome.Hint(
-                    "Reorder active projects, archive ones you do not need in the sidebar, or restore archived projects."),
+                    "Drag active projects to reorder them, or select one and use Move up or Move down. Archive projects you do not need in the sidebar, or restore archived ones."),
                 DialogChrome.Section("Active"),
                 _activeList,
                 new StackPanel
@@ -92,13 +97,43 @@ public sealed class ManageProjectsDialog : ContentDialog
             var all = (await Task.Run(() => StoreClient.LoadAllProjects(_storePath))).ToList();
             _active = all.Where(project => !project.Archived).ToList();
             _archived = all.Where(project => project.Archived).ToList();
-            _activeList.ItemsSource = _active.ToList();
+            _activeList.ItemsSource = new ObservableCollection<ProjectSummary>(_active);
             _archivedList.ItemsSource = _archived.ToList();
         }
         catch
         {
             _activeList.ItemsSource = null;
             _archivedList.ItemsSource = null;
+        }
+    }
+
+    // The list has already moved the item on screen; the store decides the real order, so reload even when the write fails.
+    // The drop result is not trusted (a reorder inside one list does not always report Move): compare the orders instead.
+    private async void OnActiveDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e)
+    {
+        if (e.Items.FirstOrDefault() is not ProjectSummary project || _activeList.ItemsSource is not IList<ProjectSummary> shown)
+        {
+            return;
+        }
+
+        var target = shown.IndexOf(project);
+        if (target < 0 || target == _active.FindIndex(item => item.Id == project.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => StoreClient.MoveProject(_storePath, project.Id, (uint)target));
+        }
+        catch
+        {
+            // The reload below shows the order the store kept.
+        }
+        finally
+        {
+            await ReloadAsync();
+            _activeList.SelectedItem = _active.FirstOrDefault(item => item.Id == project.Id);
         }
     }
 
