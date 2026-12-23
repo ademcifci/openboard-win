@@ -266,7 +266,7 @@
                                 <Setter Property="Margin" Value="0,2" />
                                 <Setter Property="Background" Value="Transparent" />
                                 <Setter Property="BorderThickness" Value="0" />
-                                <Setter Property="AutomationProperties.HelpText" Value="Drag, or Alt+Shift+Up or Down, to move this project" />
+                                <Setter Property="AutomationProperties.HelpText" Value="Drag, or Alt+Shift+Up or Down, to move this project. F2 renames it" />
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>

@@ -22,6 +22,7 @@ public sealed class ShellShortcutsTests
     [InlineData("search", "Ctrl+K")]
     [InlineData("shortcuts", "Ctrl+/")]
     [InlineData("settings", "Ctrl+,")]
+    [InlineData("rename-focused-project", "F2 on a project dot or row")]
     [InlineData("sidebar", "Ctrl+\\")]
     [InlineData("task-delete", "Del")]
     [InlineData("go-project", "Alt+1-9")]

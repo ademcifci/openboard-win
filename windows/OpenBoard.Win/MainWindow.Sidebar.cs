@@ -63,6 +63,18 @@ public sealed partial class MainWindow
         }
     }
 
+    private void FocusProjectRowOrDot(string id, bool dot)
+    {
+        if (dot)
+        {
+            SpaceDotsHost.Children.OfType<Button>().FirstOrDefault(b => (b.Tag as ProjectSummary)?.Id == id)?.Focus(FocusState.Keyboard);
+        }
+        else if (SidebarProjects.ItemsSource is IEnumerable<SidebarProjectRow> rows && rows.FirstOrDefault(r => r.Id == id) is { } row)
+        {
+            (SidebarProjects.ContainerFromItem(row) as ListViewItem)?.Focus(FocusState.Keyboard);
+        }
+    }
+
     private void RefreshSidebarProjects()
     {
         // Every move reloads the projects and replaces the rows: keep keyboard focus on the same project's row.
