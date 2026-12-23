@@ -877,6 +877,9 @@ public sealed partial class MainWindow
         if (string.Concat(code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Select(run => run.Text)) != "let value = 42;"
             || !code.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => run.Foreground is not null))
             throw new InvalidOperationException("Markdown code highlighting lost text or did not apply color.");
+        var copyButton = ((Grid)layout.Children[0]).Children.OfType<Button>().FirstOrDefault();
+        if (copyButton is null || Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(copyButton) != "Copy code")
+            throw new InvalidOperationException("The code fence has no Copy button named 'Copy code'.");
         MarkdownPreview.Populate(host, "```python\ndef f(): # note\n```");
         var pyCode = (TextBlock)((StackPanel)((ScrollViewer)((StackPanel)((Border)host.Children[0]).Child).Children[1]).Content).Children[0];
         var pyRuns = pyCode.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().ToList();

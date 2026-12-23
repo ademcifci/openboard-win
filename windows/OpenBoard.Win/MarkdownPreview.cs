@@ -210,6 +210,8 @@ internal static class MarkdownPreview
             FontFamily = new FontFamily("Cascadia Mono"),
             Foreground = BrushOrDefault("OpenBoardMutedBrush"),
         };
+        // Snapshot now: the caller clears <lines> and reuses it for the next fence.
+        var codeText = string.Join('\n', lines);
         var copy = new Button
         {
             Content = "Copy",
@@ -218,12 +220,19 @@ internal static class MarkdownPreview
             HorizontalAlignment = HorizontalAlignment.Right,
             Style = (Style)Application.Current.Resources["BoardToolbarButtonStyle"],
         };
+        // The content flips between Copy and Copied; the name stays fixed.
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copy, "Copy code");
+        ToolTipService.SetToolTip(copy, "Copy code");
         copy.Click += async (_, _) =>
         {
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(string.Join('\n', lines));
+            package.SetText(codeText);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             copy.Content = "Copied";
+            Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(copy)?.RaiseNotificationEvent(
+                Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationKind.ActionCompleted,
+                Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationProcessing.ImportantMostRecent,
+                "Code copied", "code-copy");
             await Task.Delay(1200);
             copy.Content = "Copy";
         };
