@@ -30,7 +30,27 @@ public sealed partial class MainWindow
 
     internal async Task RenameKeyAsync()
     {
-        if (IsTyping() || ShellDialogs.IsDialogOpen || CommandTarget() is not { } t) return;
+        if (IsTyping() || ShellDialogs.IsDialogOpen) return;
+        // On a sidebar project row or dot, F2 renames that project (the dialog; there is no inline editor).
+        var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
+        var projectId = focused switch
+        {
+            ListViewItem { Content: SidebarProjectRow row } => row.Id,
+            Button { Tag: ProjectSummary dotProject } dot when dot.Parent == SpaceDotsHost => dotProject.Id,
+            _ => null,
+        };
+        if (projectId is not null)
+        {
+            if (_projects.FirstOrDefault(p => p.Id == projectId) is { } project)
+            {
+                await BeginRenameProjectAsync(project);
+                // ShellDialogs only restores focus for the board: put it back on the same row or dot.
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => FocusProjectRowOrDot(projectId, focused is Button));
+            }
+            return;
+        }
+
+        if (CommandTarget() is not { } t) return;
         if (t.Id == Session.SelectedTask?.Id)
         {
             if (TaskPanelFrame.Content is TaskPanelPage panel) panel.FocusTitleField();

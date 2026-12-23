@@ -844,16 +844,18 @@ public sealed partial class MainWindow
         RebuildSidebarNav();
     }
 
-    public async Task BeginRenameProjectAsync()
+    // Renames <paramref name="target"/>, or the active project; a sidebar row or dot can be another project than the active one.
+    public async Task BeginRenameProjectAsync(ProjectSummary? target = null)
     {
-        if (ShellNav.ActiveProject is null || string.IsNullOrEmpty(_storePath))
+        target ??= ShellNav.ActiveProject;
+        if (target is null || string.IsNullOrEmpty(_storePath))
         {
             return;
         }
 
         var box = new TextBox
         {
-            Text = ShellNav.ActiveProject.Name,
+            Text = target.Name,
             Header = "Project name",
         };
         DialogChrome.StyleField(box);
@@ -876,10 +878,14 @@ public sealed partial class MainWindow
             return;
         }
 
-        var request = ProjectUpdateRequest(ShellNav.ActiveProject, name: name);
+        var request = ProjectUpdateRequest(target, name: name);
         var projects = await Task.Run(() => StoreClient.UpdateProject(_storePath, request));
-        ShellNav.ReplaceActiveProject(projects.FirstOrDefault(project => project.Id == request.ProjectId) ?? ShellNav.ActiveProject!);
-        Title = $"{ShellNav.ActiveProject.Name} — OpenBoard";
+        // ReplaceActiveProject makes its argument the active project, so only call it for the active one.
+        if (ShellNav.ActiveProject?.Id == target.Id)
+        {
+            ShellNav.ReplaceActiveProject(projects.FirstOrDefault(project => project.Id == request.ProjectId) ?? ShellNav.ActiveProject);
+            Title = $"{ShellNav.ActiveProject.Name} — OpenBoard";
+        }
         await ReloadProjectsAsync();
         RebuildSidebarNav();
     }

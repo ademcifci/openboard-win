@@ -363,7 +363,7 @@ public sealed partial class MainWindow : Window
             ToolTipService.SetToolTip(dot, $"{project.Key} · {project.Name}");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetPositionInSet(dot, index + 1);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetSizeOfSet(dot, _projects.Count);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(dot, "Drag, or Alt+Shift+Left or Right, to move this project");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(dot, "Drag, or Alt+Shift+Left or Right, to move this project. F2 renames it");
             dot.Click += (_, _) => OpenProject(project);
             dot.ContextRequested += (_, e) => ShowProjectMenu(dot, project, e);
             // Drag a dot onto another to take its place; Alt+Shift+Left or Right is the keyboard way.

@@ -33,6 +33,7 @@ public static class ShellShortcuts
         new("new-project", "Project", "New project", "Ctrl+Alt+O"),
         new("change-icon", "Project", "Change project icon", "Ctrl+Alt+I"),
         new("rename-project", "Project", "Rename project", "Ctrl+Alt+R"),
+        new("rename-focused-project", "Project", "Rename the focused project dot or row", "F2 on a project dot or row"),
         new("theme", "Project", "Edit theme", "Ctrl+Shift+T"),
         new("project-settings", "Project", "Project settings", "Ctrl+Alt+,"),
         new("new-module", "Project", "New module", "Ctrl+Alt+M"),

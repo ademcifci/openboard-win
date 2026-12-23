@@ -2652,6 +2652,26 @@ try {
         }
     }
 
+    Step "Copy code in the notes preview puts the fence on the clipboard" {
+        Dismiss-Overlays
+        Ensure-BoardOpen
+        try {
+            & $cli --store $store edit $notesTask.id --notes "``````python`nprint(1)`n``````" | Out-Null
+            Click-Card "Checklist task"
+            # The panel shows the rendered preview while the notes editor is not focused.
+            $copy = Find-ByNameAndType "Copy code" ([Windows.Automation.ControlType]::Button) 8000
+            if (-not $copy) { throw "The code fence in the notes preview has no 'Copy code' button." }
+            Set-Clipboard -Value "before"
+            $copy.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 600
+            $got = (Get-Clipboard -Raw).Trim()
+            if ($got -ne "print(1)") { throw "Copy code put '$got' on the clipboard, not 'print(1)'." }
+        }
+        finally {
+            & $cli --store $store edit $notesTask.id --notes "- [ ] first item" | Out-Null
+        }
+    }
+
     Step "Ctrl+click in the notes ticks the checklist item that was clicked" {
         Dismiss-Overlays
         Ensure-BoardOpen
@@ -3210,6 +3230,42 @@ try {
                 Send "%1"
                 Start-Sleep -Milliseconds 900
             }
+        } -Retry
+
+        Step "F2 on a project dot and a sidebar row opens Rename for that project and focus returns" {
+            Ensure-BoardOpen
+            $projects = @((& $cli --store $store projects | ConvertFrom-Json) | ForEach-Object { $_ })
+            $dotName2 = "$($projects[1].key) $([char]0x00B7) $($projects[1].name)"
+            $rowName2 = "$($projects[1].key) $($projects[1].name)"
+            $edit = [Windows.Automation.ControlType]::Edit
+            try {
+                # Dot of the second project while the first is open: the dialog must show the second project's name.
+                $dot = Find-ByNameAndType $dotName2 ([Windows.Automation.ControlType]::Button) 4000
+                if (-not $dot) { throw "The second project's dot '$dotName2' was not found." }
+                $dot.SetFocus(); Start-Sleep -Milliseconds 300
+                Send "{F2}"
+                $box = Find-ByNameAndType "Project name" $edit 4000
+                if (-not $box) { throw "F2 on a project dot did not open the Rename project dialog." }
+                $shown = $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+                if ($shown -ne $projects[1].name) { throw "F2 on the second project's dot showed '$shown', not '$($projects[1].name)'." }
+                Send "{ESC}"; Start-Sleep -Milliseconds 800
+                $app.Refresh()
+                if ($app.MainWindowTitle -match [regex]::Escape($projects[1].name)) { throw "Cancelling the rename switched projects (title '$($app.MainWindowTitle)')." }
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $dotName2) { throw "Focus did not return to the dot (now on '$focused')." }
+                # Sidebar row on Home.
+                Send "^0"; Start-Sleep -Milliseconds 800
+                $row = Find-ByNameAndType $rowName2 ([Windows.Automation.ControlType]::ListItem) 4000
+                if (-not $row) { throw "The sidebar row '$rowName2' was not found on Home." }
+                $row.SetFocus(); Start-Sleep -Milliseconds 300
+                Send "{F2}"
+                $box = Find-ByNameAndType "Project name" $edit 4000
+                if (-not $box) { throw "F2 on a sidebar project row did not open the Rename project dialog." }
+                if ($box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $projects[1].name) { throw "F2 on the row showed the wrong project." }
+                Send "{ESC}"; Start-Sleep -Milliseconds 800
+                $focused = (Get-FocusedInfo).Name
+                if ($focused -ne $rowName2) { throw "Focus did not return to the row (now on '$focused')." }
+            } finally { Dismiss-Overlays; Send "%1"; Start-Sleep -Milliseconds 700 }
         } -Retry
 
         Step "Kanban or List is remembered per project" {
