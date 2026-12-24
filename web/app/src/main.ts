@@ -1919,11 +1919,40 @@ $("sync-line").onclick = () => openSettings("sync");
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === ",") { event.preventDefault(); openSettings(); }
 });
-$("export").onclick = async () => {
+const backupAge = 7 * 24 * 60 * 60 * 1000;
+async function exportAll() {
   const json: string = await call("export_json");
   $<HTMLTextAreaElement>("export-out").value = json;
   download(`openboard-${isoDay(0)}.json`, json);
-};
+  setUi("lastBackup", String(Date.now()));
+  $("backup-notice").hidden = true;
+  void showLastBackup();
+}
+async function showLastBackup() {
+  const at = Number(ui("lastBackup"));
+  const kept = await navigator.storage?.persisted?.().catch(() => false);
+  $("last-backup").textContent = `${at ? `Last backup downloaded ${new Date(at).toLocaleDateString()}.` : "No backup downloaded yet."} ${kept ? "This browser has agreed to keep the data." : "The browser may clear this data, so keep a backup."}`;
+}
+// Browser storage can be cleared, so a device that is not synced gets a reminder after a week without a download. The week starts at the first visit with tasks.
+async function backupNotice() {
+  const box = $("backup-notice");
+  box.hidden = true;
+  if (syncToken) return;
+  const since = Math.max(Number(ui("lastBackup")), Number(ui("backupSnooze")));
+  if (Date.now() - since < backupAge) return;
+  let count = 0;
+  for (const project of await call("projects") as Project[]) count += (await call("tasks", { project_id: project.id }) as Task[]).length;
+  if (!count) return;
+  if (!since) { setUi("backupSnooze", String(Date.now())); return; }
+  render(html`<h2 id="backup-notice-heading">Back up your data</h2>
+    <p>This browser holds the only copy of your tasks and may clear it. Download a backup file and keep it somewhere safe.</p>
+    <div class="detail-actions"><button type="button" class="primary" @click=${() => { void exportAll(); }}>Download backup</button>
+      <button type="button" @click=${() => { setUi("backupSnooze", String(Date.now())); box.hidden = true; focusIfLost(() => $("project-title")); }}>Not now</button></div>`, box);
+  box.hidden = false;
+  $("status").textContent = "Back up your data: this browser holds the only copy of your tasks.";
+}
+$("export").onclick = exportAll;
+void showLastBackup();
 $("import").onclick = () => $<HTMLInputElement>("import-file").click();
 $<HTMLInputElement>("import-file").onchange = async (event) => {
   const input = event.target as HTMLInputElement;
@@ -1943,4 +1972,4 @@ if (window.isSecureContext && "serviceWorker" in navigator) void navigator.servi
 window.addEventListener("online", () => { void syncNow(); });
 window.addEventListener("hashchange", () => { void openHash().then(() => refresh()); });
 if (signoutStage) openSettings("sync"); // the interrupted sign-out is finished from Settings > Sync
-else openHash().then(() => refresh()).catch((e) => ($("status").textContent = `Error: ${e.message}`));
+else openHash().then(() => refresh()).then(backupNotice).catch((e) => ($("status").textContent = `Error: ${e.message}`));

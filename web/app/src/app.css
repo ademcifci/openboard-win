@@ -82,6 +82,8 @@ form.inline-add input { flex: 1; min-width: 0; }
 form.inline-add [role="alert"]:empty { display: none; }
 .skip-link { position: fixed; z-index: 50; top: 8px; left: 8px; padding: 8px 16px; border: 2px solid var(--accent-text); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 600; transform: translateY(-200%); }
 .skip-link:focus { transform: none; }
+.notice { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); }
+.notice h2 { margin: 0 0 4px; font-size: 1rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Three panes, as on the desktop: tinted sidebar, content, task details. */
