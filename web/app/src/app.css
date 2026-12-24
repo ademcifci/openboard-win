@@ -163,8 +163,9 @@ button.link:hover { background: none; text-decoration-thickness: 2px; }
 #board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
 #board section { flex: 0 0 272px; background: var(--lane); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 #board h2 { font-size: 13px; padding: 4px 6px; display: flex; justify-content: space-between; }
-#board .lane-head { display: flex; align-items: center; gap: 4px; }
-#board .lane-head h2 { flex: 1; }
+#board section { position: relative; }
+#board section > h2 { padding-right: 40px; }
+.board-lane-menu { position: absolute; top: 8px; right: 8px; }
 #board section.rail { flex: 0 0 52px; padding: 6px; }
 .rail-button { min-width: 44px; min-height: 140px; writing-mode: vertical-rl; }
 #board ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-height: 44px; }

@@ -1284,6 +1284,7 @@ try {
 
   // Web parity A: the backup reminder, Restore this value, Outside links and the command palette.
   const w = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, permissions: target === "firefox" ? [] : ["clipboard-read", "clipboard-write"] })).newPage();
+  w.on("pageerror", (e) => console.error("pageerror on the palette page:", e));
   await w.goto(origin); await w.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await w.getByRole("button", { name: "New project…" }).click();
   await w.getByLabel("Project name").fill("Parity");
@@ -1349,17 +1350,18 @@ try {
   await w.locator("button[data-task-id]").first().focus();
   await w.keyboard.press("Control+k");
   const palette = w.getByRole("dialog", { name: "Command palette" });
+  const openPalette = async () => { await w.keyboard.press("Control+k"); await palette.waitFor({ timeout: 8000 }).catch(async () => { throw new Error(`Ctrl+K did not open the palette; open dialogs: ${await w.evaluate(() => [...document.querySelectorAll("dialog[open]")].map((d) => d.id).join(",") || "none")}; focus: ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`); }); };
   await palette.waitFor();
   assert(await w.evaluate(() => document.activeElement?.id) === "palette-input", "Ctrl+K should focus the palette's box");
   assert(await palette.getByRole("option", { name: /^Mark done/ }).count() === 1, "Commands for the focused task should be listed");
   await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
   assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), "Esc should return focus to the card");
-  await w.keyboard.press("Control+k");
+  await openPalette();
   await palette.getByRole("combobox").fill("show as list");
   await palette.getByRole("option", { name: /Show as List/ }).waitFor();
   await w.keyboard.press("Enter"); await palette.waitFor({ state: "hidden" });
   await w.locator("#tasks:not([hidden])").waitFor({ state: "attached" });
-  await w.keyboard.press("Control+k");
+  await openPalette();
   await palette.getByRole("combobox").fill("restore me");
   await palette.getByRole("option", { name: /Restore me/ }).waitFor();
   assert(await palette.getByRole("group", { name: "Tasks" }).count() === 1, "Search results should be grouped as Tasks");
@@ -1368,7 +1370,7 @@ try {
   await w.locator("#task-detail").getByRole("heading", { name: "Restore me" }).waitFor();
   await closePanel(w);
   for (const size of [{ width: 800, height: 600 }, { width: 390, height: 800 }]) {
-    await w.setViewportSize(size); await w.keyboard.press("Control+k"); await palette.waitFor();
+    await w.setViewportSize(size); await w.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); await openPalette();
     assert(await w.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `The palette should not scroll sideways at ${size.width} wide`);
     const box = await palette.boundingBox(); assert(box.x >= 0 && box.x + box.width <= size.width, `The palette should fit ${size.width} wide`);
     await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
@@ -1400,7 +1402,7 @@ try {
   assert(await w.evaluate(() => document.activeElement?.tagName === "H2"), "Opening the rail should leave focus on the lane's heading");
   await doneMenu("Hidden");
   await w.locator("#board section h2", { hasText: /^Done/ }).waitFor({ state: "detached" });
-  await w.keyboard.press("Control+k"); await w.getByRole("combobox").fill("done lane");
+  await openPalette(); await w.getByRole("combobox").fill("done lane");
   assert(await w.getByRole("option", { name: /Collapse done lane/ }).count() === 1, "The palette should offer the Done lane command");
   await w.keyboard.press("Escape");
   await doneMenu("Expanded");

@@ -974,10 +974,10 @@ async function refresh() {
   const rail = (lane: Lane) => lane.status === "done" && doneState === "collapsed";
   render(view === "board" ? repeat(lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id} class=${rail(lane) ? "rail" : ""}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${visibleTasks.filter((task) => task.lane_id === lane.id).length} ${visibleTasks.filter((task) => task.lane_id === lane.id).length === 1 ? "task" : "tasks"}</button>` : html`<div class="lane-head"><h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2>
-    <button type="button" class="lane-menu" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${visibleTasks.filter((task) => task.lane_id === lane.id).length} ${visibleTasks.filter((task) => task.lane_id === lane.id).length === 1 ? "task" : "tasks"}</button>` : html`<h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2>
+    <button type="button" class="lane-menu board-lane-menu" tabindex="-1" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
-      @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></div><ul>
+      @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button><ul>
     ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
@@ -2068,7 +2068,7 @@ function openPalette() {
       found = result; all = projects; found.tasks = found.tasks.slice(0, 20); draw();
     } catch { /* the commands still work */ }
   }
-  paletteDialog.onclose = () => render(null, paletteDialog);
+  paletteDialog.onclose = () => { if (!paletteDialog.open) render(null, paletteDialog); }; // the close event arrives late: not after a quick reopen
   void call("projects").then((projects: Project[]) => { all = projects; });
   draw();
   paletteDialog.showModal();
