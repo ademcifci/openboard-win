@@ -73,6 +73,24 @@ const setDoneState = (value: "expanded" | "collapsed" | "hidden") => {
   doneStates[projectId] = value; setUi("donestates", JSON.stringify(doneStates));
   $("board-status").textContent = `Done lane ${value}.`;
 };
+// Swimlanes per project (Kanban only): None, Module, Priority or Label; every row is drawn, empty or not (the desktop's BoardSwimlanes).
+let swimlanes: Record<string, string> = {};
+try { swimlanes = JSON.parse(ui("swimlanes") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+const swimlaneOf = (id: string) => pick(swimlanes[id], ["none", "module", "priority", "label"] as const, "none");
+type SwimRow = { key: string; title: string; mode: string; value?: string; priority?: string };
+const swimlaneRows = (mode: string, labels: Named[], modules: Named[]): SwimRow[] => mode === "priority"
+  ? ["urgent", "high", "medium", "low", "none"].map((p) => ({ key: `priority:${p}`, title: p === "none" ? "No priority" : capital(p), mode, priority: p }))
+  : mode === "label" ? [...labels.map((l) => ({ key: `label:${l.id}`, title: l.name, mode, value: l.id })), { key: "label:none", title: "No label", mode }]
+  : mode === "module" ? [...modules.map((m) => ({ key: `module:${m.id}`, title: m.name, mode, value: m.id })), { key: "module:none", title: "No module", mode }] : [];
+// In Label mode a task with several labels is in several rows.
+const inRow = (task: Task, row: SwimRow) => row.mode === "priority" ? task.priority === row.priority
+  : row.mode === "label" ? (row.value ? task.label_ids.includes(row.value) : task.label_ids.length === 0) : (task.module_id || undefined) === row.value;
+// What a drop into another row changes; null when it stays in its row.
+const swimlaneChange = (from?: SwimRow, to?: SwimRow) => !to || from?.key === to.key ? null
+  : to.mode === "priority" ? { kind: "priority", to: to.priority } : to.mode === "label" ? { kind: "label", from: from?.value, to: to.value } : { kind: "module", to: to.value };
+// The core's lane index for a drop at `slot` of a cell: the cell's cards are a subsequence of the lane's.
+const swimlaneIndex = (lane: string[], cell: string[], slot: number) => slot < cell.length ? Math.max(0, lane.indexOf(cell[slot])) : cell.length ? lane.indexOf(cell[cell.length - 1]) + 1 : lane.length;
+let draggedRow: string | undefined; // the row a dragged card came from
 let tabs: Record<string, string> = {};
 try { tabs = JSON.parse(ui("tabs") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 // "tasks" is the Board tab (its stored name); a project with nothing remembered opens on Board, as on the desktop.
@@ -101,7 +119,7 @@ const priorityFilter = new Set<string>();
 const labelFilter = new Set<string>();
 let moduleFilter = "";
 let hideDone = false, dueSoon = false;
-type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string };
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string; theme_colors?: string[]; theme_intensity?: number; theme_grain?: number };
 // The desktop's icon picker (IconPickerDialog) stores these emoji; older projects hold Mac symbol names, shown here as their emoji.
 const iconPresets = ["📁", "🚀", "🎯", "💡", "🛠", "📱", "🌐", "✨", "📊", "🧪", "📝", "🎨", "🏠", "⭐", "🔥", "📦", "🧭", "💼", "🎮", "📌", "🚩", "🔖", "❤️", "⚡", "🔔", "📅", "✉️", "📄", "📚", "📷", "🏷️", "🔑", "🔒"];
 const symbolIcons: Record<string, string> = { "star.fill": "⭐", "bookmark.fill": "🔖", "heart.fill": "❤️", "flag.fill": "🚩", "bolt.fill": "⚡", "bell.fill": "🔔",
@@ -563,11 +581,28 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; }
   };
+  // A drop into a swimlane cell: the lane move and the row's module, priority or label change go in one call.
+  const swimRows = swimlaneRows(view === "board" ? swimlaneOf(projectId) : "none", labels, modules);
+  const dropToCell = async (task: Task, lane: Lane, rowKey: string, target?: Task, lower = false) => {
+    const row = swimRows.find((item) => item.key === rowKey), from = swimRows.find((item) => item.key === draggedRow);
+    if (!current || editing || !row) return;
+    const laneOrder = tasks.filter((item) => item.lane_id === lane.id).map((item) => item.id);
+    const rest = laneOrder.filter((id) => id !== task.id);
+    const cell = rest.filter((id) => inRow(tasks.find((item) => item.id === id)!, row));
+    const slot = target ? cell.indexOf(target.id) + (lower ? 1 : 0) : cell.length;
+    try {
+      await call("move_task_to", { project_id: current.id, lane_id: lane.id, id: task.id, index: swimlaneIndex(rest, cell, Math.max(0, slot)), expected: laneOrder, swimlane: swimlaneChange(from, row) ?? undefined });
+      $("board-status").textContent = `${task.title} moved to ${lane.name}, ${row.title}.`;
+      await refresh(); void syncNow();
+    } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; await refresh(); }
+  };
   // Drop onto a card: insert above it, or below it from its lower half (as on the desktop board).
   const dropOnTask = async (event: DragEvent, target: Task) => {
     const task = draggedTask; draggedTask = undefined;
     if (!current || editing || !task || task.id === target.id || !tasks.some((item) => item.id === task.id)) return;
     event.preventDefault(); event.stopPropagation();
+    const rowKey = (event.currentTarget as HTMLElement).closest<HTMLElement>("section")?.dataset.row;
+    if (rowKey) { const lane = lanes.find((item) => item.id === target.lane_id); if (lane) await dropToCell(task, lane, rowKey, target, event.clientY > (event.currentTarget as HTMLElement).getBoundingClientRect().top + (event.currentTarget as HTMLElement).getBoundingClientRect().height / 2); return; }
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const order = tasks.filter((item) => item.lane_id === target.lane_id).map((item) => item.id);
     const index = order.filter((id) => id !== task.id).indexOf(target.id) + (event.clientY > box.top + box.height / 2 ? 1 : 0);
@@ -615,9 +650,16 @@ async function refresh() {
       if (event.key === "Home" || event.key === "End") {
         target = event.key === "Home" ? buttons[0] : buttons[buttons.length - 1];
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        target = buttons[position + (event.key === "ArrowDown" ? 1 : -1)];
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        target = buttons[position + step];
+        if (!target && section?.dataset.row) { // past the cell's last card: the same lane in the next row down or up that has cards
+          const cells = Array.from($("board").querySelectorAll<HTMLElement>(`section[data-lane-id="${CSS.escape(section.dataset.laneId ?? "")}"]`));
+          let candidates: HTMLButtonElement[] = [];
+          for (let at = cells.indexOf(section) + step; cells[at] && !candidates.length; at += step) candidates = Array.from(cells[at].querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+          target = step > 0 ? candidates[0] : candidates[candidates.length - 1];
+        }
       } else if (section) {
-        const sections = Array.from($("board").querySelectorAll<HTMLElement>("section"));
+        const sections = Array.from($("board").querySelectorAll<HTMLElement>("section")).filter((item) => item.dataset.row === section.dataset.row); // left and right stay in the row
         const step = event.key === "ArrowRight" ? 1 : -1; // skips lanes with no cards
         let candidates: HTMLButtonElement[] = [];
         for (let at = sections.indexOf(section) + step; sections[at] && !candidates.length; at += step) candidates = Array.from(sections[at].querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
@@ -644,7 +686,7 @@ async function refresh() {
       display.due && task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
   const taskButton = (task: Task) => html`<button type="button" data-task-id=${task.id} draggable=${view === "board" ? "true" : "false"} aria-keyshortcuts="F2 Delete Control+Enter Control+[ Control+] Control+Shift+L"
-    @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; event.dataTransfer?.setData("text/plain", task.id); }}
+    @dragstart=${(event: DragEvent) => { if (editing || view !== "board") { event.preventDefault(); return; } draggedTask = task; draggedRow = (event.currentTarget as HTMLElement).closest<HTMLElement>("section")?.dataset.row; event.dataTransfer?.setData("text/plain", task.id); }}
     @dragend=${() => { draggedTask = undefined; }}
     @dragover=${(event: DragEvent) => { if (view === "board" && draggedTask && draggedTask.id !== task.id) { event.preventDefault(); event.stopPropagation(); } }}
     @drop=${(event: DragEvent) => { if (view === "board") void dropOnTask(event, task); }}
@@ -720,6 +762,7 @@ async function refresh() {
     render(html`${index > 0 ? item("Move up", () => moveProject(project, index - 1)) : null}
       ${index < projects.length - 1 ? item("Move down", () => moveProject(project, index + 1)) : null}
       ${item("Edit project…", () => editProject(project))}
+      ${item("Edit theme…", () => openThemeEditor(project))}
       ${item("Export project", () => exportProject(project))}
       ${item("Archive project", () => setProjectArchived(project, true))}
       ${item("Delete project…", () => openDeleteProject(project, button))}`, taskMenu);
@@ -732,6 +775,7 @@ async function refresh() {
     if (wasOpen || !current) return;
     const project = current;
     render(html`${menuItem("Edit project…", () => editProject(project))}
+      ${menuItem("Edit theme…", () => openThemeEditor(project))}
       ${menuItem("Lanes…", () => openSheet("lanes-dialog"))}
       ${menuItem("Archived tasks…", () => openSheet("archived-dialog"))}
       ${menuItem("Export project", () => exportProject(project))}
@@ -745,6 +789,7 @@ async function refresh() {
       @click=${(event: Event) => openProjectMenu(p, index, event.currentTarget as HTMLButtonElement)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openProjectMenu(p, index, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></li>`), $("projects"));
   $("app").style.setProperty("--project", tokenColor(current?.color));
+  applyProjectTheme(current);
   const atHome = home || !current;
   $("project-title").textContent = atHome ? greeting(new Date().getHours()) : current.name;
   $("home-date").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -972,13 +1017,22 @@ async function refresh() {
     ${lane.status === "done" && doneState === "collapsed" ? null : html`<ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
   const rail = (lane: Lane) => lane.status === "done" && doneState === "collapsed";
-  render(view === "board" ? repeat(lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id} class=${rail(lane) ? "rail" : ""}
-    @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${visibleTasks.filter((task) => task.lane_id === lane.id).length} ${visibleTasks.filter((task) => task.lane_id === lane.id).length === 1 ? "task" : "tasks"}</button>` : html`<h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2>
-    <button type="button" class="lane-menu board-lane-menu" tabindex="-1" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
+  const shownLanes = lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden"));
+  const laneCell = (lane: Lane, row?: SwimRow) => {
+    const cellTasks = visibleTasks.filter((task) => task.lane_id === lane.id && (!row || inRow(task, row)));
+    return html`<section data-lane-id=${lane.id} data-row=${ifDefined(row?.key)} class=${rail(lane) ? "rail" : ""}
+    @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && (draggedTask.lane_id !== lane.id || row)) event.preventDefault(); }}
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void (row ? dropToCell(task, lane, row.key) : moveTask(task, lane)); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${cellTasks.length} ${cellTasks.length === 1 ? "task" : "tasks"}</button>` : html`<h2 tabindex="-1" aria-label=${ifDefined(row ? `${lane.name}, ${row.title}, ${cellTasks.length} ${cellTasks.length === 1 ? "task" : "tasks"}` : undefined)}>${lane.name} <span class="muted" aria-hidden="true">${cellTasks.length}</span></h2>
+    <button type="button" class="lane-menu board-lane-menu" tabindex="-1" aria-label=${`Lane actions for ${lane.name}${row ? `, ${row.title}` : ""}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button><ul>
-    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`) : [], $("board"));
+    ${repeat(cellTasks, (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`;
+  };
+  $("board").classList.toggle("swimlanes", swimRows.length > 0);
+  render(view !== "board" ? [] : swimRows.length ? repeat(swimRows, (row) => row.key, (row) => { const count = visibleTasks.filter((task) => inRow(task, row)).length;
+    return html`<div class="swim-row" role="group" aria-label=${`${row.title}, ${count} ${count === 1 ? "task" : "tasks"}`}><div class="swim-title" aria-hidden="true">${row.title} <span class="muted">${count}</span></div>
+      <div class="swim-cells">${repeat(shownLanes, (lane) => lane.id, (lane) => laneCell(lane, row))}</div></div>`; })
+    : repeat(shownLanes, (lane) => lane.id, (lane) => laneCell(lane)), $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
@@ -1115,7 +1169,7 @@ async function refresh() {
   // What the palette (Ctrl+K) can do with this project and this task, through the closures above.
   const here = current;
   palette.project = here ? [
-    { name: "Edit project…", run: () => editProject(here) }, { name: "Lanes…", run: () => openSheet("lanes-dialog") }, { name: "Archived tasks…", run: () => openSheet("archived-dialog") },
+    { name: "Edit project…", run: () => editProject(here) }, { name: "Edit theme…", run: () => openThemeEditor(here) }, { name: "Lanes…", run: () => openSheet("lanes-dialog") }, { name: "Archived tasks…", run: () => openSheet("archived-dialog") },
     { name: "Export project", run: () => exportProject(here) }, { name: "Archive project", run: () => setProjectArchived(here, true) }] : [];
   palette.task = (id) => {
     const item = tasks.find((candidate) => candidate.id === id);
@@ -1561,6 +1615,7 @@ const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "
 const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column"]];
 const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
 const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
+  ${menuGroup("Swimlanes", ([["none", "None"], ["module", "Module"], ["priority", "Priority"], ["label", "Label"]] as const).map(([value, text]) => checkItem(text, swimlaneOf(projectId) === value, () => { if (projectId) { swimlanes[projectId] = value; setUi("swimlanes", JSON.stringify(swimlanes)); $("board-status").textContent = `Swimlanes: ${text}.`; } }, true)))}
   ${menuGroup("Done lane", ([["expanded", "Expanded"], ["collapsed", "Collapsed"], ["hidden", "Hidden"]] as const).map(([value, text]) => checkItem(text, doneStateOf(projectId) === value, () => setDoneState(value), true)))}
   ${menuGroup("Done lane shows", ([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => checkItem(text, doneWindow === value, () => { doneWindow = value; saveDisplay(); }, true)))}`;
 function closeMenu(restoreFocus = false) {
@@ -1808,6 +1863,52 @@ function ask(options: { heading: string; label: string; submit: string; value?: 
 // Only http(s) addresses become links; javascript:, file: and the rest stay plain text (outside links come from connectors and imports).
 function webUrl(value: string): string | null {
   try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.href : null; } catch { return null; }
+}
+// A theme set on the desktop (up to three #RRGGBB colours, intensity, grain) tints the sidebar. The mix is capped at 30% so the sidebar text keeps 4.5:1 on any colour in both schemes;
+// forced colours turn it off (app.css). The sidebar mode (forced light or dark) is not drawn: it stays as stored.
+function applyProjectTheme(project?: Project) {
+  const style = $("app").style;
+  const colors = (project?.theme_colors ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 3);
+  if (!colors.length) { for (const name of ["--tint", "--tint-flat", "--grain"]) style.removeProperty(name); return; }
+  const mix = (color: string) => `color-mix(in srgb, ${color} ${6 + 24 * (project?.theme_intensity ?? 50) / 100}%, var(--shell))`;
+  style.setProperty("--project", colors[0]);
+  style.setProperty("--tint-flat", mix(colors[0]));
+  style.setProperty("--tint", colors.length > 1 ? `linear-gradient(160deg, ${colors.map(mix).join(", ")})` : mix(colors[0]));
+  const grain = project?.theme_grain ?? 0;
+  if (!grain) { style.removeProperty("--grain"); return; }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)" opacity="${(0.25 * grain / 100).toFixed(3)}"/></svg>`;
+  style.setProperty("--grain", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+}
+// Edit theme…: colours, intensity and grain; saved with a check against what the editor started from.
+const themeDialog = $<HTMLDialogElement>("theme-dialog");
+function openThemeEditor(project: Project) {
+  if (editing || document.querySelector("dialog[open]")) return;
+  const start = { colors: project.theme_colors ?? [], intensity: project.theme_intensity ?? 50, grain: project.theme_grain ?? 0 };
+  let colors = [...start.colors], intensity = start.intensity, grain = start.grain, error = "";
+  const colorInputs = () => Array.from(themeDialog.querySelectorAll<HTMLInputElement>('input[type="color"]'));
+  const draw = () => render(html`<form @submit=${async (event: SubmitEvent) => {
+      event.preventDefault();
+      try {
+        await call("update_project_theme", { id: project.id, expected_colors: start.colors, expected_intensity: start.intensity, expected_grain: start.grain,
+          theme_colors: colors.map((color) => color.toUpperCase()), theme_intensity: intensity, theme_grain: grain });
+        themeDialog.close(); await refresh(); void syncNow();
+      } catch (e) { error = (e as Error).message; draw(); }
+    }}>
+    ${dialogHead("theme-heading", `Theme for ${project.name}`, themeDialog, true)}
+    <p class="muted small">Up to three colours tint the sidebar. With none, the project colour is used.</p>
+    ${colors.length ? html`<ul class="plain rows">${colors.map((color, i) => html`<li><label>Colour ${i + 1} <input type="color" .value=${color.toLowerCase()} @input=${(event: Event) => { colors[i] = (event.target as HTMLInputElement).value; }}></label>
+      <button type="button" class="small" aria-label=${`Remove colour ${i + 1}`} @click=${() => { colors.splice(i, 1); draw(); (themeDialog.querySelector<HTMLElement>("#theme-add") ?? themeDialog.querySelector<HTMLElement>("#theme-save"))?.focus(); }}>Remove</button></li>`)}</ul>` : null}
+    ${colors.length < 3 ? html`<button type="button" id="theme-add" @click=${() => { colors.push(colors.at(-1) ?? tokenColor(project.color)); draw(); colorInputs().at(-1)?.focus(); }}>Add colour</button>` : null}
+    <label>Intensity <input type="range" min="0" max="100" .value=${String(intensity)} @input=${(event: Event) => { intensity = Number((event.target as HTMLInputElement).value); draw(); }}> <output>${intensity}</output></label>
+    <label>Grain <input type="range" min="0" max="100" .value=${String(grain)} @input=${(event: Event) => { grain = Number((event.target as HTMLInputElement).value); draw(); }}> <output>${grain}</output></label>
+    <p role="alert">${error}</p>
+    <div class="detail-actions"><button type="submit" id="theme-save" class="primary">Save</button>
+      <button type="button" @click=${() => { colors = []; intensity = 50; grain = 0; error = ""; draw(); }}>Reset</button>
+      <button type="button" @click=${() => themeDialog.close()}>Cancel</button></div></form>`, themeDialog);
+  themeDialog.onclose = () => { if (!themeDialog.open) render(null, themeDialog); };
+  draw();
+  themeDialog.showModal();
+  $("theme-heading").focus();
 }
 function focusIfLost(fallback: () => HTMLElement | null) {
   const now = document.activeElement;
