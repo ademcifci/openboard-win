@@ -162,8 +162,8 @@ Pairing proves a code, not an identity beyond the key it creates: whoever holds 
 whole store. There is no per-board access and no revocation other than unpair. Change sets travel under QUIC's TLS and are
 not encrypted by OpenBoard beyond that.
 
-Not synced, on purpose: a project's repository path (`project_repository`), the change feed, connector links and state
-(`change_feed`, `field_clock`, `device`, `entity_change`, `outside_link`, `connector_state`). They belong to one PC. Rows that
+Not synced, on purpose: a project's repository path (`project_repository`), attachments, the change feed and connector state
+(`attachment`, `change_feed`, `field_clock`, `device`, `connector_state`). They belong to one PC. Rows that
 sync writes bypass the change feed, so a connector on this PC does not see an edit that arrived by sync.
 
 ## 4. An HTTP binding (server and client logic built in W2a; the WebSocket and the network parts proposed)

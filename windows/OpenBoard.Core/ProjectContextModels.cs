@@ -49,5 +49,5 @@ public sealed class TaskChangeEntry
     public long Seq { get; set; }
 
     /// <summary>Whether "Restore this value" makes sense: the entry set a value (not the task's creation).</summary>
-    public bool CanRestore => Seq > 0 && Field != "created";
+    public bool CanRestore => Seq > 0 && Field is not ("created" or "attachments");
 }

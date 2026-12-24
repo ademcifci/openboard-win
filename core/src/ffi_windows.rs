@@ -594,6 +594,8 @@ pub unsafe extern "C" fn openboard_import_json(
         };
         let out = finish_result((|| {
             let summary = store.import_json(json, parse_import_mode(&mode)?)?;
+            // Best effort: the import is already committed, so a file that cannot be copied back must not fail it.
+            let _ = store.restore_attachments(path_text.clone());
             json_string(&summary)
         })());
         drop(store);

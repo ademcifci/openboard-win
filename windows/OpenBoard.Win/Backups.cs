@@ -40,10 +40,30 @@ internal static class Backups
         var temporary = destination + ".tmp";
         File.WriteAllText(temporary, json);
         File.Move(temporary, destination);
+        CopyAttachments(storePath);
         AppPreferences.LastBackupUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach (var old in BackupFiles(folder).OrderByDescending(path => path, StringComparer.Ordinal).Skip(14))
             File.Delete(old);
         return destination;
+    }
+
+    // The export lists attachments but not their bytes. Files never change once stored, so copy only the new ones.
+    // Never pruned: upstream's prune reads Backups/*.json, not our per-store folders, and would delete files still needed.
+    private static void CopyAttachments(string storePath)
+    {
+        var source = Path.Combine(Path.GetDirectoryName(storePath)!, "attachments");
+        if (!Directory.Exists(source))
+            return;
+        var target = Path.Combine(Folder(storePath), "attachments");
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            var copy = Path.Combine(target, Path.GetFileName(file));
+            if (Path.GetFileName(file).StartsWith(".tmp-", StringComparison.Ordinal) || File.Exists(copy))
+                continue;
+            File.Copy(file, copy + ".tmp", true);
+            File.Move(copy + ".tmp", copy);
+        }
     }
 
     internal static string? CreateIfDue(string storePath)

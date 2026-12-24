@@ -1248,7 +1248,8 @@ fn synced_schema_is_pinned_to_the_protocol() {
 }
 
 /// Tables that stay on each device, with why.
-const NOT_SYNCED: [(&str, &str); 5] = [
+const NOT_SYNCED: [(&str, &str); 6] = [
+    ("attachment", "local file metadata; upstream keeps it out of its feed, and the bytes don't travel"),
     ("change_feed", "upstream's own sync feed (S3 Sync, connectors); per device by design"),
     ("device", "upstream's feed device registry; per device"),
     ("field_clock", "upstream's per-field clocks for its feed; per device"),
@@ -1865,4 +1866,17 @@ fn changes_applied_by_a_connector_reach_a_synced_pc_once() {
     let changes = b.sync_changes_since("{}".into()).unwrap();
     c.sync_apply(changes).unwrap();
     assert_eq!(c.tasks(project.id.clone()).unwrap(), a.tasks(project.id.clone()).unwrap());
+}
+
+#[test]
+fn syncing_a_task_leaves_the_other_sides_attachments_alone() {
+    let p = pair();
+    let task = p.a.tasks(first_project(&p.a)).unwrap()[0].id.clone();
+    let file = Cleanup(vec![fresh_path()]);
+    std::fs::write(&file.0[0], "bytes").unwrap();
+    p.a.add_attachment(task.clone(), file.0[0].to_string_lossy().into_owned(), Some("brief.txt".into())).unwrap();
+    p.b.connection().execute("UPDATE task SET title = 'from b' WHERE id = ?1", [&task]).unwrap();
+    converge(&p.a, &p.b, "attachment on one side");
+    assert_eq!(p.a.attachments(task.clone()).unwrap().len(), 1);
+    assert!(p.b.attachments(task).unwrap().is_empty());
 }
