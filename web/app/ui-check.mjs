@@ -1347,7 +1347,8 @@ try {
   await closePanel(w);
   // Command palette: Ctrl+K opens it with focus in the box; a command runs on Enter; search results are listed; Esc puts focus back.
   await w.getByRole("button", { name: "Kanban", exact: true }).click();
-  await w.locator("button[data-task-id]").first().focus();
+  await w.locator("#board button[data-task-id]").first().focus(); // the board's card: the List's rows are still there until the switch has redrawn
+  const cardBefore = await w.locator("#board button[data-task-id]").first().elementHandle();
   await w.keyboard.press("Control+k");
   const palette = w.getByRole("dialog", { name: "Command palette" });
   const openPalette = async () => { await w.keyboard.press("Control+k"); await palette.waitFor({ timeout: 8000 }).catch(async () => { throw new Error(`Ctrl+K did not open the palette; open dialogs: ${await w.evaluate(() => [...document.querySelectorAll("dialog[open]")].map((d) => d.id).join(",") || "none")}; focus: ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`); }); };
@@ -1355,7 +1356,7 @@ try {
   assert(await w.evaluate(() => document.activeElement?.id) === "palette-input", "Ctrl+K should focus the palette's box");
   assert(await palette.getByRole("option", { name: /^Mark done/ }).count() === 1, "Commands for the focused task should be listed");
   await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
-  assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), "Esc should return focus to the card");
+  assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), `Esc should return focus to the card; focus is on ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}; the card is ${await cardBefore.evaluate((e) => e.isConnected) ? "still in the page" : "gone"}`);
   await openPalette();
   await palette.getByRole("combobox").fill("show as list");
   await palette.getByRole("option", { name: /Show as List/ }).waitFor();
@@ -1428,10 +1429,10 @@ try {
   await themeDialog.locator('input[type="color"]').nth(1).fill("#0000ff");
   await themeDialog.getByLabel("Intensity").fill("100"); await themeDialog.getByLabel("Grain").fill("40");
   await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
-  assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && await appStyle("--project") === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
+  assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && (await appStyle("--project")).toLowerCase() === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
   await swReload();
   assert((await appStyle("--tint")).includes("linear-gradient"), "The theme should survive a reload");
-  const lum = (css) => sw.evaluate((c) => { const probe = document.createElement("i"); probe.style.color = c; document.body.append(probe); const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); probe.remove(); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, css);
+  const lum = (css) => sw.evaluate((c) => { const probe = document.createElement("i"); probe.style.color = c; document.body.append(probe); const shown = getComputedStyle(probe).color, scale = shown.startsWith("color(") ? 1 : 255; const [r, g, b] = shown.match(/[\d.]+/g).slice(0, 3).map(Number).map((v) => { v /= scale; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); probe.remove(); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, css);
   const backs = await sw.evaluate(() => ["#ff0000", "#0000ff"].map((c) => { const probe = document.createElement("i"); probe.style.color = `color-mix(in srgb, ${c} 30%, var(--shell))`; document.body.append(probe); const v = getComputedStyle(probe).color; probe.remove(); return v; }));
   for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
   await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
@@ -1458,8 +1459,7 @@ try {
     card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt })); cell.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt })); cell.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt })); card.dispatchEvent(new DragEvent("dragend", { bubbles: true })); }, laneId);
   await sw.getByRole("group", { name: "Low, 1 task" }).getByRole("button", { name: /Beta/ }).waitFor();
   await sw.getByRole("button", { name: /^Display/ }).click(); await sw.getByRole("menuitemradio", { name: "None", exact: true }).click(); await sw.keyboard.press("Escape");
-  await sw.locator("#board section[data-lane-id]").first().waitFor();
-  assert(await sw.locator(".swim-row").count() === 0, "None should draw the plain board again");
+  await sw.locator(".swim-row").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => { throw new Error("None should draw the plain board again"); });
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
