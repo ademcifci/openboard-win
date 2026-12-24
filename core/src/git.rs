@@ -10,15 +10,18 @@ pub struct GitCommit {
 
 fn run(path: &str, args: &[&str]) -> Result<String, CoreError> {
     let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: background Git lookups must not flash a console window in the GUI app.
+        command.creation_flags(0x08000000);
+    }
     // Resolve only in the configured repository, never one injected by the launching shell.
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
             command.env_remove(key);
         }
     }
-    // openboard-win: a GUI app must not flash a console window for every git call.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let output = command
         .args(["--no-pager", "--no-replace-objects", "-c", "log.showSignature=false", "-C", path])
         .args(args)
@@ -118,7 +121,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, uniffi::Record, serde::Serialize)]
 pub struct CommitDetails {
     pub id: String,
     pub repository: String,

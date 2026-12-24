@@ -5,6 +5,7 @@ pub mod agent;
 // Only the connectors and `openboard apply` take changes in; the browser build keeps the module for the store.
 #[cfg_attr(all(target_family = "wasm", target_os = "unknown"), allow(dead_code))]
 mod apply;
+mod attachments;
 // openboard-win: the browser build has no command line
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod cli;
@@ -35,16 +36,18 @@ mod search;
 mod store;
 mod transfer;
 
+pub use attachments::AttachmentCopies;
 pub use error::CoreError;
 pub use git::{CommitDetails, GitCommit};
 // openboard-win: also export LinkDirection and LinkView
 pub use model::{
-    AgentSession, Cycle, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, NewProject, OutsideLink, Pin,
-    PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode,
+    AgentSession, Attachment, Cycle, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, NewProject,
+    OutsideLink, Pin, PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    ThemeMode,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
-pub use transfer::{ImportMode, ImportSummary};
+pub use transfer::{BundleSummary, ImportMode, ImportSummary};
 
 // openboard-win: the browser build has no command line
 /// The `openboard` command, for the app's executable when it starts under that name.

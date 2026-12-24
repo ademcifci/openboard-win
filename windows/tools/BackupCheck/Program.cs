@@ -25,7 +25,12 @@ Directory.CreateDirectory(legacyFolder);
 var legacy = Path.Combine(legacyFolder, "OpenBoard legacy.json");
 File.WriteAllText(legacy, "legacy");
 
+var attachment = Path.Combine(testDirectory, "attachments", "file.txt");
+Directory.CreateDirectory(Path.GetDirectoryName(attachment)!);
+File.WriteAllText(attachment, "attached");
 var secondBackup = Backups.Create(secondStore);
+if (File.ReadAllText(Path.Combine(Backups.Folder(firstStore), "attachments", "file.txt")) != "attached")
+    throw new Exception("A backup did not copy the attachment files.");
 var firstBackups = new List<string>();
 for (var i = 0; i < 16; i++) firstBackups.Add(Backups.Create(firstStore));
 
