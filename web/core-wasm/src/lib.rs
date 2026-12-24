@@ -176,6 +176,36 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                     .map_err(err)?,
             )
         }
+        // The theme (up to three #RRGGBB colours, intensity, grain), checked against what the editor started from; the sidebar mode is left as stored.
+        "update_project_theme" => {
+            let id = text(&args, "id")?;
+            let project = store
+                .projects(false)
+                .map_err(err)?
+                .into_iter()
+                .find(|project| project.id == id)
+                .ok_or_else(|| err("Project no longer exists."))?;
+            let colors = |key: &str| -> Result<Vec<String>, JsError> {
+                serde_json::from_value(args.get(key).cloned().ok_or_else(|| err(format!("missing {key}")))?).map_err(err)
+            };
+            let number = |key: &str| args.get(key).and_then(Value::as_i64).ok_or_else(|| err(format!("missing {key}")));
+            if project.theme_colors != colors("expected_colors")?
+                || project.theme_intensity != number("expected_intensity")?
+                || project.theme_grain != number("expected_grain")?
+            {
+                return Err(err("The theme changed elsewhere. Reopen the editor."));
+            }
+            serde_json::to_string(
+                &store
+                    .update_project(openboard_core::Project {
+                        theme_colors: colors("theme_colors")?,
+                        theme_intensity: number("theme_intensity")?,
+                        theme_grain: number("theme_grain")?,
+                        ..project
+                    })
+                    .map_err(err)?,
+            )
+        }
         // Key, icon and colour are optional; empty picks the core's own default.
         "create_project" => {
             let optional = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
@@ -443,9 +473,24 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                     _ => return Err(err("invalid task position")),
                 }
             };
+            // Dropping a card into another swimlane row also changes its module, priority or label (one transaction).
+            let swimlane = match args.get("swimlane").filter(|value| !value.is_null()) {
+                None => None,
+                Some(change) => {
+                    let id = |key: &str| change.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+                    Some(match change.get("kind").and_then(Value::as_str) {
+                        Some("module") => openboard_core::SwimlaneMove::Module { module_id: id("to") },
+                        Some("priority") => openboard_core::SwimlaneMove::Priority {
+                            priority: serde_json::from_value(json!(id("to").ok_or_else(|| err("A priority is required."))?)).map_err(err)?,
+                        },
+                        Some("label") => openboard_core::SwimlaneMove::Label { from_label_id: id("from"), to_label_id: id("to") },
+                        _ => return Err(err("Unknown swimlane kind.")),
+                    })
+                }
+            };
             serde_json::to_string(
                 &store
-                    .move_task(task_id.into(), lane_id.into(), index)
+                    .move_task_to_swimlane(task_id.into(), lane_id.into(), index, swimlane)
                     .map_err(err)?,
             )
         }

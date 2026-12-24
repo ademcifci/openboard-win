@@ -38,7 +38,7 @@ pub use git::{CommitDetails, GitCommit};
 // openboard-win: also export LinkDirection and LinkView
 pub use model::{
     AgentSession, Cycle, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, NewProject, OutsideLink, Pin,
-    PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode,
+    PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;

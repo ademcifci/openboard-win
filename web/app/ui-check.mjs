@@ -653,7 +653,7 @@ try {
   assert(/^#\/p\/WEBX\//.test(await n.evaluate(() => location.hash)), `The address should name the new project: ${await n.evaluate(() => location.hash)}`);
   await n.locator("#project-menu").click();
   assert(await n.locator("#project-menu").getAttribute("aria-expanded") === "true", "The Project button should report its menu as expanded");
-  assert((await n.getByRole("menuitem").allTextContents()).join("|") === "Edit project…|Lanes…|Archived tasks…|Export project|Archive project|Delete project…", "The Project menu lists the project commands");
+  assert((await n.getByRole("menuitem").allTextContents()).join("|") === "Edit project…|Edit theme…|Lanes…|Archived tasks…|Export project|Archive project|Delete project…", "The Project menu lists the project commands");
   await n.getByRole("menuitem", { name: "Edit project…" }).click();
   await n.getByLabel("Project key").waitFor();
   const got = await n.evaluate(() => [...document.querySelectorAll("#project-editor input, #project-editor select")].map((f) => f.value).join());
@@ -1033,7 +1033,7 @@ try {
   await rowMenu("Side two").focus();
   await sb.keyboard.press("Enter");
   await popup.waitFor();
-  assert(await popup.getByRole("menuitem").allTextContents().then((t) => t.join("|") === "Move up|Edit project…|Export project|Archive project|Delete project…"), "The last project's menu has no Move down");
+  assert(await popup.getByRole("menuitem").allTextContents().then((t) => t.join("|") === "Move up|Edit project…|Edit theme…|Export project|Archive project|Delete project…"), "The last project's menu has no Move down");
   await popup.getByRole("menuitem", { name: "Move up" }).click();
   await sb.waitForFunction(() => document.querySelector("#projects li:first-child button")?.textContent.trim() === "Side two");
   assert(await rowMenu("Side two").evaluate((b) => document.activeElement === b), "Focus should stay on the moved row's menu button");
@@ -1347,7 +1347,8 @@ try {
   await closePanel(w);
   // Command palette: Ctrl+K opens it with focus in the box; a command runs on Enter; search results are listed; Esc puts focus back.
   await w.getByRole("button", { name: "Kanban", exact: true }).click();
-  await w.locator("button[data-task-id]").first().focus();
+  await w.locator("#board button[data-task-id]").first().focus(); // the board's card: the List's rows are still there until the switch has redrawn
+  const cardBefore = await w.locator("#board button[data-task-id]").first().elementHandle();
   await w.keyboard.press("Control+k");
   const palette = w.getByRole("dialog", { name: "Command palette" });
   const openPalette = async () => { await w.keyboard.press("Control+k"); await palette.waitFor({ timeout: 8000 }).catch(async () => { throw new Error(`Ctrl+K did not open the palette; open dialogs: ${await w.evaluate(() => [...document.querySelectorAll("dialog[open]")].map((d) => d.id).join(",") || "none")}; focus: ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`); }); };
@@ -1355,7 +1356,7 @@ try {
   assert(await w.evaluate(() => document.activeElement?.id) === "palette-input", "Ctrl+K should focus the palette's box");
   assert(await palette.getByRole("option", { name: /^Mark done/ }).count() === 1, "Commands for the focused task should be listed");
   await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
-  assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), "Esc should return focus to the card");
+  assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), `Esc should return focus to the card; focus is on ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}; the card is ${await cardBefore.evaluate((e) => e.isConnected) ? "still in the page" : "gone"}`);
   await openPalette();
   await palette.getByRole("combobox").fill("show as list");
   await palette.getByRole("option", { name: /Show as List/ }).waitFor();
@@ -1406,6 +1407,59 @@ try {
   assert(await w.getByRole("option", { name: /Collapse done lane/ }).count() === 1, "The palette should offer the Done lane command");
   await w.keyboard.press("Escape");
   await doneMenu("Expanded");
+
+  // Web parity B: the project theme (editor, gradient, grain) and swimlanes (rows, keyboard, drop).
+  const sw = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  sw.on("pageerror", (e) => console.error("pageerror on the swimlane page:", e));
+  await sw.goto(origin); await sw.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 });
+  await sw.getByRole("button", { name: "New project…" }).click();
+  await sw.getByLabel("Project name").fill("Rows");
+  await sw.getByRole("button", { name: "Create project" }).click();
+  await sw.getByRole("button", { name: "Rows", exact: true }).waitFor();
+  await addTask(sw, "Alpha"); await addTask(sw, "Beta");
+  const swReload = async () => { await sw.reload(); await sw.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 }); };
+  const appStyle = (name) => sw.evaluate((n) => document.getElementById("app").style.getPropertyValue(n), name);
+  // Theme: two colours, full intensity and some grain tint the sidebar; Reset puts the project colour back.
+  await sw.locator("#project-menu").click();
+  await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
+  const themeDialog = sw.getByRole("dialog", { name: "Theme for Rows" });
+  await themeDialog.getByRole("button", { name: "Add colour" }).click();
+  await themeDialog.getByRole("button", { name: "Add colour" }).click();
+  await themeDialog.locator('input[type="color"]').nth(0).fill("#ff0000");
+  await themeDialog.locator('input[type="color"]').nth(1).fill("#0000ff");
+  await themeDialog.getByLabel("Intensity").fill("100"); await themeDialog.getByLabel("Grain").fill("40");
+  await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
+  assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && (await appStyle("--project")).toLowerCase() === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
+  await swReload();
+  assert((await appStyle("--tint")).includes("linear-gradient"), "The theme should survive a reload");
+  const lum = (css) => sw.evaluate((c) => { const probe = document.createElement("i"); probe.style.color = c; document.body.append(probe); const shown = getComputedStyle(probe).color, scale = shown.startsWith("color(") ? 1 : 255; const [r, g, b] = shown.match(/[\d.]+/g).slice(0, 3).map(Number).map((v) => { v /= scale; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); probe.remove(); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, css);
+  const backs = await sw.evaluate(() => ["#ff0000", "#0000ff"].map((c) => { const probe = document.createElement("i"); probe.style.color = `color-mix(in srgb, ${c} 30%, var(--shell))`; document.body.append(probe); const v = getComputedStyle(probe).color; probe.remove(); return v; }));
+  for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
+  await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
+  await themeDialog.getByRole("button", { name: "Reset" }).click(); await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
+  assert(await appStyle("--tint") === "" && await appStyle("--grain") === "", "Reset should put the project colour back");
+  // Swimlanes by priority: rows for every priority, arrow keys between rows, and a drop that reassigns the priority.
+  await sw.getByRole("button", { name: /Beta/ }).click();
+  await sw.locator("#task-detail #pick-priority").selectOption("high");
+  await sw.getByText("Priority set to High.").waitFor(); await closePanel(sw);
+  await sw.getByRole("button", { name: "Kanban", exact: true }).click();
+  await sw.getByRole("button", { name: /^Display/ }).click();
+  await sw.getByRole("menuitemradio", { name: "Priority", exact: true }).click(); await sw.keyboard.press("Escape");
+  for (const name of ["Urgent, 0 tasks", "High, 1 task", "Medium, 0 tasks", "Low, 0 tasks", "No priority, 1 task"]) await sw.getByRole("group", { name }).waitFor();
+  assert(await sw.getByRole("group", { name: "High, 1 task" }).getByRole("button", { name: /Beta/ }).count() === 1, "Beta should be in the High row");
+  await sw.getByRole("button", { name: /Beta/ }).focus();
+  await sw.keyboard.press("ArrowDown");
+  assert(await sw.evaluate(() => document.activeElement?.textContent.includes("Alpha")), "ArrowDown at the end of a cell should go to the same lane in the next row with cards");
+  await sw.keyboard.press("ArrowUp");
+  assert(await sw.evaluate(() => document.activeElement?.textContent.includes("Beta")), "ArrowUp should come back");
+  await swReload();
+  assert(await sw.getByRole("group", { name: "High, 1 task" }).count() === 1, "The swimlane choice should survive a reload, per project");
+  const laneId = await sw.getByRole("button", { name: /Beta/ }).evaluate((el) => el.closest("section").dataset.laneId);
+  await sw.evaluate((lane) => { const dt = new DataTransfer(); const card = [...document.querySelectorAll("#board button[data-task-id]")].find((b) => b.textContent.includes("Beta")); const cell = document.querySelector(`#board section[data-row="priority:low"][data-lane-id="${lane}"]`);
+    card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt })); cell.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt })); cell.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt })); card.dispatchEvent(new DragEvent("dragend", { bubbles: true })); }, laneId);
+  await sw.getByRole("group", { name: "Low, 1 task" }).getByRole("button", { name: /Beta/ }).waitFor();
+  await sw.getByRole("button", { name: /^Display/ }).click(); await sw.getByRole("menuitemradio", { name: "None", exact: true }).click(); await sw.keyboard.press("Escape");
+  await sw.locator(".swim-row").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => { throw new Error("None should draw the plain board again"); });
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
