@@ -12,7 +12,8 @@ param(
     [string]$BrowserVmName = 'Win 11 Dev VM',
     [string]$XamppDir = 'D:\xampp',
     [string]$Dist = 'dist',
-    [string]$Binary = '..\..\full\target\release\openboard.exe'
+    [string]$Binary = '..\..\full\target\release\openboard.exe',
+    [switch]$UiCheck # run ui-check.mjs in Edge on the browser VM against the Apache server, instead of the sync scenario
 )
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -104,6 +105,8 @@ try {
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $b 'node.exe')
     foreach ($module in @('playwright', 'playwright-core')) { Copy-Item -LiteralPath "node_modules\$module" -Destination (Join-Path $b 'node_modules') -Recurse }
     Copy-Item 'apache-vm\apache-browser*' $b
+    Copy-Item 'apache-vm\ui-run.ps1' $b
+    Copy-Item 'ui-check.mjs' $b
     Compress-Archive -Path (Join-Path $b '*') -DestinationPath $browserZip -CompressionLevel Fastest
 
     Send-Zip $serverVm $serverZip $serverRoot
@@ -117,6 +120,13 @@ try {
     $hostCheck = Invoke-Command -Session $serverVm -ArgumentList $serverRoot -ScriptBlock { param($d) Get-Content "$d\server-hostcheck.txt" -Raw }
     Write-Host "host-check.php on the server VM:`n$($hostCheck.Trim())"
 
+    if ($UiCheck) {
+        Start-GuestTask $browserVm $browserTask "$browserDir\ui-run.ps1" "-TestDir $browserDir -ServerIp $serverIp" $browserDir
+        Wait-GuestFile $browserVm "$browserDir\ui-exit.txt" 1500
+        $ui = Invoke-Command -Session $browserVm -ArgumentList $browserDir -ScriptBlock { param($d) @{ exit = [int](Get-Content "$d\ui-exit.txt"); result = (Get-Content "$d\ui.log" -Raw) } }
+        if ($ui.exit -ne 0) { throw "ui-check failed: $($ui.result)" }
+        Write-Host $ui.result.Trim()
+    } else {
     Invoke-Command -Session $browserVm -ArgumentList $browserDir, $secret -ScriptBlock { param($d, $s) Set-Content -LiteralPath "$d\secret.txt" -Value $s }
     Start-GuestTask $browserVm $browserTask "$browserDir\apache-browser-run.ps1" "-TestDir $browserDir -ServerIp $serverIp" $browserDir
     Wait-GuestFile $browserVm "$browserDir\browser-ready.txt" 180 "$browserDir\browser-exit.txt"
@@ -135,6 +145,7 @@ try {
     Write-Host $desktop.result.Trim()
     Write-Host $browser.result.Trim()
     Write-Host 'Security headers (CSP, X-Frame-Options, HSTS) came from the real Apache.'
+    }
 } catch {
     $message = $_.Exception.Message
     foreach ($entry in @(@($serverVm, "$serverRoot\desktop-result.txt"), @($serverVm, "$serverRoot\logs\error.log"), @($serverVm, "$serverRoot\logs\php-error.log"), @($browserVm, "$browserDir\browser.log"))) {
