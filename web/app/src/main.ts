@@ -136,6 +136,16 @@ let searchVersion = 0;
 let refreshVersion = 0;
 let projectSelectionVersion = 0;
 
+// Opens a search result (from the sidebar search or the palette).
+async function openFound(project: string, task = "", module = "") {
+  if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
+  projectSelectionVersion++; projectId = project; selectedTask = task; if (task) askPanelFocus(); setHome(false);
+  $("task-detail").hidden = true;
+  $<HTMLInputElement>("search").value = "";
+  void search();
+  await refresh();
+  if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
+}
 async function search() {
   const version = ++searchVersion;
   const query = $<HTMLInputElement>("search").value.trim();
@@ -143,15 +153,7 @@ async function search() {
   try {
     const [found, projects]: [{ projects: Project[]; tasks: Task[]; modules: (Module & { project_id: string })[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
     if (version !== searchVersion) return;
-    const open = async (project: string, task = "", module = "") => {
-      if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
-      projectSelectionVersion++; projectId = project; selectedTask = task; if (task) askPanelFocus(); setHome(false);
-      $("task-detail").hidden = true;
-      $<HTMLInputElement>("search").value = "";
-      void search();
-      await refresh();
-      if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
-    };
+    const open = openFound;
     render([
       ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
       ...found.modules.map((module) => html`<li><button type="button" @click=${() => open(module.project_id, "", module.id)}>Module: ${module.name}${projects.find((p) => p.id === module.project_id) ? ` (${projects.find((p) => p.id === module.project_id)!.name})` : ""}</button></li>`),
@@ -169,7 +171,7 @@ $<HTMLInputElement>("search").onkeydown = (event) => {
 };
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault(); $<HTMLInputElement>("search").focus();
+    event.preventDefault(); openPalette();
   }
 });
 let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
@@ -1094,6 +1096,24 @@ async function refresh() {
       ${menuItem("Delete task…", async () => { await deleteTask(task); focusIfLost(boardFocus); })}`, taskMenu);
     placeMenu(button, `More actions for ${current?.key}-${task.number}`, false);
   };
+  // What the palette (Ctrl+K) can do with this project and this task, through the closures above.
+  const here = current;
+  palette.project = here ? [
+    { name: "Edit project…", run: () => editProject(here) }, { name: "Lanes…", run: () => openSheet("lanes-dialog") }, { name: "Archived tasks…", run: () => openSheet("archived-dialog") },
+    { name: "Export project", run: () => exportProject(here) }, { name: "Archive project", run: () => setProjectArchived(here, true) }] : [];
+  palette.task = (id) => {
+    const item = tasks.find((candidate) => candidate.id === id);
+    if (!item || !here) return [];
+    const at = lanes.findIndex((lane) => lane.id === item.lane_id);
+    return [
+      ...(isDone(item) ? [] : [{ name: "Mark done", keys: "Ctrl+Enter", run: () => markDone(item) }]),
+      { name: "Edit task", keys: "F2", run: () => renameTask(item, here) },
+      { name: pinned("task", item.id) ? "Unpin task" : "Pin task", run: () => togglePin("task", item.id) },
+      { name: "Add link…", keys: "Ctrl+Shift+L", run: () => addLinkTo(item.id) },
+      ...(lanes[at + 1] ? [{ name: "Move to next lane", keys: "Ctrl+]", run: () => moveTask(item, lanes[at + 1]) }] : []),
+      ...(lanes[at - 1] ? [{ name: "Move to previous lane", keys: "Ctrl+[", run: () => moveTask(item, lanes[at - 1]) }] : []),
+      { name: "Copy ID", run: () => copyId(item) }, { name: "Archive task", run: () => setArchive(item, false) }, { name: "Delete task…", keys: "Delete", run: () => deleteTask(item) }];
+  };
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<div class="detail-head">
       <p class="muted small">${current?.key}-${task.number} · ${capital(task.kind)}</p>
@@ -1846,7 +1866,7 @@ const download = (name: string, json: string) => {
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
 // Only what the web handles (see the keydown handlers above); the settings dialog lists these.
-const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
+const shortcuts: [string, string][] = [["Ctrl+K", "Commands and search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
   ["Ctrl+,", "Settings"], ["F1", "Keyboard shortcuts"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
   ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
 const shortcutList = html`<dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl>`;
@@ -1966,6 +1986,76 @@ $<HTMLInputElement>("import-file").onchange = async (event) => {
     await refresh(); void syncNow();
   } catch (error) { $("transfer-error").textContent = `Could not import: ${(error as Error).message}`; }
 };
+
+// Command palette (Ctrl+K), as the desktop's: commands and search results in one list. refresh() fills `palette` with what applies to the open project and task.
+type Command = { name: string; keys?: string; run: () => unknown };
+const palette = { project: [] as Command[], task: (_id: string): Command[] => [] };
+const paletteDialog = $<HTMLDialogElement>("palette-dialog");
+function paletteCommands(taskId: string): Command[] {
+  const inProject = !!projectId && !home && !editing;
+  const toggle = (name: string, on: boolean, flip: () => void): Command => ({ name: `${name}${on ? " (on)" : ""}`, run: () => { flip(); void refresh(); } });
+  return [
+    ...(editing ? [] : [{ name: "Go to Home", run: () => $("home-button").click() }, { name: "New project…", keys: "Ctrl+Alt+O", run: openNewProject }]),
+    { name: "Settings", keys: "Ctrl+,", run: () => openSettings() }, { name: "Keyboard shortcuts", keys: "F1", run: openShortcuts },
+    { name: "Hide or show sidebar", keys: "Ctrl+\\", run: toggleSidebar }, { name: "Export all data (backup)", run: exportAll },
+    ...(editing ? [] : [{ name: "Import data…", run: () => $("import").click() }]),
+    ...(inProject ? [
+      { name: "Show Overview", run: () => setTab("overview") }, { name: "Show Tasks", run: () => setTab("tasks") }, { name: "Show Modules", run: () => setTab("modules") }, { name: "Show Labels", run: () => setTab("labels") },
+      { name: "Show as Kanban", run: () => setView("board") }, { name: "Show as List", run: () => setView("list") },
+      toggle("Hide done", hideDone, () => { hideDone = !hideDone; }), toggle("Due within a week", dueSoon, () => { dueSoon = !dueSoon; }),
+      { name: "Clear filters", run: () => $("filter-clear").click() },
+      ...palette.project, ...palette.task(taskId)] : []),
+  ];
+}
+function openPalette() {
+  if (document.querySelector("dialog[open]")) return;
+  const taskId = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask;
+  const commands = paletteCommands(taskId);
+  let query = "", at = 0, found: { projects: Project[]; tasks: Task[]; modules: (Module & { project_id: string })[] } = { projects: [], tasks: [], modules: [] }, all: Project[] = [], searchVersion = 0;
+  type Row = { i: number; group: string; label: string; keys?: string; run: () => unknown };
+  const rows = (): Row[] => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const named = (id: string) => all.find((project) => project.id === id);
+    return [
+      ...commands.filter((command) => words.every((word) => command.name.toLowerCase().includes(word))).map((command) => ({ group: "Commands", label: command.name, keys: command.keys, run: command.run })),
+      ...found.projects.map((project) => ({ group: "Projects", label: project.name, run: () => openFound(project.id) })),
+      ...found.modules.map((module) => ({ group: "Modules", label: `${module.name}${named(module.project_id) ? ` (${named(module.project_id)!.name})` : ""}`, run: () => openFound(module.project_id, "", module.id) })),
+      ...found.tasks.map((task) => ({ group: "Tasks", label: `${named(task.project_id)?.key}-${task.number} ${task.title}`, run: () => openFound(task.project_id, task.id) })),
+    ].map((row, i) => ({ ...row, i }));
+  };
+  const choose = (row: Row) => { paletteDialog.close(); void Promise.resolve(row.run()).then(() => focusIfLost(() => $("project-title"))); };
+  const draw = () => {
+    const list = rows();
+    at = Math.min(at, Math.max(list.length - 1, 0));
+    render(html`<h2 id="palette-heading" class="sr-only">Command palette</h2>
+      <input id="palette-input" type="text" role="combobox" aria-label="Run a command or search" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" placeholder="Type a command, or search"
+        aria-activedescendant=${ifDefined(list.length ? `palette-opt-${at}` : undefined)}
+        @input=${(event: Event) => { query = (event.target as HTMLInputElement).value; at = 0; void find(); draw(); }}
+        @keydown=${(event: KeyboardEvent) => {
+          const move = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : -1;
+          if (move >= 0 || event.key === "ArrowUp") { event.preventDefault(); at = Math.max(0, Math.min(move, list.length - 1)); draw(); }
+          else if (event.key === "Enter" && list[at]) { event.preventDefault(); choose(list[at]); }
+        }}>
+      <div id="palette-list" role="listbox" aria-label="Results">${["Commands", "Projects", "Modules", "Tasks"].map((group) => list.some((row) => row.group === group) ? html`<div role="group" aria-label=${group}>
+        <div class="palette-group" aria-hidden="true">${group}</div>${list.filter((row) => row.group === group).map((row) => html`<div role="option" id=${`palette-opt-${row.i}`} class="palette-option" aria-selected=${String(row.i === at)} @click=${() => choose(row)}>${row.label}${row.keys ? html`<kbd>${row.keys}</kbd>` : null}</div>`)}</div>` : null)}</div>
+      <p id="palette-status" role="status" class="sr-only">${list.length} ${list.length === 1 ? "result" : "results"}</p>`, paletteDialog);
+    document.getElementById(`palette-opt-${at}`)?.scrollIntoView({ block: "nearest" });
+  };
+  async function find() {
+    const version = ++searchVersion, text = query.trim();
+    if (!text) { found = { projects: [], tasks: [], modules: [] }; return; }
+    try {
+      const [result, projects] = await Promise.all([call("search", { query: text }), call("projects")]);
+      if (version !== searchVersion) return;
+      found = result; all = projects; found.tasks = found.tasks.slice(0, 20); draw();
+    } catch { /* the commands still work */ }
+  }
+  paletteDialog.onclose = () => render(null, paletteDialog);
+  void call("projects").then((projects: Project[]) => { all = projects; });
+  draw();
+  paletteDialog.showModal();
+  $("palette-input").focus();
+}
 
 navigator.storage?.persist?.();
 if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});

@@ -253,6 +253,14 @@ dialog.sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 3
 dialog.sheet::backdrop { background: rgba(20, 16, 40, 0.35); }
 dialog.sheet[open] { display: flex; flex-direction: column; gap: 12px; }
 dialog.sheet h2 { font-size: 18px; }
+#palette-dialog { width: min(640px, calc(100vw - 32px)); }
+#palette-input { width: 100%; box-sizing: border-box; }
+#palette-list { max-height: min(50vh, 420px); overflow-y: auto; }
+.palette-group { padding: 8px 8px 2px; font-size: 12px; color: var(--muted); }
+.palette-option { display: flex; justify-content: space-between; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.palette-option[aria-selected="true"] { background: var(--active-tint); outline: 2px solid var(--project); outline-offset: -2px; }
+.palette-option kbd { font-family: inherit; font-size: 12px; color: var(--muted); white-space: nowrap; }
+@media (forced-colors: active) { .palette-option[aria-selected="true"] { outline-color: Highlight; } }
 dialog.sheet [role="alert"]:empty, dialog.sheet [role="status"]:empty { display: none; }
 dialog.sheet .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #lane-form { display: flex; flex-wrap: wrap; gap: 8px; }
