@@ -1374,6 +1374,37 @@ try {
     await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
   }
 
+  // Done lane states and the board's lane menu.
+  await w.setViewportSize({ width: 1280, height: 800 });
+  await w.getByRole("button", { name: "Kanban", exact: true }).click();
+  const heads = () => w.locator("#board section h2").allTextContents().then((all) => all.map((text) => text.trim()));
+  await w.getByRole("button", { name: "Lane actions for To Do" }).click();
+  assert(await w.getByRole("menuitem", { name: "Add lane…" }).count() === 1, "The board's lane menu should offer Add lane…");
+  await w.getByRole("menuitem", { name: "Move right" }).click();
+  await w.waitForFunction(() => { const names = [...document.querySelectorAll("#board section h2")].map((h) => h.textContent.trim()); return names.findIndex((n) => n.startsWith("In Progress")) < names.findIndex((n) => n.startsWith("To Do")); });
+  await w.getByRole("button", { name: "Lane actions for To Do" }).click();
+  await w.getByRole("menuitem", { name: "Move left" }).click();
+  await w.waitForFunction(() => { const names = [...document.querySelectorAll("#board section h2")].map((h) => h.textContent.trim()); return names.findIndex((n) => n.startsWith("To Do")) < names.findIndex((n) => n.startsWith("In Progress")); });
+  await w.locator("#board button[data-task-id]").first().focus();
+  await w.keyboard.press("Control+Enter"); // one done task, so the rail has a count
+  await w.locator('#board section[data-lane-id] h2', { hasText: /^Done\s*1/ }).waitFor();
+  const doneMenu = async (name) => { await w.getByRole("button", { name: /^Display/ }).click(); await w.getByRole("menuitemradio", { name, exact: true }).click(); await w.keyboard.press("Escape"); };
+  await doneMenu("Collapsed");
+  const rail = w.getByRole("button", { name: "Done, 1 task" });
+  await rail.waitFor();
+  assert(await rail.getAttribute("aria-expanded") === "false", "The collapsed Done rail should report that it is collapsed");
+  await wreload();
+  await w.getByRole("button", { name: "Done, 1 task" }).waitFor(); // kept per project across a reload
+  await w.getByRole("button", { name: "Done, 1 task" }).click();
+  await w.locator('#board section[data-lane-id] h2', { hasText: /^Done\s*1/ }).waitFor();
+  assert(await w.evaluate(() => document.activeElement?.tagName === "H2"), "Opening the rail should leave focus on the lane's heading");
+  await doneMenu("Hidden");
+  await w.locator("#board section h2", { hasText: /^Done/ }).waitFor({ state: "detached" });
+  await w.keyboard.press("Control+k"); await w.getByRole("combobox").fill("done lane");
+  assert(await w.getByRole("option", { name: /Collapse done lane/ }).count() === 1, "The palette should offer the Done lane command");
+  await w.keyboard.press("Escape");
+  await doneMenu("Expanded");
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);

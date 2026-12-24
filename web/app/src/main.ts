@@ -64,6 +64,15 @@ applyTheme();
 let layouts: Record<string, string> = {};
 try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : settings.layout;
+// Done lane per project: Expanded, Collapsed (a narrow rail you can open or drop onto) or Hidden, as the desktop's.
+let doneStates: Record<string, string> = {};
+try { doneStates = JSON.parse(ui("donestates") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+const doneStateOf = (id: string) => pick(doneStates[id], ["expanded", "collapsed", "hidden"] as const, "expanded");
+const setDoneState = (value: "expanded" | "collapsed" | "hidden") => {
+  if (!projectId) return;
+  doneStates[projectId] = value; setUi("donestates", JSON.stringify(doneStates));
+  $("board-status").textContent = `Done lane ${value}.`;
+};
 let tabs: Record<string, string> = {};
 try { tabs = JSON.parse(ui("tabs") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 // "tasks" is the Board tab (its stored name); a project with nothing remembered opens on Board, as on the desktop.
@@ -574,6 +583,7 @@ async function refresh() {
   function listKey(event: KeyboardEvent): boolean {
     if (editing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
     const from = event.currentTarget as HTMLElement, onHeader = from.matches("h2");
+    if (onHeader && from.hasAttribute("data-collapsed") && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setDoneState("expanded"); void refresh(); return true; } // the collapsed Done group has no rows to enter
     const items = Array.from($("tasks").querySelectorAll<HTMLElement>("h2, button[data-task-id]"));
     const headers: HTMLElement[] = items.filter((item) => item.matches("h2"));
     const own: HTMLElement = from.closest("[data-lane-id]")!.querySelector("h2")!;
@@ -931,6 +941,7 @@ async function refresh() {
     if (wasOpen) return;
     const at = boardLanes.indexOf(lane), board = at >= 0;
     render(html`${menuItem("Rename…", () => manage("lane", lane, false))}
+      ${document.querySelector("dialog[open]") ? null : menuItem("Add lane…", () => openSheet("lanes-dialog"))}
       ${at > 0 ? menuItem("Move left", () => moveLane(lane, at - 1)) : null}
       ${board && at < boardLanes.length - 1 ? menuItem("Move right", () => moveLane(lane, at + 1)) : null}
       ${board ? menuGroup("Status", laneStatuses.map(([value, text]) => menuItem(text, () => setLaneStatus(lane, value), lane.status === value))) : null}
@@ -954,15 +965,20 @@ async function refresh() {
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
   // List: rows under a focusable header per lane, as on the desktop; empty lanes are not drawn, the backlog follows the Display setting.
-  const listGroups = lanes.filter((lane) => display.backlog || lane.status !== "backlog").map((lane) => ({ lane, items: visibleTasks.filter((task) => task.lane_id === lane.id) })).filter((group) => group.items.length);
+  const doneState = doneStateOf(projectId);
+  const listGroups = lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")).map((lane) => ({ lane, items: visibleTasks.filter((task) => task.lane_id === lane.id) })).filter((group) => group.items.length);
   render(view === "list" ? repeat(listGroups, (group) => group.lane.id, ({ lane, items }) => html`<li data-lane-id=${lane.id}>
-    <h2 tabindex="-1" aria-label=${`${lane.name}, ${items.length} ${items.length === 1 ? "task" : "tasks"}`} @keydown=${listKey}>${lane.name}<span class="muted">${items.length}</span></h2>
-    <ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul></li>`) : [], $("tasks"));
+    <h2 tabindex="-1" aria-label=${`${lane.name}, ${items.length} ${items.length === 1 ? "task" : "tasks"}${lane.status === "done" && doneState === "collapsed" ? ", collapsed. Press Enter to expand" : ""}`} data-collapsed=${ifDefined(lane.status === "done" && doneState === "collapsed" ? "" : undefined)} @keydown=${listKey}>${lane.name}<span class="muted">${items.length}</span></h2>
+    ${lane.status === "done" && doneState === "collapsed" ? null : html`<ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
-  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id}
+  const rail = (lane: Lane) => lane.status === "done" && doneState === "collapsed";
+  render(view === "board" ? repeat(lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id} class=${rail(lane) ? "rail" : ""}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2><ul>
-    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${visibleTasks.filter((task) => task.lane_id === lane.id).length} ${visibleTasks.filter((task) => task.lane_id === lane.id).length === 1 ? "task" : "tasks"}</button>` : html`<div class="lane-head"><h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2>
+    <button type="button" class="lane-menu" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
+      @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
+      @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></div><ul>
+    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
@@ -1545,6 +1561,7 @@ const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "
 const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column"]];
 const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
 const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
+  ${menuGroup("Done lane", ([["expanded", "Expanded"], ["collapsed", "Collapsed"], ["hidden", "Hidden"]] as const).map(([value, text]) => checkItem(text, doneStateOf(projectId) === value, () => setDoneState(value), true)))}
   ${menuGroup("Done lane shows", ([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => checkItem(text, doneWindow === value, () => { doneWindow = value; saveDisplay(); }, true)))}`;
 function closeMenu(restoreFocus = false) {
   if (taskMenu.hidden) return;
@@ -2004,6 +2021,7 @@ function paletteCommands(taskId: string): Command[] {
       { name: "Show as Kanban", run: () => setView("board") }, { name: "Show as List", run: () => setView("list") },
       toggle("Hide done", hideDone, () => { hideDone = !hideDone; }), toggle("Due within a week", dueSoon, () => { dueSoon = !dueSoon; }),
       { name: "Clear filters", run: () => $("filter-clear").click() },
+      { name: doneStateOf(projectId) === "collapsed" ? "Expand done lane" : "Collapse done lane", run: () => { setDoneState(doneStateOf(projectId) === "collapsed" ? "expanded" : "collapsed"); void refresh(); } },
       ...palette.project, ...palette.task(taskId)] : []),
   ];
 }
