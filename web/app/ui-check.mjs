@@ -1421,13 +1421,13 @@ try {
   // Theme: two colours, full intensity and some grain tint the sidebar; Reset puts the project colour back.
   await sw.locator("#project-menu").click();
   await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
-  const theme = sw.getByRole("dialog", { name: "Theme for Rows" });
-  await theme.getByRole("button", { name: "Add colour" }).click();
-  await theme.getByRole("button", { name: "Add colour" }).click();
-  await theme.locator('input[type="color"]').nth(0).fill("#ff0000");
-  await theme.locator('input[type="color"]').nth(1).fill("#0000ff");
-  await theme.getByLabel("Intensity").fill("100"); await theme.getByLabel("Grain").fill("40");
-  await theme.getByRole("button", { name: "Save" }).click(); await theme.waitFor({ state: "hidden" });
+  const themeDialog = sw.getByRole("dialog", { name: "Theme for Rows" });
+  await themeDialog.getByRole("button", { name: "Add colour" }).click();
+  await themeDialog.getByRole("button", { name: "Add colour" }).click();
+  await themeDialog.locator('input[type="color"]').nth(0).fill("#ff0000");
+  await themeDialog.locator('input[type="color"]').nth(1).fill("#0000ff");
+  await themeDialog.getByLabel("Intensity").fill("100"); await themeDialog.getByLabel("Grain").fill("40");
+  await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
   assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && await appStyle("--project") === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
   await swReload();
   assert((await appStyle("--tint")).includes("linear-gradient"), "The theme should survive a reload");
@@ -1435,7 +1435,7 @@ try {
   const backs = await sw.evaluate(() => ["#ff0000", "#0000ff"].map((c) => { const probe = document.createElement("i"); probe.style.color = `color-mix(in srgb, ${c} 30%, var(--shell))`; document.body.append(probe); const v = getComputedStyle(probe).color; probe.remove(); return v; }));
   for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
   await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
-  await theme.getByRole("button", { name: "Reset" }).click(); await theme.getByRole("button", { name: "Save" }).click(); await theme.waitFor({ state: "hidden" });
+  await themeDialog.getByRole("button", { name: "Reset" }).click(); await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
   assert(await appStyle("--tint") === "" && await appStyle("--grain") === "", "Reset should put the project colour back");
   // Swimlanes by priority: rows for every priority, arrow keys between rows, and a drop that reassigns the priority.
   await sw.getByRole("button", { name: /Beta/ }).click();
