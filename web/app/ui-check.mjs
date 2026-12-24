@@ -8,9 +8,10 @@ import { chromium, firefox } from "playwright";
 const dir = await mkdtemp(join(tmpdir(), "openboard-web-ui-"));
 const port = 18789;
 const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../full/target/debug/openboard${process.platform === "win32" ? ".exe" : ""}`);
-const server = spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: "a sufficiently long setup secret" }, stdio: ["ignore", "ignore", "pipe"] });
+const external = process.env.OPENBOARD_TEST_ORIGIN; // a web server somewhere else (the Apache VM): nothing is started here
+const server = external ? undefined : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", resolve("dist")], { env: { ...process.env, OPENBOARD_SETUP_SECRET: "a sufficiently long setup secret" }, stdio: ["ignore", "ignore", "pipe"] });
 let errors = "";
-server.stderr.on("data", (data) => { errors += data; });
+server?.stderr.on("data", (data) => { errors += data; });
 const addTask = async (p, title) => { // New task dialog; Enter in its title creates the task
   await p.getByRole("button", { name: "New task", exact: true }).click();
   const dialog = p.getByRole("dialog", { name: /New task in/ });
@@ -26,15 +27,15 @@ const watchCsp = (context) => context.on("page", (page) => page.on("console", (m
 }));
 let browser;
 try {
-  const origin = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) { try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const origin = external ?? `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100 && !external; i++) { try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   browser = target === "firefox" ? await firefox.launch({ headless: true }) : await chromium.launch({ channel: target, headless: true });
   const newContext = browser.newContext.bind(browser); // these checks test local features: skip the sign-in card
-  browser.newContext = async (options) => { const context = await newContext(options); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); watchCsp(context); return context; };
+  browser.newContext = async (options) => { const context = await newContext({ ignoreHTTPSErrors: !!external, ...options }); await context.addInitScript(() => { try { localStorage.setItem("openboard.gate", "off"); } catch {} }); watchCsp(context); return context; };
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (e) => { throw e; });
-  await page.goto(origin);
+  await page.goto(origin); await page.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   for (const name of ["One", "Two"]) {
     await page.getByRole("button", { name: "New project…" }).click();
     await page.getByLabel("Project name").fill(name);
@@ -165,7 +166,7 @@ try {
   // Item 4: card actions menu and the New task / Add link shortcuts, in a fresh store.
   const m = await (await browser.newContext()).newPage();
   m.on("pageerror", (e) => { throw e; });
-  await m.goto(origin);
+  await m.goto(origin); await m.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await m.getByRole("button", { name: "New project…" }).click();
   await m.getByLabel("Project name").fill("Menu");
   await m.getByRole("button", { name: "Create project" }).click();
@@ -321,7 +322,7 @@ try {
   // Item 5: Home, project tabs, at the smallest window and on a phone, in a fresh store.
   const h = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   h.on("pageerror", (e) => { throw e; });
-  await h.goto(origin);
+  await h.goto(origin); await h.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await h.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/, level: 1 }).waitFor();
   await h.getByRole("heading", { name: "No projects yet", level: 2 }).waitFor();
   assert(/New project in the sidebar.*Settings › Data/.test(await h.locator("#home-empty").textContent()) && await h.locator("#home .stats").count() === 0, "Empty Home should point to New project and Settings › Data");
@@ -498,7 +499,7 @@ try {
   // Web addresses: #/p/KEY/view, #/t/KEY-N, #/ for Home; reload, Back and typed addresses open them.
   const a = await (await browser.newContext()).newPage();
   a.on("pageerror", (e) => { throw e; });
-  await a.goto(origin);
+  await a.goto(origin); await a.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   for (const name of ["One", "Two"]) {
     await a.getByRole("button", { name: "New project…" }).click();
     await a.getByLabel("Project name").fill(name);
@@ -534,7 +535,7 @@ try {
   // Overview tab (desktop OverviewPage): numbers on a small seeded project, and label/module rows open the filtered Board.
   const o = await (await browser.newContext({ viewport: { width: 800, height: 600 } })).newPage();
   o.on("pageerror", (e) => { throw e; });
-  await o.goto(origin);
+  await o.goto(origin); await o.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await o.getByRole("button", { name: "New project…" }).click();
   await o.getByLabel("Project name").fill("Ov");
   await o.getByRole("button", { name: "Create project" }).click();
@@ -625,7 +626,7 @@ try {
   const n = await (await browser.newContext()).newPage();
   n.on("pageerror", (e) => { throw e; });
   await n.setViewportSize({ width: 800, height: 600 });
-  await n.goto(origin);
+  await n.goto(origin); await n.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   const opener = n.getByRole("button", { name: "New project…" });
   const pd = n.getByRole("dialog", { name: "New project" });
   await opener.click();
@@ -668,7 +669,7 @@ try {
   // Focus after commands (windows/FOCUS.md), Kanban in a fresh store; and the card menu closing when the page scrolls.
   const f = await (await browser.newContext()).newPage();
   f.on("pageerror", (e) => { throw e; });
-  await f.goto(origin);
+  await f.goto(origin); await f.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await f.getByRole("button", { name: "New project…" }).click();
   await f.getByLabel("Project name").fill("Focus");
   await f.getByRole("button", { name: "Create project" }).click();
@@ -779,7 +780,7 @@ try {
   // Done lane shows: the page's clock runs ahead of the (worker-side) completion time.
   const dw = await (await browser.newContext()).newPage();
   dw.on("pageerror", (e) => { throw e; });
-  await dw.goto(origin);
+  await dw.goto(origin); await dw.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await dw.getByRole("button", { name: "New project…" }).click();
   await dw.getByLabel("Project name").fill("Window");
   await dw.getByRole("button", { name: "Create project" }).click();
@@ -809,7 +810,7 @@ try {
   // Grouped List: a focusable header per lane (empty lanes hidden), roving keys across headers and rows.
   const gl = await (await browser.newContext()).newPage();
   gl.on("pageerror", (e) => { throw e; });
-  await gl.goto(origin);
+  await gl.goto(origin); await gl.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await gl.getByRole("button", { name: "New project…" }).click();
   await gl.getByLabel("Project name").fill("Grouped");
   await gl.getByRole("button", { name: "Create project" }).click();
@@ -861,7 +862,7 @@ try {
   const rn = await (await browser.newContext()).newPage();
   rn.on("pageerror", (e) => { throw e; });
   rn.on("dialog", (d) => { throw new Error(`A native ${d.type()} dialog opened: ${d.message()}`); });
-  await rn.goto(origin);
+  await rn.goto(origin); await rn.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await rn.getByRole("button", { name: "New project…" }).click();
   await rn.getByLabel("Project name").fill("Renames");
   await rn.getByRole("button", { name: "Create project" }).click();
@@ -932,7 +933,7 @@ try {
   // Task panel pickers: Lane, Priority, Type, Due (field and presets), Labels (menu button) and Module save on change and keep focus.
   const pk = await (await browser.newContext()).newPage();
   pk.on("pageerror", (e) => { throw e; });
-  await pk.goto(origin);
+  await pk.goto(origin); await pk.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await pk.getByRole("button", { name: "New project…" }).click();
   await pk.getByLabel("Project name").fill("Pickers");
   await pk.getByRole("button", { name: "Create project" }).click();
@@ -1017,7 +1018,7 @@ try {
   // Sidebar: a "..." menu per project row, empty groups hidden, a sync status line, Settings with General, Sync and Data; details drawer at 800 px.
   const sb = await (await browser.newContext({ viewport: { width: 800, height: 600 }, acceptDownloads: true })).newPage();
   sb.on("pageerror", (e) => { throw e; });
-  await sb.goto(origin);
+  await sb.goto(origin); await sb.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   for (const name of ["Side one", "Side two"]) {
     await sb.getByRole("button", { name: "New project…" }).click();
     await sb.getByLabel("Project name").fill(name);
@@ -1093,7 +1094,7 @@ try {
   // Accessibility: skip link, landmarks, page titles, and where focus lands when something opens or closes.
   const x = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   x.on("pageerror", (e) => { throw e; });
-  await x.goto(origin);
+  await x.goto(origin); await x.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
   await x.getByRole("button", { name: "New project…" }).click();
   assert(await x.evaluate(() => document.activeElement?.getAttribute("name") === "name"), "New project should focus Project name");
   await x.keyboard.press("Escape");
@@ -1249,7 +1250,7 @@ try {
     const shots = process.env.OPENBOARD_HC_SHOTS;
     const hc = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, forcedColors: "active" })).newPage();
     hc.on("pageerror", (e) => { throw e; });
-    await hc.goto(origin);
+    await hc.goto(origin); await hc.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
     await hc.getByRole("button", { name: "New project…" }).click();
     await hc.getByLabel("Project name").fill("Contrast");
     await hc.getByRole("button", { name: "Create project" }).click();
@@ -1281,12 +1282,137 @@ try {
     }
   }
 
+  // Web parity A: the backup reminder, Restore this value, Outside links and the command palette.
+  const w = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, permissions: target === "firefox" ? [] : ["clipboard-read", "clipboard-write"] })).newPage();
+  w.on("pageerror", (e) => console.error("pageerror on the palette page:", e));
+  await w.goto(origin); await w.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 }); // the buttons work once the wasm core is up
+  await w.getByRole("button", { name: "New project…" }).click();
+  await w.getByLabel("Project name").fill("Parity");
+  await w.getByRole("button", { name: "Create project" }).click();
+  await w.getByRole("button", { name: "Parity", exact: true }).waitFor();
+  await addTask(w, "Restore me");
+  const wreload = async () => { await w.reload(); await w.locator("#status").getByText(/projects?, \d+ tasks?|^Back up your data/).waitFor({ timeout: 20000 }); };
+  // Backup reminder: a week after the first visit with tasks, or after the last download or snooze; never when signed in to sync.
+  const old = String(Date.now() - 8 * 24 * 3600 * 1000);
+  await w.evaluate(() => localStorage.removeItem("openboard.ui.backupSnooze")); await wreload();
+  assert(await w.locator("#backup-notice").isHidden(), "The reminder should wait a week from the first visit with tasks");
+  await w.evaluate((at) => localStorage.setItem("openboard.ui.backupSnooze", at), old); await wreload();
+  await w.getByRole("region", { name: "Back up your data" }).waitFor();
+  assert((await w.locator("#status").textContent()).startsWith("Back up your data"), "The reminder should be announced through the status line");
+  await w.getByRole("button", { name: "Not now" }).click();
+  assert(await w.locator("#backup-notice").isHidden(), "Not now should hide the reminder"); await wreload();
+  assert(await w.locator("#backup-notice").isHidden(), "Not now should snooze the reminder across a reload");
+  await w.evaluate((at) => localStorage.setItem("openboard.ui.backupSnooze", at), old); await wreload();
+  const [backup] = await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Download backup" }).click()]);
+  assert(/^openboard-.*\.json$/.test(backup.suggestedFilename()), "Download backup should save a file");
+  assert(await w.locator("#backup-notice").isHidden(), "Downloading should hide the reminder");
+  await w.getByRole("button", { name: "Settings" }).click();
+  await w.getByRole("tab", { name: "Data" }).click();
+  assert(/Last backup downloaded/.test(await w.locator("#last-backup").textContent()), "Settings > Data should show the last backup");
+  await w.keyboard.press("Escape");
+  // Restore this value: change the priority, then put it back from History.
+  await w.getByRole("button", { name: /Restore me/ }).click();
+  const panel = w.locator("#task-detail");
+  await panel.locator("#pick-priority").selectOption("high");
+  await panel.locator("#task-history summary").waitFor();
+  await panel.getByText("Priority set to High.").waitFor();
+  await panel.locator("#pick-priority").selectOption("low");
+  await panel.getByText("Priority set to Low.").waitFor();
+  assert(await panel.getByRole("button", { name: /^Restore this value: created/ }).count() === 0, "The created entry has nothing to restore");
+  await panel.getByRole("button", { name: /^Restore this value: priority/i }).last().click(); // the oldest entry set High
+  await panel.getByText("Restored priority.").waitFor();
+  assert(await panel.locator("#pick-priority").inputValue() === "high", "Restore this value should put that entry's value back");
+  // Outside links: add two through an import (the file shape a synced or exported store has); only the https one is a link.
+  await closePanel(w);
+  const outsideTask = await w.locator("button[data-task-id]").first().getAttribute("data-task-id");
+  await w.getByRole("button", { name: "Settings" }).click(); await w.getByRole("tab", { name: "Data" }).click();
+  await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Export JSON" }).click()]);
+  const file = JSON.parse(await w.locator("#export-out").inputValue());
+  file.outside_links = [{ id: "ol-1", task_id: outsideTask, connector: "github", outside_id: "owner/repo#24", url: "https://example.com/pull/24", agreed: "{}", created_at: 1 },
+    { id: "ol-2", task_id: outsideTask, connector: "jira", outside_id: "owner/repo#25", url: "javascript:alert(1)", agreed: "{}", created_at: 1 }];
+  await w.locator("#import-file").setInputFiles({ name: "outside.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  await w.locator("#transfer-status, #transfer-error").getByText(/./).first().waitFor();
+  assert(/Imported/.test(await w.locator("#transfer-status").textContent()), `Import failed: ${await w.locator("#transfer-error").textContent()}`);
+  await w.keyboard.press("Escape");
+  await w.getByRole("button", { name: /Restore me/ }).click();
+  const links = w.locator("#task-detail").getByRole("list", { name: "Outside links" });
+  await links.waitFor();
+  assert(await links.getByRole("link").count() === 1 && await links.getByRole("link").getAttribute("href") === "https://example.com/pull/24", "Only the https outside link should be a link");
+  assert(await links.getByRole("link").getAttribute("rel") === "noopener noreferrer", "An outside link should not leak the opener");
+  assert((await links.textContent()).includes("owner/repo#25") && await links.locator("a", { hasText: "#25" }).count() === 0, "A javascript: address should stay plain text");
+  if (target !== "firefox") {
+    await links.getByRole("button", { name: "Copy ID owner/repo#24" }).click();
+    assert(await w.evaluate(() => navigator.clipboard.readText()) === "owner/repo#24", "Copy ID should copy the outside id");
+  }
+  await closePanel(w);
+  // Command palette: Ctrl+K opens it with focus in the box; a command runs on Enter; search results are listed; Esc puts focus back.
+  await w.getByRole("button", { name: "Kanban", exact: true }).click();
+  await w.locator("button[data-task-id]").first().focus();
+  await w.keyboard.press("Control+k");
+  const palette = w.getByRole("dialog", { name: "Command palette" });
+  const openPalette = async () => { await w.keyboard.press("Control+k"); await palette.waitFor({ timeout: 8000 }).catch(async () => { throw new Error(`Ctrl+K did not open the palette; open dialogs: ${await w.evaluate(() => [...document.querySelectorAll("dialog[open]")].map((d) => d.id).join(",") || "none")}; focus: ${await w.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`); }); };
+  await palette.waitFor();
+  assert(await w.evaluate(() => document.activeElement?.id) === "palette-input", "Ctrl+K should focus the palette's box");
+  assert(await palette.getByRole("option", { name: /^Mark done/ }).count() === 1, "Commands for the focused task should be listed");
+  await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
+  assert(await w.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), "Esc should return focus to the card");
+  await openPalette();
+  await palette.getByRole("combobox").fill("show as list");
+  await palette.getByRole("option", { name: /Show as List/ }).waitFor();
+  await w.keyboard.press("Enter"); await palette.waitFor({ state: "hidden" });
+  await w.locator("#tasks:not([hidden])").waitFor({ state: "attached" });
+  await openPalette();
+  await palette.getByRole("combobox").fill("restore me");
+  await palette.getByRole("option", { name: /Restore me/ }).waitFor();
+  assert(await palette.getByRole("group", { name: "Tasks" }).count() === 1, "Search results should be grouped as Tasks");
+  await w.keyboard.press("ArrowDown"); await w.keyboard.press("ArrowUp");
+  await w.keyboard.press("Enter");
+  await w.locator("#task-detail").getByRole("heading", { name: "Restore me" }).waitFor();
+  await closePanel(w);
+  for (const size of [{ width: 800, height: 600 }, { width: 390, height: 800 }]) {
+    await w.setViewportSize(size); await w.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); await openPalette();
+    assert(await w.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `The palette should not scroll sideways at ${size.width} wide`);
+    const box = await palette.boundingBox(); assert(box.x >= 0 && box.x + box.width <= size.width, `The palette should fit ${size.width} wide`);
+    await w.keyboard.press("Escape"); await palette.waitFor({ state: "hidden" });
+  }
+
+  // Done lane states and the board's lane menu.
+  await w.setViewportSize({ width: 1280, height: 800 });
+  await w.getByRole("button", { name: "Kanban", exact: true }).click();
+  const heads = () => w.locator("#board section h2").allTextContents().then((all) => all.map((text) => text.trim()));
+  await w.getByRole("button", { name: "Lane actions for To Do" }).click();
+  assert(await w.getByRole("menuitem", { name: "Add lane…" }).count() === 1, "The board's lane menu should offer Add lane…");
+  await w.getByRole("menuitem", { name: "Move right" }).click();
+  await w.waitForFunction(() => { const names = [...document.querySelectorAll("#board section h2")].map((h) => h.textContent.trim()); return names.findIndex((n) => n.startsWith("In Progress")) < names.findIndex((n) => n.startsWith("To Do")); });
+  await w.getByRole("button", { name: "Lane actions for To Do" }).click();
+  await w.getByRole("menuitem", { name: "Move left" }).click();
+  await w.waitForFunction(() => { const names = [...document.querySelectorAll("#board section h2")].map((h) => h.textContent.trim()); return names.findIndex((n) => n.startsWith("To Do")) < names.findIndex((n) => n.startsWith("In Progress")); });
+  await w.locator("#board button[data-task-id]").first().focus();
+  await w.keyboard.press("Control+Enter"); // one done task, so the rail has a count
+  await w.locator('#board section[data-lane-id] h2', { hasText: /^Done\s*1/ }).waitFor();
+  const doneMenu = async (name) => { await w.getByRole("button", { name: /^Display/ }).click(); await w.getByRole("menuitemradio", { name, exact: true }).click(); await w.keyboard.press("Escape"); };
+  await doneMenu("Collapsed");
+  const rail = w.getByRole("button", { name: "Done, 1 task" });
+  await rail.waitFor();
+  assert(await rail.getAttribute("aria-expanded") === "false", "The collapsed Done rail should report that it is collapsed");
+  await wreload();
+  await w.getByRole("button", { name: "Done, 1 task" }).waitFor(); // kept per project across a reload
+  await w.getByRole("button", { name: "Done, 1 task" }).click();
+  await w.locator('#board section[data-lane-id] h2', { hasText: /^Done\s*1/ }).waitFor();
+  assert(await w.evaluate(() => document.activeElement?.tagName === "H2"), "Opening the rail should leave focus on the lane's heading");
+  await doneMenu("Hidden");
+  await w.locator("#board section h2", { hasText: /^Done/ }).waitFor({ state: "detached" });
+  await openPalette(); await w.getByRole("combobox").fill("done lane");
+  assert(await w.getByRole("option", { name: /Collapse done lane/ }).count() === 1, "The palette should offer the Done lane command");
+  await w.keyboard.press("Escape");
+  await doneMenu("Expanded");
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);
   process.exitCode = 1;
 } finally {
   await browser?.close();
-  if (server.exitCode === null) { const stopped = new Promise((r) => server.once("exit", r)); server.kill(); await stopped; }
+  if (server && server.exitCode === null) { const stopped = new Promise((r) => server.once("exit", r)); server.kill(); await stopped; }
   await rm(dir, { recursive: true, force: true });
 }

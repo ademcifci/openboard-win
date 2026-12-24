@@ -64,6 +64,15 @@ applyTheme();
 let layouts: Record<string, string> = {};
 try { layouts = JSON.parse(ui("layouts") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 const layoutFor = (id: string): "list" | "board" => layouts[id] === "board" || layouts[id] === "list" ? layouts[id] as "list" | "board" : settings.layout;
+// Done lane per project: Expanded, Collapsed (a narrow rail you can open or drop onto) or Hidden, as the desktop's.
+let doneStates: Record<string, string> = {};
+try { doneStates = JSON.parse(ui("donestates") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+const doneStateOf = (id: string) => pick(doneStates[id], ["expanded", "collapsed", "hidden"] as const, "expanded");
+const setDoneState = (value: "expanded" | "collapsed" | "hidden") => {
+  if (!projectId) return;
+  doneStates[projectId] = value; setUi("donestates", JSON.stringify(doneStates));
+  $("board-status").textContent = `Done lane ${value}.`;
+};
 let tabs: Record<string, string> = {};
 try { tabs = JSON.parse(ui("tabs") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
 // "tasks" is the Board tab (its stored name); a project with nothing remembered opens on Board, as on the desktop.
@@ -127,14 +136,25 @@ type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
 type Pin = { id: string; kind: "task" | "cycle" | "module"; item_id: string };
+type OutsideLink = { id: string; connector: string; outside_id: string; url: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
-type TaskChange = { at: number; field: string; old_value: string; new_value: string };
+type TaskChange = { seq?: number; at: number; field: string; old_value: string; new_value: string };
 const propertyDrafts = new Map<string, string>();
 const propertyBaselines = new Map<string, string>();
 let searchVersion = 0;
 let refreshVersion = 0;
 let projectSelectionVersion = 0;
 
+// Opens a search result (from the sidebar search or the palette).
+async function openFound(project: string, task = "", module = "") {
+  if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
+  projectSelectionVersion++; projectId = project; selectedTask = task; if (task) askPanelFocus(); setHome(false);
+  $("task-detail").hidden = true;
+  $<HTMLInputElement>("search").value = "";
+  void search();
+  await refresh();
+  if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
+}
 async function search() {
   const version = ++searchVersion;
   const query = $<HTMLInputElement>("search").value.trim();
@@ -142,15 +162,7 @@ async function search() {
   try {
     const [found, projects]: [{ projects: Project[]; tasks: Task[]; modules: (Module & { project_id: string })[] }, Project[]] = await Promise.all([call("search", { query }), call("projects")]);
     if (version !== searchVersion) return;
-    const open = async (project: string, task = "", module = "") => {
-      if (editing) { $("search-status").textContent = "Save or cancel your edit first."; return; }
-      projectSelectionVersion++; projectId = project; selectedTask = task; if (task) askPanelFocus(); setHome(false);
-      $("task-detail").hidden = true;
-      $<HTMLInputElement>("search").value = "";
-      void search();
-      await refresh();
-      if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
-    };
+    const open = openFound;
     render([
       ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
       ...found.modules.map((module) => html`<li><button type="button" @click=${() => open(module.project_id, "", module.id)}>Module: ${module.name}${projects.find((p) => p.id === module.project_id) ? ` (${projects.find((p) => p.id === module.project_id)!.name})` : ""}</button></li>`),
@@ -168,7 +180,7 @@ $<HTMLInputElement>("search").onkeydown = (event) => {
 };
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault(); $<HTMLInputElement>("search").focus();
+    event.preventDefault(); openPalette();
   }
 });
 let syncToken = localStorage.getItem("openboard.sync.token") ?? "";
@@ -571,6 +583,7 @@ async function refresh() {
   function listKey(event: KeyboardEvent): boolean {
     if (editing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
     const from = event.currentTarget as HTMLElement, onHeader = from.matches("h2");
+    if (onHeader && from.hasAttribute("data-collapsed") && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setDoneState("expanded"); void refresh(); return true; } // the collapsed Done group has no rows to enter
     const items = Array.from($("tasks").querySelectorAll<HTMLElement>("h2, button[data-task-id]"));
     const headers: HTMLElement[] = items.filter((item) => item.matches("h2"));
     const own: HTMLElement = from.closest("[data-lane-id]")!.querySelector("h2")!;
@@ -928,6 +941,7 @@ async function refresh() {
     if (wasOpen) return;
     const at = boardLanes.indexOf(lane), board = at >= 0;
     render(html`${menuItem("Rename…", () => manage("lane", lane, false))}
+      ${document.querySelector("dialog[open]") ? null : menuItem("Add lane…", () => openSheet("lanes-dialog"))}
       ${at > 0 ? menuItem("Move left", () => moveLane(lane, at - 1)) : null}
       ${board && at < boardLanes.length - 1 ? menuItem("Move right", () => moveLane(lane, at + 1)) : null}
       ${board ? menuGroup("Status", laneStatuses.map(([value, text]) => menuItem(text, () => setLaneStatus(lane, value), lane.status === value))) : null}
@@ -951,15 +965,20 @@ async function refresh() {
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
   // List: rows under a focusable header per lane, as on the desktop; empty lanes are not drawn, the backlog follows the Display setting.
-  const listGroups = lanes.filter((lane) => display.backlog || lane.status !== "backlog").map((lane) => ({ lane, items: visibleTasks.filter((task) => task.lane_id === lane.id) })).filter((group) => group.items.length);
+  const doneState = doneStateOf(projectId);
+  const listGroups = lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")).map((lane) => ({ lane, items: visibleTasks.filter((task) => task.lane_id === lane.id) })).filter((group) => group.items.length);
   render(view === "list" ? repeat(listGroups, (group) => group.lane.id, ({ lane, items }) => html`<li data-lane-id=${lane.id}>
-    <h2 tabindex="-1" aria-label=${`${lane.name}, ${items.length} ${items.length === 1 ? "task" : "tasks"}`} @keydown=${listKey}>${lane.name}<span class="muted">${items.length}</span></h2>
-    <ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul></li>`) : [], $("tasks"));
+    <h2 tabindex="-1" aria-label=${`${lane.name}, ${items.length} ${items.length === 1 ? "task" : "tasks"}${lane.status === "done" && doneState === "collapsed" ? ", collapsed. Press Enter to expand" : ""}`} data-collapsed=${ifDefined(lane.status === "done" && doneState === "collapsed" ? "" : undefined)} @keydown=${listKey}>${lane.name}<span class="muted">${items.length}</span></h2>
+    ${lane.status === "done" && doneState === "collapsed" ? null : html`<ul>${repeat(items, (task) => task.id, (task) => html`<li class="task-row">${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</li>`) : [], $("tasks"));
   $("board").classList.toggle("compact", display.compact);
-  render(view === "board" ? repeat(lanes.filter((lane) => display.backlog || lane.status !== "backlog"), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id}
+  const rail = (lane: Lane) => lane.status === "done" && doneState === "collapsed";
+  render(view === "board" ? repeat(lanes.filter((lane) => (display.backlog || lane.status !== "backlog") && !(lane.status === "done" && doneState === "hidden")), (lane) => lane.id, (lane) => html`<section data-lane-id=${lane.id} class=${rail(lane) ? "rail" : ""}
     @dragover=${(event: DragEvent) => { if (draggedTask && tasks.some((task) => task.id === draggedTask?.id) && draggedTask.lane_id !== lane.id) event.preventDefault(); }}
-    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}><h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2><ul>
-    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul></section>`) : [], $("board"));
+    @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void moveTask(task, lane); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${visibleTasks.filter((task) => task.lane_id === lane.id).length} ${visibleTasks.filter((task) => task.lane_id === lane.id).length === 1 ? "task" : "tasks"}</button>` : html`<h2 tabindex="-1">${lane.name} <span class="muted" aria-hidden="true">${visibleTasks.filter((task) => task.lane_id === lane.id).length}</span></h2>
+    <button type="button" class="lane-menu board-lane-menu" tabindex="-1" aria-label=${`Lane actions for ${lane.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
+      @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
+      @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button><ul>
+    ${repeat(visibleTasks.filter((task) => task.lane_id === lane.id), (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`) : [], $("board"));
   if (activeTaskId && !activeTask?.isConnected && document.activeElement === document.body) {
     const container = $(view === "list" ? "tasks" : "board");
     container.querySelector<HTMLButtonElement>(`button[data-task-id="${CSS.escape(activeTaskId)}"]`)?.focus();
@@ -1013,8 +1032,8 @@ async function refresh() {
         (id) => { setTab("tasks"); moduleFilter = id; void refresh(); })}</section>
     </div>` : null, $("tab-overview"));
   const task = tasks.find((t) => t.id === selectedTask);
-  const [links, history]: [Link[], TaskChange[]] = task && !editing
-    ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id })]) : [[], []];
+  const [links, history, outside]: [Link[], TaskChange[], OutsideLink[]] = task && !editing
+    ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id }), call("outside_links", { id: task.id })]) : [[], [], []];
   if (version !== refreshVersion) return;
   // Adding takes the target's display id; removing takes the link's own id (it may point either way).
   const changeLink = async (args: { kind: string; target: string } | { link_id: string }) => {
@@ -1025,6 +1044,23 @@ async function refresh() {
       linkTarget = ""; linkError = "";
       await refresh(); void syncNow();
     } catch (error) { linkError = (error as Error).message; await refresh(); }
+  };
+  // A restore is a new edit that wins over other devices (the core's rule); the list redraws, so focus returns to its summary if it was lost.
+  const restoreChange = async (change: TaskChange) => {
+    if (!task || editing || change.seq === undefined) return;
+    try {
+      await call("restore_change", { change: `t${change.seq}` });
+      panelNote = { id: task.id, text: `Restored ${change.field}.`, error: "" };
+      await refresh(); void syncNow();
+    } catch (error) { panelNote = { id: task.id, text: "", error: `Could not restore: ${(error as Error).message}` }; await refresh(); }
+    focusIfLost(() => document.querySelector<HTMLElement>("#task-history summary"));
+  };
+  const copyOutside = async (link: OutsideLink) => {
+    if (!task) return;
+    let text = `Copied ${link.outside_id}.`;
+    try { await navigator.clipboard.writeText(link.outside_id); } catch { text = `Could not copy. The ID is ${link.outside_id}.`; }
+    panelNote = { id: task.id, text, error: "" };
+    document.querySelector(".autosave-status")!.textContent = text; // no redraw: it would drop focus from the button
   };
   const moveTaskEdge = async (edge: "top" | "bottom") => {
     if (!task || !current || editing) return;
@@ -1076,6 +1112,24 @@ async function refresh() {
       ${menuItem("Delete task…", async () => { await deleteTask(task); focusIfLost(boardFocus); })}`, taskMenu);
     placeMenu(button, `More actions for ${current?.key}-${task.number}`, false);
   };
+  // What the palette (Ctrl+K) can do with this project and this task, through the closures above.
+  const here = current;
+  palette.project = here ? [
+    { name: "Edit project…", run: () => editProject(here) }, { name: "Lanes…", run: () => openSheet("lanes-dialog") }, { name: "Archived tasks…", run: () => openSheet("archived-dialog") },
+    { name: "Export project", run: () => exportProject(here) }, { name: "Archive project", run: () => setProjectArchived(here, true) }] : [];
+  palette.task = (id) => {
+    const item = tasks.find((candidate) => candidate.id === id);
+    if (!item || !here) return [];
+    const at = lanes.findIndex((lane) => lane.id === item.lane_id);
+    return [
+      ...(isDone(item) ? [] : [{ name: "Mark done", keys: "Ctrl+Enter", run: () => markDone(item) }]),
+      { name: "Edit task", keys: "F2", run: () => renameTask(item, here) },
+      { name: pinned("task", item.id) ? "Unpin task" : "Pin task", run: () => togglePin("task", item.id) },
+      { name: "Add link…", keys: "Ctrl+Shift+L", run: () => addLinkTo(item.id) },
+      ...(lanes[at + 1] ? [{ name: "Move to next lane", keys: "Ctrl+]", run: () => moveTask(item, lanes[at + 1]) }] : []),
+      ...(lanes[at - 1] ? [{ name: "Move to previous lane", keys: "Ctrl+[", run: () => moveTask(item, lanes[at - 1]) }] : []),
+      { name: "Copy ID", run: () => copyId(item) }, { name: "Archive task", run: () => setArchive(item, false) }, { name: "Delete task…", keys: "Delete", run: () => deleteTask(item) }];
+  };
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<div class="detail-head">
       <p class="muted small">${current?.key}-${task.number} · ${capital(task.kind)}</p>
@@ -1104,13 +1158,16 @@ async function refresh() {
     <section class="detail-section"><div class="notes-head"><h3 id="notes-heading">Notes</h3>${notesEdit?.id === task.id ? null
       : html`<button type="button" id="edit-notes" class="small" @click=${() => { void startNotes(task, current!); }}>${task.notes ? "Edit notes" : "Add notes"}</button>`}</div>
       ${notesEdit?.id === task.id ? notesEditor(notesEdit) : notesView(task, current!)}</section>
-    <details id="task-links" class="detail-section" ?open=${links.length > 0}><summary>Links</summary>
+    <details id="task-links" class="detail-section" ?open=${links.length > 0 || outside.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
         const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : capital(link.kind);
         return html`<li><span class="row-name"><span class="muted small">${relation}</span> ${target} ${link.title}</span>
           <button type="button" class="small" aria-label=${`Remove link to ${target}`} @click=${() => changeLink({ link_id: link.id })}>Remove</button></li>`;
       })}</ul>` : html`<p class="muted small">No links.</p>`}
+      ${outside.length ? html`<h4 class="muted small">Outside</h4><ul class="plain rows" aria-label="Outside links">${outside.map((link) => html`<li><span class="row-name">${link.connector}: ${webUrl(link.url)
+          ? html`<a href=${webUrl(link.url)!} target="_blank" rel="noopener noreferrer">${link.outside_id}<span class="sr-only"> (opens in a new tab)</span></a>` : link.outside_id}</span>
+          <button type="button" class="small" aria-label=${`Copy ID ${link.outside_id}`} @click=${() => { void copyOutside(link); }}>Copy ID</button></li>`)}</ul>` : null}
       <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink({ kind: linkKind, target: linkTarget }); }}>
         <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
           <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
@@ -1122,7 +1179,8 @@ async function refresh() {
       ${history.length ? html`<ol class="history">${history.map((change) => {
         const when = new Date(change.at);
         return html`<li>${Number.isFinite(when.getTime()) ? html`<time class="muted small" datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : html`<span class="muted small">Unknown date</span>`}
-          <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div></li>`;
+          <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div>
+          ${change.seq && change.field !== "created" ? html`<button type="button" class="small" aria-label=${`Restore this value: ${change.field}, ${Number.isFinite(when.getTime()) ? when.toLocaleString() : "unknown date"}`} @click=${() => { void restoreChange(change); }}>Restore this value</button>` : null}</li>`;
       })}</ol>` : html`<p class="muted small">No history yet.</p>`}
     </details>
     <div class="detail-actions">
@@ -1503,6 +1561,7 @@ const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "
 const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column"]];
 const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
 const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
+  ${menuGroup("Done lane", ([["expanded", "Expanded"], ["collapsed", "Collapsed"], ["hidden", "Hidden"]] as const).map(([value, text]) => checkItem(text, doneStateOf(projectId) === value, () => setDoneState(value), true)))}
   ${menuGroup("Done lane shows", ([["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All completed"]] as const).map(([value, text]) => checkItem(text, doneWindow === value, () => { doneWindow = value; saveDisplay(); }, true)))}`;
 function closeMenu(restoreFocus = false) {
   if (taskMenu.hidden) return;
@@ -1746,6 +1805,10 @@ function ask(options: { heading: string; label: string; submit: string; value?: 
   if (field() instanceof HTMLInputElement) (field() as HTMLInputElement).select();
 }
 // After a command removed the element that had focus, put it somewhere sensible instead of on the page.
+// Only http(s) addresses become links; javascript:, file: and the rest stay plain text (outside links come from connectors and imports).
+function webUrl(value: string): string | null {
+  try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.href : null; } catch { return null; }
+}
 function focusIfLost(fallback: () => HTMLElement | null) {
   const now = document.activeElement;
   if (!now || now === document.body || !now.isConnected) fallback()?.focus();
@@ -1820,7 +1883,7 @@ const download = (name: string, json: string) => {
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
 // Only what the web handles (see the keydown handlers above); the settings dialog lists these.
-const shortcuts: [string, string][] = [["Ctrl+K", "Search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
+const shortcuts: [string, string][] = [["Ctrl+K", "Commands and search"], ["Alt+N", "New task"], ["Ctrl+Alt+O", "New project"], ["Ctrl+Shift+L", "Add a link to the task"], ["Ctrl+\\", "Hide or show the sidebar"],
   ["Ctrl+,", "Settings"], ["F1", "Keyboard shortcuts"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
   ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
 const shortcutList = html`<dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl>`;
@@ -1893,11 +1956,40 @@ $("sync-line").onclick = () => openSettings("sync");
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === ",") { event.preventDefault(); openSettings(); }
 });
-$("export").onclick = async () => {
+const backupAge = 7 * 24 * 60 * 60 * 1000;
+async function exportAll() {
   const json: string = await call("export_json");
   $<HTMLTextAreaElement>("export-out").value = json;
   download(`openboard-${isoDay(0)}.json`, json);
-};
+  setUi("lastBackup", String(Date.now()));
+  $("backup-notice").hidden = true;
+  void showLastBackup();
+}
+async function showLastBackup() {
+  const at = Number(ui("lastBackup"));
+  const kept = await navigator.storage?.persisted?.().catch(() => false);
+  $("last-backup").textContent = `${at ? `Last backup downloaded ${new Date(at).toLocaleDateString()}.` : "No backup downloaded yet."} ${kept ? "This browser has agreed to keep the data." : "The browser may clear this data, so keep a backup."}`;
+}
+// Browser storage can be cleared, so a device that is not synced gets a reminder after a week without a download. The week starts at the first visit with tasks.
+async function backupNotice() {
+  const box = $("backup-notice");
+  box.hidden = true;
+  if (syncToken) return;
+  const since = Math.max(Number(ui("lastBackup")), Number(ui("backupSnooze")));
+  if (Date.now() - since < backupAge) return;
+  let count = 0;
+  for (const project of await call("projects") as Project[]) count += (await call("tasks", { project_id: project.id }) as Task[]).length;
+  if (!count) return;
+  if (!since) { setUi("backupSnooze", String(Date.now())); return; }
+  render(html`<h2 id="backup-notice-heading">Back up your data</h2>
+    <p>This browser holds the only copy of your tasks and may clear it. Download a backup file and keep it somewhere safe.</p>
+    <div class="detail-actions"><button type="button" class="primary" @click=${() => { void exportAll(); }}>Download backup</button>
+      <button type="button" @click=${() => { setUi("backupSnooze", String(Date.now())); box.hidden = true; focusIfLost(() => $("project-title")); }}>Not now</button></div>`, box);
+  box.hidden = false;
+  $("status").textContent = "Back up your data: this browser holds the only copy of your tasks.";
+}
+$("export").onclick = exportAll;
+void showLastBackup();
 $("import").onclick = () => $<HTMLInputElement>("import-file").click();
 $<HTMLInputElement>("import-file").onchange = async (event) => {
   const input = event.target as HTMLInputElement;
@@ -1912,9 +2004,80 @@ $<HTMLInputElement>("import-file").onchange = async (event) => {
   } catch (error) { $("transfer-error").textContent = `Could not import: ${(error as Error).message}`; }
 };
 
+// Command palette (Ctrl+K), as the desktop's: commands and search results in one list. refresh() fills `palette` with what applies to the open project and task.
+type Command = { name: string; keys?: string; run: () => unknown };
+const palette = { project: [] as Command[], task: (_id: string): Command[] => [] };
+const paletteDialog = $<HTMLDialogElement>("palette-dialog");
+function paletteCommands(taskId: string): Command[] {
+  const inProject = !!projectId && !home && !editing;
+  const toggle = (name: string, on: boolean, flip: () => void): Command => ({ name: `${name}${on ? " (on)" : ""}`, run: () => { flip(); void refresh(); } });
+  return [
+    ...(editing ? [] : [{ name: "Go to Home", run: () => $("home-button").click() }, { name: "New project…", keys: "Ctrl+Alt+O", run: openNewProject }]),
+    { name: "Settings", keys: "Ctrl+,", run: () => openSettings() }, { name: "Keyboard shortcuts", keys: "F1", run: openShortcuts },
+    { name: "Hide or show sidebar", keys: "Ctrl+\\", run: toggleSidebar }, { name: "Export all data (backup)", run: exportAll },
+    ...(editing ? [] : [{ name: "Import data…", run: () => $("import").click() }]),
+    ...(inProject ? [
+      { name: "Show Overview", run: () => setTab("overview") }, { name: "Show Tasks", run: () => setTab("tasks") }, { name: "Show Modules", run: () => setTab("modules") }, { name: "Show Labels", run: () => setTab("labels") },
+      { name: "Show as Kanban", run: () => setView("board") }, { name: "Show as List", run: () => setView("list") },
+      toggle("Hide done", hideDone, () => { hideDone = !hideDone; }), toggle("Due within a week", dueSoon, () => { dueSoon = !dueSoon; }),
+      { name: "Clear filters", run: () => $("filter-clear").click() },
+      { name: doneStateOf(projectId) === "collapsed" ? "Expand done lane" : "Collapse done lane", run: () => { setDoneState(doneStateOf(projectId) === "collapsed" ? "expanded" : "collapsed"); void refresh(); } },
+      ...palette.project, ...palette.task(taskId)] : []),
+  ];
+}
+function openPalette() {
+  if (document.querySelector("dialog[open]")) return;
+  const taskId = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("button[data-task-id]")?.dataset.taskId ?? selectedTask;
+  const commands = paletteCommands(taskId);
+  let query = "", at = 0, found: { projects: Project[]; tasks: Task[]; modules: (Module & { project_id: string })[] } = { projects: [], tasks: [], modules: [] }, all: Project[] = [], searchVersion = 0;
+  type Row = { i: number; group: string; label: string; keys?: string; run: () => unknown };
+  const rows = (): Row[] => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const named = (id: string) => all.find((project) => project.id === id);
+    return [
+      ...commands.filter((command) => words.every((word) => command.name.toLowerCase().includes(word))).map((command) => ({ group: "Commands", label: command.name, keys: command.keys, run: command.run })),
+      ...found.projects.map((project) => ({ group: "Projects", label: project.name, run: () => openFound(project.id) })),
+      ...found.modules.map((module) => ({ group: "Modules", label: `${module.name}${named(module.project_id) ? ` (${named(module.project_id)!.name})` : ""}`, run: () => openFound(module.project_id, "", module.id) })),
+      ...found.tasks.map((task) => ({ group: "Tasks", label: `${named(task.project_id)?.key}-${task.number} ${task.title}`, run: () => openFound(task.project_id, task.id) })),
+    ].map((row, i) => ({ ...row, i }));
+  };
+  const choose = (row: Row) => { paletteDialog.close(); void Promise.resolve(row.run()).then(() => focusIfLost(() => $("project-title"))); };
+  const draw = () => {
+    const list = rows();
+    at = Math.min(at, Math.max(list.length - 1, 0));
+    render(html`<h2 id="palette-heading" class="sr-only">Command palette</h2>
+      <input id="palette-input" type="text" role="combobox" aria-label="Run a command or search" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" placeholder="Type a command, or search"
+        aria-activedescendant=${ifDefined(list.length ? `palette-opt-${at}` : undefined)}
+        @input=${(event: Event) => { query = (event.target as HTMLInputElement).value; at = 0; void find(); draw(); }}
+        @keydown=${(event: KeyboardEvent) => {
+          const move = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : -1;
+          if (move >= 0 || event.key === "ArrowUp") { event.preventDefault(); at = Math.max(0, Math.min(move, list.length - 1)); draw(); }
+          else if (event.key === "Enter" && list[at]) { event.preventDefault(); choose(list[at]); }
+        }}>
+      <div id="palette-list" role="listbox" aria-label="Results">${["Commands", "Projects", "Modules", "Tasks"].map((group) => list.some((row) => row.group === group) ? html`<div role="group" aria-label=${group}>
+        <div class="palette-group" aria-hidden="true">${group}</div>${list.filter((row) => row.group === group).map((row) => html`<div role="option" id=${`palette-opt-${row.i}`} class="palette-option" aria-selected=${String(row.i === at)} @click=${() => choose(row)}>${row.label}${row.keys ? html`<kbd>${row.keys}</kbd>` : null}</div>`)}</div>` : null)}</div>
+      <p id="palette-status" role="status" class="sr-only">${list.length} ${list.length === 1 ? "result" : "results"}</p>`, paletteDialog);
+    document.getElementById(`palette-opt-${at}`)?.scrollIntoView({ block: "nearest" });
+  };
+  async function find() {
+    const version = ++searchVersion, text = query.trim();
+    if (!text) { found = { projects: [], tasks: [], modules: [] }; return; }
+    try {
+      const [result, projects] = await Promise.all([call("search", { query: text }), call("projects")]);
+      if (version !== searchVersion) return;
+      found = result; all = projects; found.tasks = found.tasks.slice(0, 20); draw();
+    } catch { /* the commands still work */ }
+  }
+  paletteDialog.onclose = () => { if (!paletteDialog.open) render(null, paletteDialog); }; // the close event arrives late: not after a quick reopen
+  void call("projects").then((projects: Project[]) => { all = projects; });
+  draw();
+  paletteDialog.showModal();
+  $("palette-input").focus();
+}
+
 navigator.storage?.persist?.();
 if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
 window.addEventListener("online", () => { void syncNow(); });
 window.addEventListener("hashchange", () => { void openHash().then(() => refresh()); });
 if (signoutStage) openSettings("sync"); // the interrupted sign-out is finished from Settings > Sync
-else openHash().then(() => refresh()).catch((e) => ($("status").textContent = `Error: ${e.message}`));
+else openHash().then(() => refresh()).then(backupNotice).catch((e) => ($("status").textContent = `Error: ${e.message}`));

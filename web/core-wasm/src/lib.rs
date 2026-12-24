@@ -358,6 +358,14 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
         "task_history" => {
             serde_json::to_string(&store.task_history(text(&args, "id")?.into()).map_err(err)?)
         }
+        // `change` is `t<seq>` from a history entry; the restore is a new edit.
+        "restore_change" => {
+            store.restore_change(text(&args, "change")?.into()).map_err(err)?;
+            Ok("null".to_string())
+        }
+        "outside_links" => serde_json::to_string(
+            &store.outside_links(Some(text(&args, "id")?.into()), None).map_err(err)?,
+        ),
         "agent_update_task" => {
             let task = store
                 .tasks(text(&args, "project_id")?.into())

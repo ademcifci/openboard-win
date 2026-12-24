@@ -13,7 +13,8 @@ supports title, notes, lane, priority, type, due date, module and labels. In not
 checklists and quotes (an empty item ends the list). The details panel renders notes as GitHub-flavoured Markdown
 (micromark; raw HTML is shown as text). Checklist boxes can be ticked; images show their alt text and only http(s)
 links are clickable, as on the desktop. Tasks can be filtered by type, priority and label (several at once: any of the ticked values) and by module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
-and tasks (`Ctrl+K` focuses it). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
+and tasks (the sidebar box). `Ctrl+K` opens a command palette: about 30 commands (go Home, new project, views, filters, the open project's and the focused task's actions) and the search results in one list.
+A task's History has Restore this value on each entry (a new edit, as on the desktop), and its Links show read-only Outside links made by connectors (only http(s) addresses are links). A device that is not synced is reminded to download a backup after a week without one (Settings › Data shows the last). Display › Done lane is Expanded, Collapsed (a rail you can open or drop onto) or Hidden, per project, and each Kanban lane header has a Lane actions button (pointer only: keyboard users have Project › Lanes… and the palette). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
 Tasks and modules can be pinned and reordered in the project's pinned list.

@@ -71,6 +71,7 @@
       <button id="shortcuts-button" type="button" class="small" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
       <p id="status" role="status" class="sr-only">Loading...</p>
     </header>
+    <div id="backup-notice" class="notice" role="region" aria-labelledby="backup-notice-heading" hidden></div>
     <div id="home" hidden>
       <section id="home-empty" class="home-card" aria-labelledby="home-empty-heading" hidden><h2 id="home-empty-heading">No projects yet</h2>
         <p class="muted">Create one with New project in the sidebar, or import data in Settings › Data.</p></section>
@@ -133,6 +134,7 @@
       <button id="export" type="button">Export JSON</button>
       <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
     </div>
+    <p id="last-backup" class="muted small"></p>
     <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
     <input id="import-file" type="file" accept=".json,application/json" hidden>
     <p id="transfer-status" role="status" class="small"></p>
@@ -162,6 +164,7 @@
   <p id="archived-status" role="status" class="small"></p>
   <ul id="archived-tasks" class="plain rows"></ul>
 </dialog>
+<dialog id="palette-dialog" class="sheet" aria-labelledby="palette-heading"></dialog>
 <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-heading"></dialog>
 <div id="task-menu" class="task-menu" role="menu" aria-label="Task actions" hidden></div>

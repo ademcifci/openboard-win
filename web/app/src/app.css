@@ -82,6 +82,8 @@ form.inline-add input { flex: 1; min-width: 0; }
 form.inline-add [role="alert"]:empty { display: none; }
 .skip-link { position: fixed; z-index: 50; top: 8px; left: 8px; padding: 8px 16px; border: 2px solid var(--accent-text); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 600; transform: translateY(-200%); }
 .skip-link:focus { transform: none; }
+.notice { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); }
+.notice h2 { margin: 0 0 4px; font-size: 1rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Three panes, as on the desktop: tinted sidebar, content, task details. */
@@ -161,6 +163,11 @@ button.link:hover { background: none; text-decoration-thickness: 2px; }
 #board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
 #board section { flex: 0 0 272px; background: var(--lane); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 #board h2 { font-size: 13px; padding: 4px 6px; display: flex; justify-content: space-between; }
+#board section { position: relative; }
+#board section > h2 { padding-right: 40px; }
+.board-lane-menu { position: absolute; top: 8px; right: 8px; }
+#board section.rail { flex: 0 0 52px; padding: 6px; }
+.rail-button { min-width: 44px; min-height: 140px; writing-mode: vertical-rl; }
 #board ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-height: 44px; }
 button[data-task-id] {
   display: block; width: 100%; height: auto; padding: 10px 12px; text-align: left;
@@ -251,6 +258,14 @@ dialog.sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 3
 dialog.sheet::backdrop { background: rgba(20, 16, 40, 0.35); }
 dialog.sheet[open] { display: flex; flex-direction: column; gap: 12px; }
 dialog.sheet h2 { font-size: 18px; }
+#palette-dialog { width: min(640px, calc(100vw - 32px)); }
+#palette-input { width: 100%; box-sizing: border-box; }
+#palette-list { max-height: min(50vh, 420px); overflow-y: auto; }
+.palette-group { padding: 8px 8px 2px; font-size: 12px; color: var(--muted); }
+.palette-option { display: flex; justify-content: space-between; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.palette-option[aria-selected="true"] { background: var(--active-tint); outline: 2px solid var(--project); outline-offset: -2px; }
+.palette-option kbd { font-family: inherit; font-size: 12px; color: var(--muted); white-space: nowrap; }
+@media (forced-colors: active) { .palette-option[aria-selected="true"] { outline-color: Highlight; } }
 dialog.sheet [role="alert"]:empty, dialog.sheet [role="status"]:empty { display: none; }
 dialog.sheet .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #lane-form { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -339,6 +354,8 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   /* Lanes stack, so the board never scrolls sideways on a phone. */
   #board { flex-direction: column; align-items: stretch; overflow-x: visible; }
   #board section { flex: none; }
+  #board section.rail { flex: none; }
+  .rail-button { writing-mode: horizontal-tb; min-height: 44px; }
   #task-detail { flex: 1 1 100%; order: 2; border-left: 0; border-top: 1px solid var(--line); }
   /* Home and the sections share one wrapping row, so the board stays near the top. */
   #side-nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px; padding-bottom: 8px; }
