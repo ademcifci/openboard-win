@@ -29,6 +29,8 @@ pub mod plugin_api;
 pub mod paths;
 pub mod previous;
 mod restore;
+// openboard-win: restore refused from a stale History view
+mod restore_checked;
 mod search;
 mod store;
 mod transfer;

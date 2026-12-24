@@ -277,9 +277,9 @@ async function refreshDevices() {
       fetch(api("v1/devices"), { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
     ]);
     if (!response.ok) throw new Error("Could not load signed-in devices.");
-    const result: { devices: { device: string; name: string }[] } = await response.json();
+    const result: { devices: { device: string; name: string; last_seen?: number }[] } = await response.json();
     if (token !== syncToken || signoutStage) return;
-    render(result.devices.map((device) => html`<li>${device.name}${device.device === me ? " (this device)" : html`
+    render(result.devices.map((device) => html`<li>${device.name}${device.last_seen ? html` <span class="muted small">last seen ${new Date(device.last_seen * 1000).toLocaleString()}</span>` : null}${device.device === me ? " (this device)" : html`
       <button type="button" aria-label=${`Sign out ${device.name}`} @click=${async (event: Event) => {
         if (!window.confirm(`Sign out ${device.name}? Its unsynced changes will stay on that device until it signs in again.`)) return;
         const button = event.currentTarget as HTMLButtonElement;
@@ -1100,10 +1100,11 @@ async function refresh() {
     } catch (error) { linkError = (error as Error).message; await refresh(); }
   };
   // A restore is a new edit that wins over other devices (the core's rule); the list redraws, so focus returns to its summary if it was lost.
+  const seenSeq = Math.max(0, ...history.map((entry) => entry.seq ?? 0));
   const restoreChange = async (change: TaskChange) => {
     if (!task || editing || change.seq === undefined) return;
     try {
-      await call("restore_change", { change: `t${change.seq}` });
+      await call("restore_change", { change: `t${change.seq}`, seen: seenSeq });
       panelNote = { id: task.id, text: `Restored ${change.field}.`, error: "" };
       await refresh(); void syncNow();
     } catch (error) { panelNote = { id: task.id, text: "", error: `Could not restore: ${(error as Error).message}` }; await refresh(); }

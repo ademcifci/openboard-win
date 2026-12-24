@@ -390,7 +390,12 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
         }
         // `change` is `t<seq>` from a history entry; the restore is a new edit.
         "restore_change" => {
-            store.restore_change(text(&args, "change")?.into()).map_err(err)?;
+            // `seen` (highest entry number the History view showed) refuses a restore from a stale view.
+            match args.get("seen").and_then(Value::as_i64) {
+                Some(seen) => store.restore_change_checked(text(&args, "change")?.into(), seen),
+                None => store.restore_change(text(&args, "change")?.into()),
+            }
+            .map_err(err)?;
             Ok("null".to_string())
         }
         "outside_links" => serde_json::to_string(
