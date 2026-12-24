@@ -1,10 +1,13 @@
 param(
     [Parameter(Mandatory)][ValidateSet('native', 'shared')][string]$Target,
     [Parameter(Mandatory)][string]$Binary,
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
-    [string]$Version = ((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\windows\VERSION') -Raw).Trim())
+    [string]$OutputDirectory,
+    [string]$Version
 )
 $ErrorActionPreference = 'Stop'
+# Defaults are set here, not in param(): Windows PowerShell 5.1 leaves $PSScriptRoot empty while it evaluates a param default.
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot 'dist' }
+if (-not $Version) { $Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\windows\VERSION') -Raw).Trim() }
 if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') { throw 'Version must contain only letters, numbers, dots, plus or hyphens.' }
 $binaryFile = Get-Item -LiteralPath $Binary
 if ($binaryFile.PSIsContainer -or $binaryFile.Name -notin @('openboard', 'openboard.exe')) { throw 'Choose an openboard or openboard.exe binary built for the target host.' }
