@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 // openboard-win: connectors (F0): C ABI over upstream's ConnectorHub, in its own file
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))] // the browser build has no connectors
 mod connectors;
 
 use crate::ProjectStore;
