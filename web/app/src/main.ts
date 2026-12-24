@@ -127,8 +127,9 @@ type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string };
 type Pin = { id: string; kind: "task" | "cycle" | "module"; item_id: string };
+type OutsideLink = { id: string; connector: string; outside_id: string; url: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
-type TaskChange = { at: number; field: string; old_value: string; new_value: string };
+type TaskChange = { seq?: number; at: number; field: string; old_value: string; new_value: string };
 const propertyDrafts = new Map<string, string>();
 const propertyBaselines = new Map<string, string>();
 let searchVersion = 0;
@@ -1013,8 +1014,8 @@ async function refresh() {
         (id) => { setTab("tasks"); moduleFilter = id; void refresh(); })}</section>
     </div>` : null, $("tab-overview"));
   const task = tasks.find((t) => t.id === selectedTask);
-  const [links, history]: [Link[], TaskChange[]] = task && !editing
-    ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id })]) : [[], []];
+  const [links, history, outside]: [Link[], TaskChange[], OutsideLink[]] = task && !editing
+    ? await Promise.all([call("links", { id: task.id }), call("task_history", { id: task.id }), call("outside_links", { id: task.id })]) : [[], [], []];
   if (version !== refreshVersion) return;
   // Adding takes the target's display id; removing takes the link's own id (it may point either way).
   const changeLink = async (args: { kind: string; target: string } | { link_id: string }) => {
@@ -1025,6 +1026,23 @@ async function refresh() {
       linkTarget = ""; linkError = "";
       await refresh(); void syncNow();
     } catch (error) { linkError = (error as Error).message; await refresh(); }
+  };
+  // A restore is a new edit that wins over other devices (the core's rule); the list redraws, so focus returns to its summary if it was lost.
+  const restoreChange = async (change: TaskChange) => {
+    if (!task || editing || change.seq === undefined) return;
+    try {
+      await call("restore_change", { change: `t${change.seq}` });
+      panelNote = { id: task.id, text: `Restored ${change.field}.`, error: "" };
+      await refresh(); void syncNow();
+    } catch (error) { panelNote = { id: task.id, text: "", error: `Could not restore: ${(error as Error).message}` }; await refresh(); }
+    focusIfLost(() => document.querySelector<HTMLElement>("#task-history summary"));
+  };
+  const copyOutside = async (link: OutsideLink) => {
+    if (!task) return;
+    let text = `Copied ${link.outside_id}.`;
+    try { await navigator.clipboard.writeText(link.outside_id); } catch { text = `Could not copy. The ID is ${link.outside_id}.`; }
+    panelNote = { id: task.id, text, error: "" };
+    document.querySelector(".autosave-status")!.textContent = text; // no redraw: it would drop focus from the button
   };
   const moveTaskEdge = async (edge: "top" | "bottom") => {
     if (!task || !current || editing) return;
@@ -1104,13 +1122,16 @@ async function refresh() {
     <section class="detail-section"><div class="notes-head"><h3 id="notes-heading">Notes</h3>${notesEdit?.id === task.id ? null
       : html`<button type="button" id="edit-notes" class="small" @click=${() => { void startNotes(task, current!); }}>${task.notes ? "Edit notes" : "Add notes"}</button>`}</div>
       ${notesEdit?.id === task.id ? notesEditor(notesEdit) : notesView(task, current!)}</section>
-    <details id="task-links" class="detail-section" ?open=${links.length > 0}><summary>Links</summary>
+    <details id="task-links" class="detail-section" ?open=${links.length > 0 || outside.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
         const relation = link.kind === "blocks" && link.direction === "in" ? "Blocked by" : capital(link.kind);
         return html`<li><span class="row-name"><span class="muted small">${relation}</span> ${target} ${link.title}</span>
           <button type="button" class="small" aria-label=${`Remove link to ${target}`} @click=${() => changeLink({ link_id: link.id })}>Remove</button></li>`;
       })}</ul>` : html`<p class="muted small">No links.</p>`}
+      ${outside.length ? html`<h4 class="muted small">Outside</h4><ul class="plain rows" aria-label="Outside links">${outside.map((link) => html`<li><span class="row-name">${link.connector}: ${webUrl(link.url)
+          ? html`<a href=${webUrl(link.url)!} target="_blank" rel="noopener noreferrer">${link.outside_id}<span class="sr-only"> (opens in a new tab)</span></a>` : link.outside_id}</span>
+          <button type="button" class="small" aria-label=${`Copy ID ${link.outside_id}`} @click=${() => { void copyOutside(link); }}>Copy ID</button></li>`)}</ul>` : null}
       <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink({ kind: linkKind, target: linkTarget }); }}>
         <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
           <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
@@ -1122,7 +1143,8 @@ async function refresh() {
       ${history.length ? html`<ol class="history">${history.map((change) => {
         const when = new Date(change.at);
         return html`<li>${Number.isFinite(when.getTime()) ? html`<time class="muted small" datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : html`<span class="muted small">Unknown date</span>`}
-          <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div></li>`;
+          <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div>
+          ${change.seq && change.field !== "created" ? html`<button type="button" class="small" aria-label=${`Restore this value: ${change.field}, ${Number.isFinite(when.getTime()) ? when.toLocaleString() : "unknown date"}`} @click=${() => { void restoreChange(change); }}>Restore this value</button>` : null}</li>`;
       })}</ol>` : html`<p class="muted small">No history yet.</p>`}
     </details>
     <div class="detail-actions">
@@ -1746,6 +1768,10 @@ function ask(options: { heading: string; label: string; submit: string; value?: 
   if (field() instanceof HTMLInputElement) (field() as HTMLInputElement).select();
 }
 // After a command removed the element that had focus, put it somewhere sensible instead of on the page.
+// Only http(s) addresses become links; javascript:, file: and the rest stay plain text (outside links come from connectors and imports).
+function webUrl(value: string): string | null {
+  try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.href : null; } catch { return null; }
+}
 function focusIfLost(fallback: () => HTMLElement | null) {
   const now = document.activeElement;
   if (!now || now === document.body || !now.isConnected) fallback()?.focus();
