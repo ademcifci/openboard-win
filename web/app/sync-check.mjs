@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHmac } from "node:crypto";
@@ -12,13 +13,27 @@ const executable = resolve(process.env.OPENBOARD_TEST_EXECUTABLE || `../../full/
 const webroot = resolve(process.env.OPENBOARD_TEST_WEB_ROOT || "dist");
 const router = resolve(process.env.OPENBOARD_TEST_ROUTER || "../shared-hosting/dev-router.php");
 const phpHost = process.env.OPENBOARD_TEST_HOST === "php";
-const server = phpHost
+const store = join(dir, "store.sqlite");
+const startServer = () => (phpHost
   ? spawn("php", ["-S", `127.0.0.1:${port}`, "-t", webroot, router], {
-      env: { ...process.env, OPENBOARD_BINARY: executable, OPENBOARD_STORE: join(dir, "store.sqlite"), OPENBOARD_SETUP_SECRET: secret, OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" }, stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, OPENBOARD_BINARY: executable, OPENBOARD_STORE: store, OPENBOARD_SETUP_SECRET: secret, OPENBOARD_ALLOW_INSECURE_LOOPBACK: "1" }, stdio: ["ignore", "ignore", "pipe"],
     })
-  : spawn(executable, ["--store", join(dir, "store.sqlite"), "serve", "--bind", `127.0.0.1:${port}`, "--web-root", webroot], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] });
+  : spawn(executable, ["--store", store, "serve", "--bind", `127.0.0.1:${port}`, "--web-root", webroot], { env: { ...process.env, OPENBOARD_SETUP_SECRET: secret }, stdio: ["ignore", "ignore", "pipe"] }));
 let errors = "";
-server.stderr.on("data", (data) => { errors += data; });
+const watch = (child) => { child.stderr.on("data", (data) => { errors += data; }); return child; };
+let server = watch(startServer());
+const stopServer = async () => {
+  if (server.exitCode !== null) return;
+  const stopped = new Promise((r) => server.once("exit", r));
+  server.kill();
+  await stopped;
+};
+const cli = (...args) => {
+  const run = spawnSync(executable, args, { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`openboard ${args.join(" ")}: ${run.stderr}`);
+  return run.stdout;
+};
+const serverTasks = () => [...cli("--store", store, "projects").matchAll(/"key":\s*"([^"]+)"/g)].map(([, key]) => cli("--store", store, "tasks", key, "--all")).join("");
 // The open task panel is a modal dialog, so the board, sidebar and toolbar are inert until it is closed.
 // The panel may close itself meanwhile (Archive), so a missed Close click is fine.
 const closePanel = async (p) => { const d = p.locator("#task-detail"); if (await d.isVisible()) { await d.getByRole("button", { name: "Close", exact: true }).click({ timeout: 2000 }).catch(() => {}); await d.waitFor({ state: "hidden" }); } };
@@ -138,6 +153,7 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await temporaryDevice.evaluate(() => document.getElementById("sync-now").click());
   await temporaryDevice.locator("#gate").waitFor({ timeout: 30000 });
   await temporaryDevice.locator("#gate-status").getByText("sign-in ended", { exact: false }).waitFor();
+  await temporaryDevice.locator("#gate-status").getByText("are kept", { exact: false }).waitFor();
   await temporaryContext.close();
   await withSettings(a, "Sync", async (d) => {
     a.once("dialog", (dialog) => dialog.accept());
@@ -596,9 +612,66 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });
   await addTask(b, "Created offline");
   await b.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor();
+  const line = (page, text) => page.locator("#sync-line-text").filter({ hasText: text }).waitFor({ timeout: 30000 });
+  await line(b, "Offline, unsynced changes");
+  await b.reload(); // what is unsent is read from the store, not remembered by the page
+  await line(b, "Offline, unsynced changes");
   await b.context().setOffline(false);
   await syncNow(b);
   await a.locator("#tasks").getByRole("button", { name: /Created offline/ }).waitFor({ timeout: 30000 });
+  await line(b, "Synced at");
+  await b.locator("#sync-detail").filter({ hasText: "All changes on this device have reached the server." }).waitFor({ state: "attached" });
+
+  // Idle polling says nothing new to a screen reader.
+  const announced = await b.evaluate(() => new Promise((done) => {
+    let changes = 0;
+    const observer = new MutationObserver((list) => { changes += list.length; });
+    for (const id of ["sync-announce", "sync-status"]) observer.observe(document.getElementById(id), { childList: true, characterData: true, subtree: true });
+    setTimeout(() => { observer.disconnect(); done(changes); }, 12000);
+  }));
+  if (announced) throw new Error(`Idle polling rewrote a live region ${announced} times`);
+
+  // A failing server, then recovery: retried, not duplicated.
+  await b.route("**/v1/sync", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"message":"Test failure"}}' }));
+  await addTask(b, "Failed then retried");
+  await line(b, "Sync needs attention, unsynced changes");
+  for (let i = 0; i < 3; i++) await syncNow(b);
+  await b.unroute("**/v1/sync");
+  await syncNow(b);
+  await line(b, "Synced at");
+  await a.locator("#tasks").getByRole("button", { name: /Failed then retried/ }).waitFor({ timeout: 30000 });
+  if (await a.locator("#tasks").getByRole("button", { name: /Failed then retried/ }).count() !== 1) throw new Error("A retried task was duplicated");
+
+  // A refused token offers the sign-in form and keeps the token.
+  await b.route("**/v1/sync", (route) => route.fulfill({ status: 401, contentType: "application/json", body: '{"error":{"message":"Sign in again."}}' }));
+  await withSettings(b, "Sync", async (d) => {
+    await d.getByRole("button", { name: "Sync now" }).click();
+    await d.locator("#sync-form").waitFor();
+  });
+  if (!(await b.evaluate(() => localStorage.getItem("openboard.sync.token")))) throw new Error("The token should be kept");
+  await b.unroute("**/v1/sync");
+  await withSettings(b, "Sync", async (d) => {
+    await d.getByRole("button", { name: "Sync now" }).click();
+    await d.locator("#sync-form").waitFor({ state: "hidden" });
+  });
+
+  // Restore drill: snapshot, change, restore the snapshot, and the change comes back from the device.
+  const snapshot = join(dir, "snapshot.sqlite");
+  cli("--store", store, "backup", snapshot);
+  await addTask(b, "After the snapshot");
+  await syncNow(b);
+  await line(b, "Synced at");
+  await stopServer();
+  for (const suffix of ["", "-wal", "-shm"]) if (existsSync(store + suffix)) await rename(store + suffix, `${store}.aside${suffix}`);
+  cli("--store", snapshot, "backup", store);
+  if (serverTasks().includes("After the snapshot")) throw new Error("The snapshot should not hold the later task");
+  server = watch(startServer());
+  for (let i = 0; i < 100; i++) { try { await fetch(origin); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  await syncNow(b);
+  for (let i = 0; i < 30 && !serverTasks().includes("After the snapshot"); i++) await new Promise((r) => setTimeout(r, 1000));
+  if (!serverTasks().includes("After the snapshot")) throw new Error("The restored server did not get the lost task back");
+  await addTask(b, "After the restore");
+  await a.locator("#tasks").getByRole("button", { name: /After the restore/ }).waitFor({ timeout: 30000 });
   await b.route("**/v1/sync", (route) => route.abort());
   const syncStatus = (text) => b.locator("#sync-status").filter({ hasText: text });
   await withSettings(b, "Sync", async (d) => {
@@ -636,10 +709,6 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   process.exitCode = 1;
 } finally {
   await browser?.close();
-  if (server.exitCode === null) {
-    const stopped = new Promise((r) => server.once("exit", r));
-    server.kill();
-    await stopped;
-  }
+  await stopServer();
   await rm(dir, { recursive: true, force: true });
 }

@@ -831,6 +831,9 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             })?;
             serde_json::to_string(&done)
         }
+        "sync_pending" => serde_json::to_string(
+            &openboard_sync::http::pending(&store, text(&args, "server")?).map_err(err)?,
+        ),
         "sync_end" => {
             SYNC.with(|s| *s.borrow_mut() = None);
             return Ok("{}".into());

@@ -94,6 +94,18 @@ private path (outside the web root), create `data\`, set the permissions, and cl
 The `.htaccess` it writes carries `OPENBOARD_BINARY` and `OPENBOARD_STORE`; `sync.php` reads the secret from `setup-secret`
 next to the binary, so it never sits in the web root. Re-running keeps the secret. Nothing here has run on a real cPanel host.
 
+## Scheduled snapshots
+
+If your host offers cron (not tested on a real host), a daily job like this keeps two weeks of full server snapshots
+outside the web root. Cron needs `%` escaped:
+
+```
+umask 077; P=/home/me/openboard-private; mkdir -p "$P/backups" && "$P/openboard" --store "$P/data/openboard.sqlite" backup "$P/backups/openboard-$(date +\%F-\%H\%M).sqlite" && find "$P/backups" -name 'openboard-*.sqlite' -mtime +14 -delete
+```
+
+Old snapshots are pruned only after a new one succeeds. Snapshots on the same account are lost with the account, so copy
+them elsewhere, encrypted. Restoring is described in [the web README](../README.md).
+
 ## Hardening notes
 
 - **Headers.** The `.htaccess` sets a Content-Security-Policy (no inline scripts), clickjacking and referrer headers and, on HTTPS, HSTS. They need

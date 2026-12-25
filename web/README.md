@@ -70,10 +70,20 @@ snapshot beside it and publishes the completed file without replacing an existin
 outside the web root: the snapshot includes
 board data and server authentication state. On Unix the new file is created with owner-only permissions; on Windows
 the destination directory must have private ACLs. Back up any separately stored desktop peer credentials as well.
-To restore, stop every process using the store, move the current database and its `-wal` and `-shm` sidecars aside
-together, and copy the snapshot to the original store path. Start the server and verify the data. An older snapshot
-can restore old device authorizations or an old sign-in key; review signed-in
-devices and rotate the key after recovery. Test restoration before relying on a backup schedule.
+Two different things are called a backup here:
+
+- **JSON export** (Settings › Data): board data only. Importing it merges; it does not roll anything back.
+- **Full server snapshot** (the `backup` command): the whole store, including signed-in devices and the sign-in key. Only
+  whoever runs the server can make one, so schedule it: see [Scheduled snapshots](shared-hosting/README.md#scheduled-snapshots),
+  or on a Windows server run the same `backup` command daily from Task Scheduler. Copy snapshots off that machine, encrypted.
+
+To restore, run the same command in reverse. Practise on a copy first: restore into a new path, run
+`openboard --store <copy> projects` and compare. For the real thing, stop every process using the store (on shared
+hosting, take `sync.php` offline), move the database and its `-wal` and `-shm` sidecars aside together, run
+`openboard --store <snapshot> backup <store-path>`, and start the server. Then check that each device says **Synced** and
+"All changes on this device have reached the server": devices send back what the snapshot had lost. Review signed-in
+devices and rotate the key, since an older snapshot can bring back old sign-ins or an old key. Devices added after the
+snapshot must sign in again. Always restore with `backup` rather than copying the file: it makes devices compare afresh.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another

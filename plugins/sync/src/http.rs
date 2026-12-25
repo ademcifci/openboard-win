@@ -580,6 +580,33 @@ pub fn client_sync(
     client_sync_with(store, server, token, send, PAGE)
 }
 
+/// Whether this store has changes the server's vector does not cover: what the next request would send.
+fn unsent(conn: &Connection, theirs: &str) -> Result<bool, CoreError> {
+    let have: BTreeMap<String, i64> = serde_json::from_str(theirs).map_err(|e| crate::invalid(e.to_string()))?;
+    let epoch: String = conn.query_row("SELECT epoch FROM obsync_relay_clock", [], |r| r.get(0))?;
+    let key = super::relay_key(&own_device(conn)?.unwrap_or_default(), &epoch);
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM obsync_relay_cell WHERE seq > ?1) OR EXISTS (SELECT 1 FROM obsync_relay_tomb WHERE seq > ?1)",
+        [have.get(&key).copied().unwrap_or(0)],
+        |r| r.get(0),
+    )?)
+}
+
+fn server_vector(conn: &Connection, server: &str) -> Result<String, CoreError> {
+    let stored = conn
+        .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
+        .optional()?;
+    Ok(stored.unwrap_or_else(|| "{}".to_string()))
+}
+
+/// Whether `server` has not yet acknowledged some change made here. Reads only what is saved, so it works offline.
+pub fn pending(store: &ProjectStore, server: &str) -> Result<bool, CoreError> {
+    let conn = store.connection();
+    require_enabled(&conn)?;
+    ensure(&conn)?;
+    unsent(&conn, &server_vector(&conn, server)?)
+}
+
 /// One HTTP sync exchange, split into request and response steps for asynchronous transports such as fetch.
 /// A request must be accepted before the next is made; a failed transport can discard the session and retry safely.
 pub struct ClientSync {
@@ -589,7 +616,7 @@ pub struct ClientSync {
     theirs: String,
     page_limit: usize,
     rounds: usize,
-    pending: Option<(bool, (String, i64))>,
+    pending: Option<bool>,
 }
 
 impl ClientSync {
@@ -601,14 +628,12 @@ impl ClientSync {
         let conn = store.connection();
         require_enabled(&conn)?;
         ensure(&conn)?;
-        let theirs = conn
-            .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
-            .optional()?;
+        let theirs = server_vector(&conn, server)?;
         Ok(Self {
             server: server.into(),
             token: token.into(),
             device: own_device(&conn)?.unwrap_or_default(),
-            theirs: theirs.unwrap_or_else(|| "{}".to_string()),
+            theirs,
             page_limit: page.max(1),
             rounds: 0,
             pending: None,
@@ -622,10 +647,8 @@ impl ClientSync {
         if self.rounds >= MAX_ROUNDS {
             return Err(crate::invalid("The server did not finish taking the changes. Try again later."));
         }
-        let (body, more, sent_clock) = loop {
+        let (body, more) = loop {
             let conn = store.connection();
-            let sent_clock: (String, i64) =
-                conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             let (changes, more) = changes_page(&conn, &self.theirs, self.page_limit)?;
             let mine = vector(&conn)?;
             let body = format!(
@@ -633,7 +656,7 @@ impl ClientSync {
                 json!(self.device)
             );
             if body.len() <= MAX_BODY {
-                break (body, more, sent_clock);
+                break (body, more);
             }
             if self.page_limit == 1 {
                 return Err(crate::invalid(
@@ -643,7 +666,7 @@ impl ClientSync {
             self.page_limit = (self.page_limit / 2).max(1);
         };
         self.rounds += 1;
-        self.pending = Some((more, sent_clock));
+        self.pending = Some(more);
         Ok(Request {
             method: "POST".into(),
             path: "/v1/sync".into(),
@@ -655,7 +678,7 @@ impl ClientSync {
 
     /// Applies a response and returns true when both sides are caught up.
     pub fn accept(&mut self, store: &ProjectStore, response: Response) -> Result<bool, CoreError> {
-        let (more, sent_clock) =
+        let more =
             self.pending.take().ok_or_else(|| crate::invalid("There is no sync request in flight."))?;
         if response.status != 200 {
             let message = serde_json::from_str::<Value>(&response.body)
@@ -678,9 +701,8 @@ impl ClientSync {
             "INSERT OR REPLACE INTO obsync_http_server (server, vector) VALUES (?1, ?2)",
             params![self.server, self.theirs],
         )?;
-        let current_clock: (String, i64) =
-            conn.query_row("SELECT epoch, counter FROM obsync_relay_clock", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(!more && !reply.more && current_clock == sent_clock)
+        // Also true after an edit made during the request, or a server restored to before changes it had taken.
+        Ok(!more && !reply.more && !unsent(&conn, &self.theirs)?)
     }
 }
 

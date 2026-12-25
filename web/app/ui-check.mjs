@@ -1047,6 +1047,7 @@ try {
   }
   assert(await sb.locator("#pins-section").isHidden() && await sb.locator("#archived-wrap").isHidden(), "Empty Pinned and Archived groups should be hidden");
   assert(await sb.locator("#sync-line").textContent().then((t) => t.trim() === "Not signed in"), "The sidebar should end with the sync status line");
+  assert((await sb.locator("#sync-detail").textContent()) === "", "Signed out, there is no sync detail");
   const rowMenu = (name) => sb.getByRole("button", { name: `Project actions for ${name}` });
   const popup = sb.getByRole("menu");
   assert(await rowMenu("Side two").getAttribute("aria-haspopup") === "menu", "The row menu button should say it opens a menu");
@@ -1323,12 +1324,12 @@ try {
   assert(await w.locator("#backup-notice").isHidden(), "Not now should hide the reminder"); await wreload();
   assert(await w.locator("#backup-notice").isHidden(), "Not now should snooze the reminder across a reload");
   await w.evaluate((at) => localStorage.setItem("openboard.ui.backupSnooze", at), old); await wreload();
-  const [backup] = await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Download backup" }).click()]);
-  assert(/^openboard-.*\.json$/.test(backup.suggestedFilename()), "Download backup should save a file");
+  const [backup] = await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Download JSON export" }).click()]);
+  assert(/^openboard-.*\.json$/.test(backup.suggestedFilename()), "Download JSON export should save a file");
   assert(await w.locator("#backup-notice").isHidden(), "Downloading should hide the reminder");
   await w.getByRole("button", { name: "Settings" }).click();
   await w.getByRole("tab", { name: "Data" }).click();
-  assert(/Last backup downloaded/.test(await w.locator("#last-backup").textContent()), "Settings > Data should show the last backup");
+  assert(/Last JSON export downloaded/.test(await w.locator("#last-backup").textContent()), "Settings > Data should show the last backup");
   await w.keyboard.press("Escape");
   // Restore this value: change the priority, then put it back from History.
   await w.getByRole("button", { name: /Restore me/ }).click();
@@ -1479,6 +1480,7 @@ try {
   for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
   await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
   await themeDialog.getByRole("button", { name: "Reset" }).click(); await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
+  await sw.waitForFunction(() => !document.getElementById("app").style.getPropertyValue("--tint"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
   assert(await appStyle("--tint") === "" && await appStyle("--grain") === "", "Reset should put the project colour back");
   // Swimlanes by priority: rows for every priority, arrow keys between rows, and a drop that reassigns the priority.
   await sw.getByRole("button", { name: /Beta/ }).click();
