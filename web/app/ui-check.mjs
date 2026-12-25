@@ -1316,11 +1316,14 @@ try {
     }
     await hc.getByRole("button", { name: "Kanban", exact: true }).click();
     await hc.locator("#board").getByRole("button", { name: /Painted/ }).click(); // selected
+    // The panel opens after a redraw: wait for it, or it takes focus away partway through the checks below.
+    await hc.locator("#task-detail").waitFor();
+    const style = (selector, prop) => hc.locator(selector).first().evaluate((element, p) => getComputedStyle(element)[p], prop);
+    assert(parseFloat(await style('#board button[aria-current="true"]', "borderTopWidth")) >= 1, "Forced colours: the current card has no border");
+    await closePanel(hc);
     await hc.locator("#board").getByRole("button", { name: /Plain/ }).focus(); // focused
     await hc.keyboard.press("Shift+Tab"); await hc.keyboard.press("Tab"); // keyboard focus, so :focus-visible applies
-    const style = (selector, prop) => hc.locator(selector).first().evaluate((element, p) => getComputedStyle(element)[p], prop);
     assert(await style('#board button[data-task-id]:focus', "outlineStyle") !== "none", "Forced colours: the focused card has no outline");
-    assert(parseFloat(await style('#board button[aria-current="true"]', "borderTopWidth")) >= 1, "Forced colours: the current card has no border");
     assert(await style("#board .chip-dot", "backgroundColor") !== await style("#board", "backgroundColor") && await style("#board .chip-dot", "backgroundColor") !== "rgba(0, 0, 0, 0)", "Forced colours: the label dot lost its colour");
     assert(await hc.evaluate(() => getComputedStyle(document.getElementById("sidebar")).getPropertyValue("--tint").trim()) === "Canvas", "Forced colours should turn the sidebar tint off");
     for (const scheme of ["light", "dark"]) {
