@@ -1,4 +1,4 @@
-"""Throwaway spike: two-way sync of projects, lanes, labels and tasks between an `openboard` store and a
+"""Throwaway spike: two-way sync of projects, lanes, labels, modules, cycles and tasks between an `openboard` store and a
 sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
 server cells come back as change lines for `openboard apply`.
 
@@ -20,7 +20,7 @@ import time
 PROTOCOL = 6
 DEVICE = "upstream-bridge"
 MINE = "upstream:"  # stamps the bridge pushes, so they are not sent back down
-ENTITIES = ("project", "lane", "label", "task")  # parents first
+ENTITIES = ("project", "lane", "label", "module", "cycle", "task")  # parents first
 LOCAL = {"project": {"next_number": 1}, "task": {"agent": "", "agent_session": "", "agent_claim": ""}}
 
 
@@ -175,6 +175,9 @@ def to_lines(state, changes, export):
             field = c["c"]
             if field not in values or old.get(field) == values[field]:
                 continue
+            # Deleted upstream meanwhile: the reply can still point a task at it.
+            if field in ("module_id", "cycle_id") and values[field] and values[field] not in here[field[:-3]]:
+                continue
             if field == "archived_at":
                 line(c, t, r, project, "archive" if values[field] else "restore")
             elif field == "archived":
@@ -239,8 +242,10 @@ def revivals(state, export):
             continue
         wall = max(int(time.time() * 1000), (tomb >> 16) + 1)  # newer than the tombstone
         stamped = {"clock": f"{wall:013}-0000-revive", "at": wall}
+        # A module or cycle the server deleted must not come back as a pointer on the revived task.
+        row = {k: None if k in ("module_id", "cycle_id") and v in state["deleted"] else v for k, v in task.items()}
         lines.append({**stamped, "id": f"revive:{task['id']}:{wall}", "entity": "task", "entity_id": task["id"],
-                      "op": "create", "new": task, "revive": True})
+                      "op": "create", "new": row, "revive": True})
         lane = sorted((t for t in export["tasks"] if t["lane_id"] == task["lane_id"]), key=lambda t: t["sort_order"])
         lines.append({**stamped, "entity": "lane", "entity_id": task["lane_id"], "op": "order", "field": "tasks",
                       "new": [t["id"] for t in lane]})
