@@ -23,6 +23,7 @@ delete and its links', a new task and its lane's order) are never applied apart.
 
 import hashlib
 import json
+import os
 import subprocess
 import time
 
@@ -83,6 +84,16 @@ def clashes(entity, a, b):
         return a["connector"] == b["connector"] and (a["outside_id"] == b["outside_id"] or a["task_id"] == b["task_id"])
     same = ("kind", "item_id") if entity == "pin" else ("source_item", "kind", "target_item", "target_ref")
     return all(a.get(k) == b.get(k) for k in same)
+
+
+def save_file(path, state):
+    """Replaces the state file as a whole: a kill leaves the old state or the new one, never part of one."""
+    temporary = f"{path}.tmp"
+    with open(temporary, "w", encoding="utf-8") as out:
+        json.dump(state, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(temporary, path)
 
 
 def column(value):
@@ -179,8 +190,9 @@ def to_changes(state, lines):
     return {"vector": {}, "cells": cells, "orders": orders, "tombstones": tombs}
 
 
-def to_lines(state, changes, export):
-    """Server cells the bridge did not push, as change lines for upstream."""
+def to_lines(state, changes, export, unsent=frozenset()):
+    """Server cells the bridge did not push, as change lines for upstream. `unsent` names the lists whose
+    order is still waiting to go up: the server's order for them is about to be replaced."""
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
     lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
     changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
@@ -320,7 +332,8 @@ def to_lines(state, changes, export):
         line(stamped, "project", project, project, "order", field=field, old=[], new=ids)
 
     for order in changes["orders"]:
-        if order["d"].startswith(MINE) or order["h"] < state["order_h"].get(f"{order['t']}|{order['r']}", 0):
+        key = f"{order['t']}|{order['r']}"
+        if order["d"].startswith(MINE) or key in unsent or order["h"] < state["order_h"].get(key, 0):
             continue
         entity, field = ("project", "lanes") if order["t"] == "project_lanes" else ("lane", "tasks")
         owner = here[entity].get(order["r"])
@@ -471,7 +484,8 @@ def sync(upstream, server, state, save, crash=None):
             continue
 
         lines = to_lines(state, {key: list(held.values()) for key, held in inbox.items()},
-                         json.loads(upstream.run("export")))
+                         json.loads(upstream.run("export")),
+                         {f"{o['t']}|{o['r']}" for o in (rest or nothing())["orders"]})
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
