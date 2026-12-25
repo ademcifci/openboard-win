@@ -1,5 +1,5 @@
-"""Throwaway spike: two-way sync of projects, lanes, labels, modules, cycles and tasks between an `openboard` store and a
-sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
+"""Throwaway spike: two-way sync of projects, lanes, labels, modules, cycles, tasks,
+pins, item links and outside links between an `openboard` store and a sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
 server cells come back as change lines for `openboard apply`.
 
 A server delete wins over a later server edit. A task the server deleted is sent again, whole, if it
@@ -8,6 +8,9 @@ and before upstream heard of it. Editing the archived copy does not revive it.
 
 Upstream changes a task's label list as one field; the server holds one row per task and label. The
 bridge sends what was added and removed, and builds the list again on the way down.
+
+The server allows one pin per item, one link per source, kind and target, and one outside link per
+connector and item; of two, the lower id stays. The bridge applies the same rule upstream.
 
 `server` is any function `(method, path, body, bearer) -> (status, dict)`.
 """
@@ -20,7 +23,11 @@ import time
 PROTOCOL = 6
 DEVICE = "upstream-bridge"
 MINE = "upstream:"  # stamps the bridge pushes, so they are not sent back down
-ENTITIES = ("project", "lane", "label", "module", "cycle", "task")  # parents first
+ATTACHED = ("link", "outside", "pin")  # hang off other rows, one per target
+ENTITIES = ("project", "lane", "label", "module", "cycle", "task", *ATTACHED)  # parents first
+TABLE = {"link": "item_link", "outside": "outside_link"}  # upstream name -> server table
+NAME = {table: name for name, table in TABLE.items()}
+PIN_KINDS = ("task", "cycle", "module")
 LOCAL = {"project": {"next_number": 1}, "task": {"agent": "", "agent_session": "", "agent_claim": ""}}
 
 
@@ -40,6 +47,32 @@ def new_state(token):
     return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [],
             "deleted": {},  # server tombstones: id -> HLC
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
+
+
+def export_rows(export, entity):
+    return export[{"link": "links", "outside": "outside_links"}.get(entity, entity + "s")]
+
+
+def refs(entity, row):
+    """The rows a pin or link needs, as (entity, id)."""
+    if entity == "pin":
+        return [(row["kind"], row["item_id"])]
+    if entity == "outside":
+        return [("task", row["task_id"])]
+    if entity == "link":
+        return [("task", row[k]) for k in ("source_item", "target_item") if row.get(k)]
+    return []
+
+
+def tasks_of(entity, row):
+    return {i for kind, i in refs(entity, row) if kind == "task"}
+
+
+def clashes(entity, a, b):
+    if entity == "outside":
+        return a["connector"] == b["connector"] and (a["outside_id"] == b["outside_id"] or a["task_id"] == b["task_id"])
+    same = ("kind", "item_id") if entity == "pin" else ("source_item", "kind", "target_item", "target_ref")
+    return all(a.get(k) == b.get(k) for k in same)
 
 
 def column(value):
@@ -63,12 +96,13 @@ def to_changes(state, lines):
 
     def cell(t, r, c, v, line):
         key = f"{t}|{r}|{c}"
+        t = TABLE.get(t, t)
         new = {"t": t, "r": r, "c": c, "v": column(v), **stamp(line)}
         # What this edit was made on top of, so the server does not report a sequential edit as a clash.
         old = state["stamps"].get(key)
         if old and line["op"] == "set" and old["v"] == column(line.get("old")):
             new["seen"] = {old["d"]: old["n"]}
-        state["stamps"][key] = {"d": new["d"], "n": new["n"], "v": new["v"]}
+        state["stamps"][key] = {"h": new["h"], "d": new["d"], "n": new["n"], "v": new["v"]}
         cells.append(new)
 
     def history(line, field, old, new):
@@ -85,6 +119,9 @@ def to_changes(state, lines):
             if line["field"] in ("lanes", "tasks"):
                 kind = "project_lanes" if line["field"] == "lanes" else "lane_tasks"
                 orders.append({"t": kind, "r": r, "ids": line["new"], **stamp(line)})
+            elif line["field"] == "pins":  # the server keeps pin order on each pin
+                for index, pin in enumerate(line["new"]):
+                    cell("pin", pin, "sort_order", index, line)
             continue
         if t not in ENTITIES:
             continue  # out of the spike's scope
@@ -92,6 +129,9 @@ def to_changes(state, lines):
             row = {k: v for k, v in line["new"].items() if k not in ("id", "label_ids")}
             if t in ("task", "lane"):
                 row.pop("sort_order", None)  # travels as an order
+            if t == "pin":
+                kind, item = row.pop("kind"), row.pop("item_id")
+                row.update({f"{k}_id": item if k == kind else None for k in PIN_KINDS})
             for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
                 cell(t, r, c, v, line)
             if t == "task":
@@ -116,14 +156,32 @@ def to_changes(state, lines):
             value = (line["at"] if op == "archive" else None) if t == "task" else op == "archive"
             cell(t, r, field, value, line)
         elif op == "delete":
-            tombs.append({"t": t, "r": r, **stamp(line)})
+            tombs.append({"t": TABLE.get(t, t), "r": r, **stamp(line)})
+    # A task delete drops its outside links on the server with no tombstone, and a lone edit to a missing row
+    # is refused for good. So an edited link goes whole, its other cells at their old stamps: the server
+    # then knows what the row belonged to and drops it with its task.
+    sent = {(x["r"], x["c"]) for x in cells if x["t"] == "outside_link"}
+    for r in {r for r, _ in sent}:
+        for key, old in state["stamps"].items():
+            entity, row, c = key.split("|")
+            if entity == "outside" and row == r and (r, c) not in sent:
+                cells.append({"t": "outside_link", "r": r, "c": c, **old})
     return {"vector": {}, "cells": cells, "orders": orders, "tombstones": tombs}
 
 
 def to_lines(state, changes, export):
     """Server cells the bridge did not push, as change lines for upstream."""
-    here = {t: {row["id"]: row for row in export[t + "s"]} for t in ENTITIES}
-    lines = []
+    here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
+    lines, pinned = [], {}  # pinned: project -> a stamp that moved one of its pins
+    changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
+                             for key in ("cells", "tombstones")}}
+
+    def project_of(entity, row, entity_id):
+        if entity == "project":
+            return entity_id
+        if entity in ("link", "outside"):
+            return here["task"][min(tasks_of(entity, row))]["project_id"]
+        return row["project_id"]
 
     def line(stamped, entity, entity_id, project_id, op, **rest):
         wall, counter = stamped["h"] >> 16, stamped["h"] & 0xFFFF
@@ -143,7 +201,7 @@ def to_lines(state, changes, export):
         if c["t"] in ENTITIES:
             rows.setdefault((ENTITIES.index(c["t"]), c["r"]), []).append(c)
             if not c["d"].startswith(MINE):
-                state["stamps"][f"{c['t']}|{c['r']}|{c['c']}"] = {"d": c["d"], "n": c["n"], "v": c["v"]}
+                state["stamps"][f"{c['t']}|{c['r']}|{c['c']}"] = {k: c[k] for k in ("h", "d", "n", "v")}
 
     for (index, r), cells in sorted(rows.items(), key=lambda item: item[0][0]):
         t = ENTITIES[index]
@@ -163,13 +221,33 @@ def to_lines(state, changes, export):
             row = {"id": r, **values}
             if t == "task":
                 row["label_ids"] = []
-            row.setdefault("sort_order", 0)
-            here[t][r] = row
-            project = r if t == "project" else row["project_id"]
+            if t == "pin":
+                targets = {k: row.pop(f"{k}_id", None) for k in PIN_KINDS}
+                row["kind"], row["item_id"] = next((k, v) for k, v in targets.items() if v)
+            if t not in ("link", "outside"):
+                row.setdefault("sort_order", 0)
             newest = max(cells, key=lambda c: (c["h"], c["n"]))
-            line(newest, t, r, project, "create", new=row)
+            if t in ATTACHED:
+                # Its target was deleted upstream meanwhile.
+                if any(i not in here[kind] for kind, i in refs(t, row)):
+                    continue
+                twins = [x for x in here[t].values() if clashes(t, x, row)]
+                if any(x["id"] < r for x in twins):
+                    continue  # the server keeps ours and will drop this one
+                for x in twins:
+                    now = {"h": max(newest["h"], int(time.time() * 1000) * 65536), "d": "clash", "n": newest["n"]}
+                    line(now, t, x["id"], project_of(t, x, x["id"]), "delete")
+                    del here[t][x["id"]]
+            here[t][r] = row
+            line(newest, t, r, project_of(t, row, r), "create", new=row)
             continue
-        project = r if t == "project" else old["project_id"]
+        project = project_of(t, old, r)
+        if t == "pin":
+            moved = [c for c in cells if c["c"] == "sort_order" and c["v"] != old["sort_order"]]
+            if moved:
+                old["sort_order"] = moved[0]["v"]
+                pinned[project] = moved[0]
+            continue
         # A move sets completed_at itself, so the lane goes first and the real time lands on top.
         for c in sorted(cells, key=lambda c: c["c"] != "lane_id"):
             field = c["c"]
@@ -215,6 +293,11 @@ def to_lines(state, changes, export):
             line({**newest, "h": h}, "task", task, row["project_id"], "set", field="label_ids",
                  old=sorted(old), new=sorted(new))
 
+    for project, stamped in pinned.items():
+        ids = [p["id"] for p in sorted(here["pin"].values(), key=lambda p: (p["sort_order"], p["id"]))
+               if p["project_id"] == project]
+        line(stamped, "project", project, project, "order", field="pins", old=[], new=ids)
+
     for order in changes["orders"]:
         if order["d"].startswith(MINE):
             continue
@@ -226,9 +309,9 @@ def to_lines(state, changes, export):
     for tomb in changes["tombstones"]:
         if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
             old = here[tomb["t"]].get(tomb["r"])
-            if old:
-                project = tomb["r"] if tomb["t"] == "project" else old["project_id"]
-                line(tomb, tomb["t"], tomb["r"], project, "delete")
+            # A deleted task keeps its pins and links on the archived copy upstream.
+            if old and not (tomb["t"] in ATTACHED and tasks_of(tomb["t"], old) & set(state["deleted"])):
+                line(tomb, tomb["t"], tomb["r"], project_of(tomb["t"], old, tomb["r"]), "delete")
     return lines
 
 
@@ -254,6 +337,13 @@ def revivals(state, export):
             lines.append({**stamped, "entity": "task", "entity_id": task["id"], "op": "set", "field": "label_ids",
                           "old": [], "new": kept})
         del state["deleted"][task["id"]]
+        # Its pins and links went with it on the server. Ones to a task still deleted wait for that task.
+        for entity in ATTACHED:
+            for item in export_rows(export, entity):
+                needed = refs(entity, item)
+                if task["id"] in tasks_of(entity, item) and not any(i in state["deleted"] for _, i in needed):
+                    lines.append({**stamped, "id": f"revive:{item['id']}:{wall}", "entity": entity,
+                                  "entity_id": item["id"], "op": "create", "new": item})
     return to_changes(state, lines) if lines else None
 
 
