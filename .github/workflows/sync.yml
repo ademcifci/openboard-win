@@ -11,6 +11,7 @@ permissions:
 jobs:
   sync-tests:
     strategy:
+      fail-fast: false  # a macOS failure must not cancel the Linux run
       matrix:
         os: [ubuntu-latest, macos-15-intel]  # Intel pool: the arm64 pool was full (12-2026); switch back once it runs
     runs-on: ${{ matrix.os }}
