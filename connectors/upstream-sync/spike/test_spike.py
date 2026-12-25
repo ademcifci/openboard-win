@@ -30,11 +30,13 @@ def world(folder, server_exe, upstream_exe):
         response = json.loads(done.stdout)
         return response["status"], json.loads(response["body"])
 
-    status, reply = server("POST", "/v1/claim", {"secret": SECRET, "name": "bridge", "device": bridge.DEVICE})
+    device = bridge.new_device()
+    status, reply = server("POST", "/v1/claim", {"secret": SECRET, "name": "bridge", "device": device})
     assert status == 200, reply
     upstream_store.touch()
     state_file = folder / "state.json"
-    state_file.write_text(json.dumps(bridge.new_state(reply["token"])))
+    state_file.write_text(json.dumps(bridge.new_state(reply["token"], device)))
+    server.totp = reply["totp"]  # for a second sign-in
     return bridge.Upstream(upstream_exe, upstream_store), bridge.Upstream(server_exe, server_store), server, state_file
 
 

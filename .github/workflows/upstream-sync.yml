@@ -50,7 +50,7 @@ jobs:
           set -o pipefail
           mkdir -p logs
           failed=""
-          for suite in spike deletes labels planning links order paging peers https kill; do
+          for suite in spike deletes labels planning links order fields paging peers https kill; do
             echo "== $suite"
             python -u "connectors/upstream-sync/spike/test_$suite.py" full/target/release/openboard \
               upstream/core/target/release/openboard 2>&1 | tee "logs/$suite.log" || failed="$failed $suite"

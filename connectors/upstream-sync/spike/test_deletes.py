@@ -186,7 +186,7 @@ def server_project_delete(c, check):
     rows = [(t, row["id"]) for t in ("project", "lane", "task") for row in export[t + "s"]]
     tombs = [{"t": t, "r": r, "h": wall, "d": "peer", "n": n} for n, (t, r) in enumerate(rows, 1)]
     status, reply = c.server("POST", "/v1/sync", {
-        "protocol": bridge.PROTOCOL, "device": bridge.DEVICE, "vector": {},
+        "protocol": bridge.PROTOCOL, "device": json.loads(c.state_file.read_text())["device"], "vector": {},
         "changes": {"vector": {}, "cells": [], "orders": [], "tombstones": tombs}}, c.token)
     assert status == 200, reply
     assert not c.export(c.fork)["projects"], "the server kept the project"

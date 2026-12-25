@@ -18,6 +18,9 @@ Both directions are split. What goes up is cut into requests under the server's 
 first. Reply pages are collected and applied together, so that rows which belong together (a task's
 delete and its links', a new task and its lane's order) are never applied apart.
 
+Each user's bridge signs in under its own `new_device` name: a second sign-in under the same name
+revokes the first one's token.
+
 `server` is any function `(method, path, body, bearer) -> (status, dict)`; `http_server` makes the real one.
 """
 
@@ -32,7 +35,6 @@ import urllib.parse
 import urllib.request
 
 PROTOCOL = 6
-DEVICE = "upstream-bridge"
 MINE = "upstream:"  # starts the stamps any bridge pushes; `own` narrows it to one
 ATTACHED = ("link", "outside", "pin")  # hang off other rows, one per target
 ENTITIES = ("project", "lane", "label", "module", "cycle", "task", *ATTACHED)  # parents first
@@ -96,8 +98,13 @@ def own(state):
     return f"{MINE}{state['instance']}:"
 
 
-def new_state(token):
-    return {"instance": secrets.token_hex(4), "token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
+def new_device():
+    """A name to sign in with. Keep it with the token, and use it again when signing in again."""
+    return f"upstream-{secrets.token_hex(8)}"
+
+
+def new_state(token, device):
+    return {"instance": secrets.token_hex(4), "token": token, "device": device, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
             "split": False, "order_h": {},  # an upload in parts, and the newest order sent per list
             "deleted": {},  # server tombstones: id -> HLC
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
@@ -217,7 +224,8 @@ def to_changes(state, lines):
                 history(line, "title", line["old"], line["new"])
         elif op in ("archive", "restore"):
             field = "archived_at" if t == "task" else "archived"
-            value = (line["at"] if op == "archive" else None) if t == "task" else op == "archive"
+            # `at` of the line is when it was recorded, which is not always the task's archive time.
+            value = (line.get("archived_at") or line["at"] if op == "archive" else None) if t == "task" else op == "archive"
             cell(t, r, field, value, line)
         elif op == "delete":
             tombs.append({"t": TABLE.get(t, t), "r": r, **stamp(line)})
@@ -333,8 +341,9 @@ def to_lines(state, changes, export, unsent=frozenset()):
             # Deleted upstream meanwhile: the reply can still point a task at it.
             if field in ("module_id", "cycle_id") and values[field] and values[field] not in here[field[:-3]]:
                 continue
-            if field == "archived_at":
-                line(c, t, r, project, "archive" if values[field] else "restore")
+            if field == "archived_at":  # upstream takes the archive time from the line's `at`
+                line(c, t, r, project, "archive" if values[field] else "restore",
+                     **({"at": values[field]} if values[field] else {}))
             elif field == "archived":
                 line(c, t, r, project, "archive" if values[field] else "restore")
             else:
@@ -475,6 +484,13 @@ def collect(inbox, changes):
     return inbox
 
 
+def archive_times(lines, export):
+    """The archive lines with each task's own archive time, which the line does not carry."""
+    times = {t["id"]: t.get("archived_at") for t in export["tasks"]}
+    return [{**x, "archived_at": times.get(x["entity_id"])} if x["op"] == "archive" and x["entity"] == "task" else x
+            for x in lines]
+
+
 def lane_orders(lines, export):
     """An order line for each lane that new tasks went into.
 
@@ -498,7 +514,8 @@ def sync(upstream, server, state, save, crash=None):
         if lines:
             state["seq"] = lines[-1]["seq"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
-            state["pending"] = to_changes(state, theirs + lane_orders(theirs, json.loads(upstream.run("export"))))
+            export = json.loads(upstream.run("export"))
+            state["pending"] = to_changes(state, archive_times(theirs, export) + lane_orders(theirs, export))
             save(state)
 
     while True:
@@ -512,7 +529,7 @@ def sync(upstream, server, state, save, crash=None):
             key = f"{order['t']}|{order['r']}"
             state["order_h"][key] = max(order["h"], state["order_h"].get(key, 0))
         status, reply = server("POST", "/v1/sync",
-                               {"protocol": PROTOCOL, "device": DEVICE, "vector": state["vector"],
+                               {"protocol": PROTOCOL, "device": state["device"], "vector": state["vector"],
                                 "changes": changes}, state["token"])
         if status != 200:
             raise RuntimeError(f"server {status}: {reply}")

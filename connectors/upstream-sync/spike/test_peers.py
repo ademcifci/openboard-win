@@ -1,18 +1,32 @@
 """`python test_peers.py OPENBOARD-WITH-SYNC [UPSTREAM-OPENBOARD]`, on temporary stores only.
 
-Two upstream stores, each with its own bridge, through one server. They share one sign-in.
+Two upstream stores, each with its own bridge and its own sign-in, through one server.
 """
 
+import base64
+import hashlib
+import hmac
 import json
+import struct
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 import bridge
 from test_deletes import Case
 from test_links import step
 from test_paging import decorated, full
+
+
+def code(otpauth):
+    """The current one-time sign-in code."""
+    seed = urllib.parse.parse_qs(urllib.parse.urlsplit(otpauth).query)["secret"][0]
+    mac = hmac.new(base64.b32decode(seed + "=" * (-len(seed) % 8)), struct.pack(">Q", int(time.time()) // 30),
+                   hashlib.sha1).digest()
+    number = struct.unpack(">I", mac[mac[19] & 15:][:4])[0] & 0x7FFFFFFF
+    return f"{number % 1_000_000:06}"
 
 
 class Peers(Case):
@@ -24,7 +38,11 @@ class Peers(Case):
         store.touch()
         self.other = bridge.Upstream(exes[1], store)
         self.other_state = Path(folder) / "other.json"
-        bridge.save_file(self.other_state, bridge.new_state(self.token))
+        device = bridge.new_device()
+        status, reply = self.server("POST", "/v1/login",
+                                    {"code": code(self.server.totp), "name": "second", "device": device})
+        assert status == 200, (status, reply)
+        bridge.save_file(self.other_state, bridge.new_state(reply["token"], device))
 
     def sync(self, upstream, state_file):
         state = json.loads(state_file.read_text(encoding="utf-8"))
@@ -113,8 +131,9 @@ def deletes(c, check):
 def starting_over(c, check):
     decorated(c, c.upstream, 8)
     c.settle()
-    bridge.save_file(c.other_state, bridge.new_state(c.token))
-    bridge.save_file(c.state_file, bridge.new_state(c.token))
+    for path in (c.other_state, c.state_file):
+        old = json.loads(path.read_text(encoding="utf-8"))
+        bridge.save_file(path, bridge.new_state(old["token"], old["device"]))
     c.settle()
     same(c, check, "both bridges reset")
     step(c, "upstream", "add", "SHR", "After the reset")

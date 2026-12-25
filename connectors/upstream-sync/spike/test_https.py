@@ -92,13 +92,14 @@ class World:
         self.proxy = Proxy(folder, self.serve.port)
         self.trust = ssl.create_default_context(cafile=self.proxy.certificate)
         self.server = bridge.http_server(self.proxy.url, self.trust)
-        status, reply = self.server("POST", "/v1/claim", {"secret": SECRET, "name": "bridge", "device": bridge.DEVICE})
+        device = bridge.new_device()
+        status, reply = self.server("POST", "/v1/claim", {"secret": SECRET, "name": "bridge", "device": device})
         assert status == 200, (status, reply)
         upstream_store.touch()
         self.upstream = bridge.Upstream(upstream_exe, upstream_store)
         self.fork = bridge.Upstream(server_exe, server_store)
         self.state_file = folder / "state.json"
-        bridge.save_file(self.state_file, bridge.new_state(reply["token"]))
+        bridge.save_file(self.state_file, bridge.new_state(reply["token"], device))
 
     def export(self, side):
         return json.loads(side.run("export"))
@@ -192,8 +193,8 @@ def large(w, check):
     other = w.state_file.parent / "second.sqlite"
     other.touch()
     w.upstream = bridge.Upstream(w.upstream.exe, other)
-    token = json.loads(w.state_file.read_text(encoding="utf-8"))["token"]  # the same sign-in, starting over
-    bridge.save_file(w.state_file, bridge.new_state(token))
+    old = json.loads(w.state_file.read_text(encoding="utf-8"))  # the same sign-in, starting over
+    bridge.save_file(w.state_file, bridge.new_state(old["token"], old["device"]))
     w.settle()
     check("a second, empty store downloads it all", full(w, w.upstream) == full(w, w.fork),
           [len(full(w, w.upstream)["tasks"]), len(full(w, w.fork)["tasks"])])
