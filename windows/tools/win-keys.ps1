@@ -1650,6 +1650,7 @@ try {
             Open-ConnectorsDialog
             Invoke-ConfirmButton "Run Asker now"
             if (-not (Find-ByNameAndType "Send: Send the report" ([Windows.Automation.ControlType]::Button) 10000)) { throw "The question did not show on the connector's row." }
+            Start-Sleep -Seconds 5 # the 4 s check must see the question while this dialog is still open
             Send "{ESC}"
             Close-Settings
             # The dialog over the window comes with the next 4 s check of the connectors.
