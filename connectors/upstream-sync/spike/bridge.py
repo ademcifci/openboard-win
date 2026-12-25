@@ -1,10 +1,13 @@
-"""Throwaway spike: two-way sync of projects, lanes and tasks between an `openboard` store and a
+"""Throwaway spike: two-way sync of projects, lanes, labels and tasks between an `openboard` store and a
 sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
 server cells come back as change lines for `openboard apply`.
 
 A server delete wins over a later server edit. A task the server deleted is sent again, whole, if it
 is still live upstream after the delete was applied there: it was restored, or edited after the delete
 and before upstream heard of it. Editing the archived copy does not revive it.
+
+Upstream changes a task's label list as one field; the server holds one row per task and label. The
+bridge sends what was added and removed, and builds the list again on the way down.
 
 `server` is any function `(method, path, body, bearer) -> (status, dict)`.
 """
@@ -17,7 +20,7 @@ import time
 PROTOCOL = 6
 DEVICE = "upstream-bridge"
 MINE = "upstream:"  # stamps the bridge pushes, so they are not sent back down
-ENTITIES = ("project", "lane", "task")
+ENTITIES = ("project", "lane", "label", "task")  # parents first
 LOCAL = {"project": {"next_number": 1}, "task": {"agent": "", "agent_session": "", "agent_claim": ""}}
 
 
@@ -35,7 +38,8 @@ class Upstream:
 
 def new_state(token):
     return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [],
-            "deleted": {}}  # server tombstones: id -> HLC
+            "deleted": {},  # server tombstones: id -> HLC
+            "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
 
 
 def column(value):
@@ -92,7 +96,18 @@ def to_changes(state, lines):
                 cell(t, r, c, v, line)
             if t == "task":
                 history(line, "restored" if line.get("revive") else "created", "", line["new"]["title"])
-        elif op == "set" and line["field"] != "label_ids":
+        elif op == "set" and line["field"] == "label_ids":
+            old, new = set(line["old"] or []), set(line["new"])
+            for label in sorted(old ^ new):
+                pair = f"{r}|{label}"
+                stamped = stamp(line)
+                state["pairs"][pair] = stamped["h"]
+                state["label_h"][r] = max(stamped["h"], state["label_h"].get(r, 0))
+                if label in new:
+                    cells.append({"t": "task_label", "r": pair, "c": "present", "v": None, **stamped})
+                else:
+                    tombs.append({"t": "task_label", "r": pair, **stamped})
+        elif op == "set":
             cell(t, r, line["field"], line["new"], line)
             if t == "task" and line["field"] == "title":
                 history(line, "title", line["old"], line["new"])
@@ -118,6 +133,10 @@ def to_lines(state, changes, export):
         lines.append({"id": f"{device}:{stamped['n']}", "clock": f"{wall:013}-{counter:04x}-{device}",
                       "at": wall, "device": device, "actor": "sync", "entity": entity,
                       "entity_id": entity_id, "project_id": project_id, "op": op, **rest})
+
+    for tomb in changes["tombstones"]:
+        if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
+            state["deleted"][tomb["r"]] = tomb["h"]
 
     rows = {}
     for c in changes["cells"]:
@@ -163,6 +182,36 @@ def to_lines(state, changes, export):
             else:
                 line(c, t, r, project, "set", field=field, old=old.get(field), new=values[field])
 
+    # Labels, after the rows they join: the newest server add or remove of each pair.
+    pairs = {}
+    for on, items in ((True, changes["cells"]), (False, changes["tombstones"])):
+        for x in items:
+            if x["t"] == "task_label" and not x["d"].startswith(MINE) and x["h"] >= state["pairs"].get(x["r"], 0):
+                if x["r"] not in pairs or x["h"] > pairs[x["r"]][0]["h"]:
+                    pairs[x["r"]] = (x, on)
+    by_task = {}
+    for pair, change in pairs.items():
+        task, label = pair.split("|")
+        by_task.setdefault(task, []).append((label, *change))
+    for task, edits in by_task.items():
+        row = here["task"].get(task)
+        # A deleted task keeps its labels on the archived copy upstream.
+        if row is None or task in state["deleted"]:
+            continue
+        old = set(row["label_ids"])
+        new = set(old)
+        for label, _, on in edits:
+            if not on:
+                new.discard(label)
+            elif label in here["label"]:
+                new.add(label)
+        if new != old:
+            newest = max((x for _, x, _ in edits), key=lambda x: x["h"])
+            # The server has already merged what upstream sent, so this must not lose to it.
+            h = max(newest["h"], state["label_h"].get(task, 0) + 1)
+            line({**newest, "h": h}, "task", task, row["project_id"], "set", field="label_ids",
+                 old=sorted(old), new=sorted(new))
+
     for order in changes["orders"]:
         if order["d"].startswith(MINE):
             continue
@@ -173,7 +222,6 @@ def to_lines(state, changes, export):
             line(order, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
     for tomb in changes["tombstones"]:
         if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
-            state["deleted"][tomb["r"]] = tomb["h"]
             old = here[tomb["t"]].get(tomb["r"])
             if old:
                 project = tomb["r"] if tomb["t"] == "project" else old["project_id"]
@@ -196,6 +244,10 @@ def revivals(state, export):
         lane = sorted((t for t in export["tasks"] if t["lane_id"] == task["lane_id"]), key=lambda t: t["sort_order"])
         lines.append({**stamped, "entity": "lane", "entity_id": task["lane_id"], "op": "order", "field": "tasks",
                       "new": [t["id"] for t in lane]})
+        kept = [label for label in task["label_ids"] if label not in state["deleted"]]
+        if kept:
+            lines.append({**stamped, "entity": "task", "entity_id": task["id"], "op": "set", "field": "label_ids",
+                          "old": [], "new": kept})
         del state["deleted"][task["id"]]
     return to_changes(state, lines) if lines else None
 
