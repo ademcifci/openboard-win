@@ -691,6 +691,22 @@ async function refresh() {
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; await refresh(); }
   };
+  // One step among the cards shown in this lane (or swimlane cell); hidden cards keep their place.
+  const shownBeside = (task: Task, button: HTMLElement) => {
+    const row = swimRows.find((item) => item.key === button.closest<HTMLElement>("section")?.dataset.row);
+    return visibleTasks.filter((item) => item.lane_id === task.lane_id && (!row || inRow(item, row))).map((item) => item.id);
+  };
+  const moveInLane = async (task: Task, slot: number, button: HTMLElement) => {
+    if (!current || editing) return;
+    const shown = shownBeside(task, button), expected = tasks.filter((item) => item.lane_id === task.lane_id).map((item) => item.id);
+    const others = (ids: string[]) => ids.filter((id) => id !== task.id);
+    try {
+      await call("move_task_to", { project_id: current.id, lane_id: task.lane_id, id: task.id, expected, index: swimlaneIndex(others(expected), others(shown), slot) });
+      $("board-status").textContent = `${task.title} moved to position ${slot + 1} of ${shown.length}.`;
+      await refresh(); void syncNow();
+      button.focus(); // its card moved in the page
+    } catch (error) { $("board-status").textContent = `Could not move task: ${(error as Error).message}`; await refresh(); }
+  };
   // Drop onto a card: insert above it, or below it from its lower half (as on the desktop board).
   const dropOnTask = async (event: DragEvent, target: Task) => {
     const task = draggedTask; draggedTask = undefined;
@@ -808,16 +824,20 @@ async function refresh() {
     const change = (changes: Record<string, unknown>, done: string) => changeTask(task, changes, done);
     const item = menuItem;
     const names = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name);
+    const shown = shownBeside(task, button), at = shown.indexOf(task.id);
+    // Move and Lane sit near the top: they are the way to move a card without dragging.
     render(html`${item("Open details", () => openTask(task))}
       ${item("Edit", () => renameTask(task, project))}
       ${item("Rename…", () => renameTask(task, project))}
+      ${shown.length > 1 ? menuGroup("Move", html`${at > 0 ? item("Move up", () => moveInLane(task, at - 1, button)) : null}${at < shown.length - 1 ? item("Move down", () => moveInLane(task, at + 1, button)) : null}${
+        at > 1 ? item("Move to top", () => moveInLane(task, 0, button)) : null}${at < shown.length - 2 ? item("Move to bottom", () => moveInLane(task, shown.length - 1, button)) : null}`) : null}
+      ${menuGroup("Lane", lanes.map((lane) => item(lane.name, () => moveTask(task, lane, expectFocus(view === "board" ? "leave" : "keep", task.id)), task.lane_id === lane.id)))}
       ${isDone(task) ? null : item("Mark done", () => markDone(task))}
       ${held(task) ? item("Release from agent", () => releaseTask(task)) : null}
       ${item(pinned("task", task.id) ? "Unpin" : "Pin", () => togglePin("task", task.id))}
       ${item("Copy ID", () => copyId(task))}
       ${item("Add link…", () => addLinkTo(task.id))}
       ${menuGroup("Priority", ["none", "low", "medium", "high", "urgent"].map((value) => item(capital(value), () => change({ priority: value }, `priority ${value}`), task.priority === value)))}
-      ${menuGroup("Lane", lanes.map((lane) => item(lane.name, () => moveTask(task, lane, expectFocus(view === "board" ? "leave" : "keep", task.id)), task.lane_id === lane.id)))}
       ${menuGroup("Type", ["task", "bug", "feature", "improvement"].map((value) => item(capital(value), () => change({ type: value }, `type ${value}`), task.kind === value)))}
       ${labels.length ? menuGroup("Labels", labels.map((label) => {
         const on = task.label_ids.includes(label.id);
