@@ -217,15 +217,33 @@ if (signoutStage === "erase" || signoutStage === "manual") {
   localStorage.removeItem("openboard.sync.token");
 }
 
+let unsent: boolean | undefined; // some change here has not reached the server; undefined: could not check
+async function checkUnsent() {
+  unsent = await call("sync_pending", { server: appBase.replace(/\/$/, "") }).catch(() => undefined); // the key worker.ts syncs under
+  mirrorSync();
+}
+// A live region: writing the same words again on every poll would announce them again.
+const setSyncStatus = (text: string) => { if ($("sync-status").textContent !== text) $("sync-status").textContent = text; };
+
 async function syncNow() {
   if (!syncToken || signoutStage || !window.isSecureContext) return;
+  void checkUnsent(); // every edit ends here, so the line follows it at once
   if (syncing) { syncAgain = true; await syncing; return; }
   const token = syncToken;
+  const slow = setTimeout(() => setSyncStatus("Syncing…"), 1000); // not for every quick poll
   syncing ??= call("sync_once", { token, base: appBase }).then(async () => {
-    $("sync-status").textContent = "Synced";
+    clearTimeout(slow);
+    setUi("lastSync", String(Date.now()));
+    setSyncStatus("Synced");
+    $("sync-form").hidden = true;
+    await checkUnsent();
     await refresh();
   }).catch(async (error) => {
-    $("sync-status").textContent = `Sync failed: ${error.message}`;
+    clearTimeout(slow);
+    setSyncStatus(!/could not reach the server/i.test(String(error.message)) ? `Sync failed: ${error.message}`
+      : navigator.onLine ? "Can't reach the server. Changes are kept on this device; trying again."
+      : "Offline. Changes are kept on this device and sync when the connection returns.");
+    await checkUnsent();
     // The sign-in ran out (90 days) or another device removed this one: back to the sign-in card. Local changes stay and sync after signing in.
     if (/sign-in has expired|unpaired this one/i.test(String(error.message)) && syncToken === token) { // not "Sign in again." alone: a host that drops the Authorization header says that on every call
       syncToken = ""; localStorage.removeItem("openboard.sync.token");
@@ -234,7 +252,12 @@ async function syncNow() {
       setSignedIn(false);
       await probeServer();
       applyServerState();
-      $("gate-status").textContent = "Your sign-in ended. Sign in again with a code from your authenticator app.";
+      $("gate-status").textContent = "Your sign-in ended. Sign in again with a code from your authenticator app. Changes made here are kept and sync after you sign in.";
+    } else if (/sign in again/i.test(String(error.message)) && syncToken === token && $("sync-form").hidden) {
+      // A server restored from before this sign-in refuses the token: offer the form, keeping the token in case it is the host's fault.
+      await probeServer();
+      applyServerState();
+      $("sync-form").hidden = false;
     }
   }).finally(() => {
     syncing = undefined;
@@ -270,9 +293,10 @@ function setSignedIn(signedIn: boolean) {
   $("sync-signout").hidden = !signedIn;
   $("sync-devices").hidden = !signedIn || !!signoutStage;
   $("sync-status").textContent = signedIn ? "Connecting…" : "Not signed in";
+  void showLastBackup();
 }
 
-$("sync-now").onclick = () => { void syncNow(); };
+$("sync-now").onclick = () => { setSyncStatus("Syncing…"); void syncNow(); };
 
 async function refreshDevices() {
   const token = syncToken;
@@ -426,6 +450,7 @@ $("sync-signout").onclick = async () => {
       signoutStage = "erase";
       syncToken = "";
       localStorage.removeItem("openboard.sync.token");
+      localStorage.removeItem("openboard.ui.lastSync");
       if (retry) clearTimeout(retry);
       socket?.close();
     }
@@ -454,10 +479,18 @@ $("sync-signout").onclick = async () => {
 let lastSyncText = "";
 const mirrorSync = () => {
   const text = ($("sync-status").textContent ?? "").trim() || "Not signed in";
-  const state = /fail|incomplete|could not|requires|interrupted|clear this/i.test(text) ? "error" : text === "Synced" ? "ok" : text === "Connecting…" ? "busy" : "off";
+  const at = new Date(Number(ui("lastSync")));
+  const synced = text === "Synced";
+  const failed = /fail|incomplete|could not|requires|interrupted|clear this/i.test(text);
+  const state = failed ? "error" : synced ? (unsent ? "busy" : "ok") : text === "Connecting…" || text === "Syncing…" ? "busy" : "off";
+  const away = /^(Offline|Can't reach the server)/.exec(text)?.[0];
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const line = failed ? "Sync needs attention" : away ?? (synced ? (unsent ? "Unsynced changes" : `Synced at ${at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString()}, ${time}`}`) : text);
   $("sync-dot").dataset.state = state;
-  $("sync-line-text").textContent = state === "error" ? "Sync needs attention" : state === "ok" ? `Synced at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : text;
-  if (text !== lastSyncText) { lastSyncText = text; $("sync-announce").textContent = text; } // the poll sets "Synced" every few seconds; announce changes only
+  $("sync-line-text").textContent = unsent && (failed || away) ? `${line}, unsynced changes` : line;
+  $("sync-detail").textContent = !syncToken ? "" : `${at.getTime() ? `Last successful sync: ${at.toLocaleString()}.` : "Not synced yet."} ${unsent === undefined ? "Could not check for unsynced changes." : unsent ? "Some changes on this device have not reached the server yet." : "All changes on this device have reached the server."}`;
+  // The poll sets "Synced" every few seconds; announce settled changes only.
+  if (text !== lastSyncText && text !== "Syncing…") { lastSyncText = text; $("sync-announce").textContent = text; }
 };
 new MutationObserver(mirrorSync).observe($("sync-status"), { childList: true, characterData: true, subtree: true });
 setSignedIn(!!syncToken || !!signoutStage);
@@ -2105,7 +2138,7 @@ async function exportAll() {
 async function showLastBackup() {
   const at = Number(ui("lastBackup"));
   const kept = await navigator.storage?.persisted?.().catch(() => false);
-  $("last-backup").textContent = `${at ? `Last backup downloaded ${new Date(at).toLocaleDateString()}.` : "No backup downloaded yet."} ${kept ? "This browser has agreed to keep the data." : "The browser may clear this data, so keep a backup."}`;
+  $("last-backup").textContent = `${at ? `Last JSON export downloaded ${new Date(at).toLocaleDateString()}.` : "No JSON export downloaded yet."} ${kept ? "This browser has agreed to keep the data." : "The browser may clear this data, so keep a JSON export."}${syncToken ? " The sync server holds the other copy of your synced data. A JSON export is not a full server snapshot: whoever runs the server should schedule snapshots (see the web README)." : ""}`;
 }
 // Browser storage can be cleared, so a device that is not synced gets a reminder after a week without a download. The week starts at the first visit with tasks.
 async function backupNotice() {
@@ -2119,14 +2152,13 @@ async function backupNotice() {
   if (!count) return;
   if (!since) { setUi("backupSnooze", String(Date.now())); return; }
   render(html`<h2 id="backup-notice-heading">Back up your data</h2>
-    <p>This browser holds the only copy of your tasks and may clear it. Download a backup file and keep it somewhere safe.</p>
-    <div class="detail-actions"><button type="button" class="primary" @click=${() => { void exportAll(); }}>Download backup</button>
+    <p>This browser holds the only copy of your tasks and may clear it. Download a JSON export and keep it somewhere safe.</p>
+    <div class="detail-actions"><button type="button" class="primary" @click=${() => { void exportAll(); }}>Download JSON export</button>
       <button type="button" @click=${() => { setUi("backupSnooze", String(Date.now())); box.hidden = true; focusIfLost(() => $("project-title")); }}>Not now</button></div>`, box);
   box.hidden = false;
   $("status").textContent = "Back up your data: this browser holds the only copy of your tasks.";
 }
 $("export").onclick = exportAll;
-void showLastBackup();
 $("import").onclick = () => $<HTMLInputElement>("import-file").click();
 $<HTMLInputElement>("import-file").onchange = async (event) => {
   const input = event.target as HTMLInputElement;
@@ -2151,7 +2183,7 @@ function paletteCommands(taskId: string): Command[] {
   return [
     ...(editing ? [] : [{ name: "Go to Home", run: () => $("home-button").click() }, { name: "New project…", keys: "Ctrl+Alt+O", run: openNewProject }]),
     { name: "Settings", keys: "Ctrl+,", run: () => openSettings() }, { name: "Keyboard shortcuts", keys: "F1", run: openShortcuts },
-    { name: "Hide or show sidebar", keys: "Ctrl+\\", run: toggleSidebar }, { name: "Export all data (backup)", run: exportAll },
+    { name: "Hide or show sidebar", keys: "Ctrl+\\", run: toggleSidebar }, { name: "Export all data (JSON)", run: exportAll },
     ...(editing ? [] : [{ name: "Import data…", run: () => $("import").click() }]),
     ...(inProject ? [
       { name: "Show Overview", run: () => setTab("overview") }, { name: "Show Tasks", run: () => setTab("tasks") }, { name: "Show Modules", run: () => setTab("modules") }, { name: "Show Labels", run: () => setTab("labels") },
@@ -2215,6 +2247,7 @@ function openPalette() {
 navigator.storage?.persist?.();
 if (window.isSecureContext && "serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
 window.addEventListener("online", () => { void syncNow(); });
+window.addEventListener("offline", () => { void syncNow(); });
 window.addEventListener("hashchange", () => { void openHash().then(() => refresh()); });
 if (signoutStage) openSettings("sync"); // the interrupted sign-out is finished from Settings > Sync
 else openHash().then(() => refresh()).then(backupNotice).catch((e) => ($("status").textContent = `Error: ${e.message}`));

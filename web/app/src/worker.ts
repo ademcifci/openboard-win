@@ -26,7 +26,7 @@ async function syncOnce(token: string, base: string): Promise<void> {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: request.body,
         cache: "no-store",
-      });
+      }).catch(() => { throw new Error("Could not reach the server."); }); // browsers word this differently
       const done = JSON.parse(call("sync_accept", JSON.stringify({ status: response.status, body: await response.text() })));
       if (done) return;
     }

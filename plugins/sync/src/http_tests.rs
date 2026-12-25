@@ -589,3 +589,95 @@ fn retitle(s: &ProjectStore, project: &str, title: &str) {
     t.title = title.into();
     s.update_task(t).unwrap();
 }
+
+/// The `backup` command, which is both the snapshot and (reversed) the restore.
+fn snapshot(s: &ProjectStore) -> (Arc<ProjectStore>, Cleanup) {
+    let from: String = s.connection().query_row("SELECT file FROM pragma_database_list", [], |r| r.get(0)).unwrap();
+    let to = fresh_path();
+    let args = ["--store", &from, "backup", &to.to_string_lossy()].map(str::to_string);
+    assert_eq!(openboard_core::cli::run(args.to_vec()), 0);
+    (open(&to), Cleanup(vec![to]))
+}
+
+fn titles(s: &ProjectStore, project: &str) -> Vec<String> {
+    s.tasks(project.to_string()).unwrap().into_iter().map(|t| t.title).collect()
+}
+
+#[test]
+fn a_restored_server_gets_everything_back_in_one_sync() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let token = claimed(&s, "a");
+    let p = a.create_project("Restore".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    sync_via(&a, &s, &token, 1000);
+    let (old, _fo) = snapshot(&s);
+    a.create_task(lane, "after the snapshot".into(), false).unwrap();
+    sync_via(&a, &s, &token, 1000);
+    // A device that signed in after the snapshot is unknown to it, and is told only this.
+    let late = signed_in(&s, "late", NOW + 60);
+    let (status, v) = call(&old, NOW + 60, "POST", "/v1/sync", Some(&late), json!({}));
+    assert_eq!((status, v["error"]["message"].as_str()), (401, Some("Sign in again.")));
+    sync_via(&a, &old, &token, 1000);
+    assert_eq!(titles(&old, &p.id), ["after the snapshot"]);
+}
+
+#[test]
+fn clients_receive_changes_made_after_a_restore() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let (b, _fb) = peer("b");
+    let ta = claimed(&s, "a");
+    let tb = signed_in(&s, "b", NOW + 60);
+    let p = b.create_project("Restore".into()).unwrap();
+    let lane = b.lanes(p.id.clone()).unwrap()[0].id.clone();
+    b.create_task(lane.clone(), "first".into(), false).unwrap();
+    sync_via(&b, &s, &tb, 1000);
+    sync_via(&a, &s, &ta, 1000);
+    let (old, _fo) = snapshot(&s);
+    // Enough after the snapshot that the server's old numbering is far ahead of the restored one.
+    for n in 0..50 {
+        tick();
+        retitle(&b, &p.id, &format!("title {n}"));
+        sync_via(&b, &s, &tb, 1000);
+    }
+    sync_via(&a, &s, &ta, 1000);
+    b.create_task(lane, "after the restore".into(), false).unwrap();
+    sync_via(&b, &old, &tb, 1000);
+    sync_via(&a, &old, &ta, 1000);
+    assert!(titles(&a, &p.id).contains(&"after the restore".to_string()), "{:?}", titles(&a, &p.id));
+}
+
+#[test]
+fn pending_is_durable_and_clears_only_on_acknowledgement() {
+    let (s, _fs) = server();
+    let (a, _fa) = peer("a");
+    let token = claimed(&s, "a");
+    let at = "http://server.test";
+    let waiting = |c: &ProjectStore| super::http::pending(c, at).unwrap();
+    let p = a.create_project("Pending".into()).unwrap();
+    let lane = a.lanes(p.id.clone()).unwrap()[0].id.clone();
+    assert!(waiting(&a));
+    sync_via(&a, &s, &token, 1000);
+    assert!(!waiting(&a));
+    a.create_task(lane, "edit".into(), false).unwrap();
+    let lost = client_sync_with(
+        &a,
+        at,
+        &token,
+        |req| {
+            handle_with(&s, NOW, &req, 1000);
+            Err(crate::invalid("The connection dropped."))
+        },
+        1000,
+    );
+    assert!(lost.is_err());
+    let path: String = a.connection().query_row("SELECT file FROM pragma_database_list", [], |r| r.get(0)).unwrap();
+    assert!(waiting(&open(std::path::Path::new(&path))), "unacknowledged, also after reopening");
+    sync_via(&a, &s, &token, 1000);
+    assert!(!waiting(&a));
+    a.delete_task(a.tasks(p.id.clone()).unwrap()[0].id.clone()).unwrap();
+    assert!(waiting(&a), "a delete counts");
+    sync_via(&a, &s, &token, 1000);
+    assert!(!waiting(&a));
+}
