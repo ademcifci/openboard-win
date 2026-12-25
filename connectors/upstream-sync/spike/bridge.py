@@ -1,4 +1,4 @@
-"""Throwaway spike: two-way sync of projects, lanes, labels, modules, cycles, tasks,
+"""Throwaway spike: two-way sync of projects (and their order), lanes, labels, modules, cycles, tasks,
 pins, item links and outside links between an `openboard` store and a sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
 server cells come back as change lines for `openboard apply`.
 
@@ -11,6 +11,8 @@ bridge sends what was added and removed, and builds the list again on the way do
 
 The server allows one pin per item, one link per source, kind and target, and one outside link per
 connector and item; of two, the lower id stays. The bridge applies the same rule upstream.
+Upstream also refuses blocking links that make a cycle, which the server accepts: a link upstream
+refuses for that is deleted from the server.
 
 `server` is any function `(method, path, body, bearer) -> (status, dict)`.
 """
@@ -119,9 +121,9 @@ def to_changes(state, lines):
             if line["field"] in ("lanes", "tasks"):
                 kind = "project_lanes" if line["field"] == "lanes" else "lane_tasks"
                 orders.append({"t": kind, "r": r, "ids": line["new"], **stamp(line)})
-            elif line["field"] == "pins":  # the server keeps pin order on each pin
-                for index, pin in enumerate(line["new"]):
-                    cell("pin", pin, "sort_order", index, line)
+            elif line["field"] in ("projects", "pins"):  # the server keeps these orders on each row
+                for index, row_id in enumerate(line["new"]):
+                    cell(line["field"][:-1], row_id, "sort_order", index, line)
             continue
         if t not in ENTITIES:
             continue  # out of the spike's scope
@@ -172,7 +174,7 @@ def to_changes(state, lines):
 def to_lines(state, changes, export):
     """Server cells the bridge did not push, as change lines for upstream."""
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
-    lines, pinned = [], {}  # pinned: project -> a stamp that moved one of its pins
+    lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
     changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
                              for key in ("cells", "tombstones")}}
 
@@ -201,6 +203,10 @@ def to_lines(state, changes, export):
         if c["t"] in ENTITIES:
             rows.setdefault((ENTITIES.index(c["t"]), c["r"]), []).append(c)
             if not c["d"].startswith(MINE):
+                mine = state["stamps"].get(f"{c['t']}|{c['r']}|{c['c']}")
+                # The reply is from before this request: a position upstream has since changed is stale.
+                if c["c"] == "sort_order" and mine and c["h"] < mine["h"]:
+                    continue
                 state["stamps"][f"{c['t']}|{c['r']}|{c['c']}"] = {k: c[k] for k in ("h", "d", "n", "v")}
 
     for (index, r), cells in sorted(rows.items(), key=lambda item: item[0][0]):
@@ -208,6 +214,9 @@ def to_lines(state, changes, export):
         cells = [c for c in cells if not c["d"].startswith(MINE)]
         if not cells:
             continue
+        if t in ("project", "pin"):
+            cells = [c for c in cells if not (c["c"] == "sort_order" and
+                     c["h"] < state["stamps"].get(f"{t}|{r}|sort_order", c)["h"])]
         values = {c["c"]: c["v"] for c in cells if c["c"] not in ("present", *LOCAL.get(t, {}))}
         if "archived" in values:
             values["archived"] = bool(values["archived"])
@@ -242,16 +251,18 @@ def to_lines(state, changes, export):
             line(newest, t, r, project_of(t, row, r), "create", new=row)
             continue
         project = project_of(t, old, r)
-        if t == "pin":
-            moved = [c for c in cells if c["c"] == "sort_order" and c["v"] != old["sort_order"]]
-            if moved:
-                old["sort_order"] = moved[0]["v"]
-                pinned[project] = moved[0]
-            continue
+        if t in ("project", "pin"):
+            for c in cells:
+                if c["c"] == "sort_order" and c["v"] != old["sort_order"]:
+                    old["sort_order"] = c["v"]
+                    moved[("projects", "") if t == "project" else ("pins", project)] = c
+            if t == "pin":
+                continue
         # A move sets completed_at itself, so the lane goes first and the real time lands on top.
         for c in sorted(cells, key=lambda c: c["c"] != "lane_id"):
             field = c["c"]
-            if field not in values or old.get(field) == values[field]:
+            # Positions never travel as a field: projects and pins go as orders, lanes and tasks have their own.
+            if field == "sort_order" or field not in values or old.get(field) == values[field]:
                 continue
             # Deleted upstream meanwhile: the reply can still point a task at it.
             if field in ("module_id", "cycle_id") and values[field] and values[field] not in here[field[:-3]]:
@@ -293,10 +304,12 @@ def to_lines(state, changes, export):
             line({**newest, "h": h}, "task", task, row["project_id"], "set", field="label_ids",
                  old=sorted(old), new=sorted(new))
 
-    for project, stamped in pinned.items():
-        ids = [p["id"] for p in sorted(here["pin"].values(), key=lambda p: (p["sort_order"], p["id"]))
-               if p["project_id"] == project]
-        line(stamped, "project", project, project, "order", field="pins", old=[], new=ids)
+    for (field, project), stamped in moved.items():
+        rows_here = here["project" if field == "projects" else "pin"].values()
+        tie = "created_at" if field == "projects" else "id"
+        ids = [x["id"] for x in sorted(rows_here, key=lambda x: (x["sort_order"], x[tie]))
+               if field == "projects" or x["project_id"] == project]
+        line(stamped, "project", project, project, "order", field=field, old=[], new=ids)
 
     for order in changes["orders"]:
         if order["d"].startswith(MINE):
@@ -347,6 +360,19 @@ def revivals(state, export):
     return to_changes(state, lines) if lines else None
 
 
+def removals(state, lines, refusals):
+    """Tombstones for the blocking links upstream refused because they close a cycle."""
+    refused = {x["id"] for x in refusals if "blocking cycle" in x["reason"]}
+    d = MINE + "cycle"
+    tombs = []
+    for line in lines:
+        if line["id"] in refused and line["entity"] == "link" and line["op"] == "create":
+            state["counters"][d] = state["counters"].get(d, 0) + 1
+            tombs.append({"t": "item_link", "r": line["entity_id"], "h": int(time.time() * 1000) * 65536, "d": d,
+                          "n": state["counters"][d]})
+    return tombs
+
+
 def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
     counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
@@ -372,6 +398,7 @@ def sync(upstream, server, state, save, crash=None):
         counts["pushed"] += len(changes["cells"]) + len(changes["orders"]) + len(changes["tombstones"])
 
         lines = to_lines(state, reply["changes"], json.loads(upstream.run("export")))
+        summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
             summary = json.loads(upstream.run("apply", stdin="".join(json.dumps(x) + "\n" for x in lines)))
@@ -381,8 +408,13 @@ def sync(upstream, server, state, save, crash=None):
         if crash == "after-apply":
             raise SystemExit(3)
 
-        # 2. Only now move the cursors. Revivals are queued in the same save, after the deletes were applied.
-        state["pending"] = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
+        # 2. Only now move the cursors. Revivals and refused links are queued in the same save.
+        queued = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
+        tombs = removals(state, lines, summary["refusals"])
+        if tombs:
+            queued = queued or {"vector": {}, "cells": [], "orders": [], "tombstones": []}
+            queued["tombstones"] += tombs
+        state["pending"] = queued
         for key, value in (reply["changes"].get("through") or {}).items():
             state["vector"][key] = value
         save(state)

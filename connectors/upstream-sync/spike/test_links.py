@@ -142,12 +142,28 @@ def same_outside(c, check):
     quiet(c, check)
 
 
-def opposite_blocks(c, check):
+def opposite_blocks(first, second):
+    """Whichever was made first, upstream's link stays: it refuses the other, which is then deleted."""
+    def case(c, check):
+        ends = {"upstream": ("SHR-1", "SHR-2"), "fork": ("SHR-2", "SHR-1")}
+        for side in (first, second):
+            step(c, side, "link", ends[side][0], "blocks", ends[side][1])
+        c.settle()
+        agree(c, check, "upstream's link on both sides", "links", [("Doomed", "blocks", "Other")])
+        quiet(c, check)
+    return case
+
+
+def longer_cycle(c, check):
+    step(c, "upstream", "add", "SHR", "Third")
+    c.settle()
     step(c, "upstream", "link", "SHR-1", "blocks", "SHR-2")
-    step(c, "fork", "link", "SHR-2", "blocks", "SHR-1")
+    step(c, "fork", "link", "SHR-2", "blocks", "SHR-3")
+    step(c, "fork", "link", "SHR-3", "blocks", "SHR-1")
     c.settle()
     a, b = view(c, c.upstream)["links"], view(c, c.fork)["links"]
-    check("two tasks blocking each other: sides agree", a == b, [a, b])
+    check("a cycle of three: sides agree on two links", a == b and len(a) == 2, [a, b])
+    quiet(c, check)
 
 
 def decorated(c):
@@ -254,7 +270,9 @@ CASES = {
     "same pin, server has the lower id": same_pin("pin-z", "pin-a"),
     "same link on both sides": same_link,
     "same outside item on both sides": same_outside,
-    "opposite blocks": opposite_blocks,
+    "opposite blocks, upstream first": opposite_blocks("upstream", "fork"),
+    "opposite blocks, server first": opposite_blocks("fork", "upstream"),
+    "cycle of three": longer_cycle,
     "server deletes a task with a pin and links": server_task_delete,
     "both ends of a link deleted": both_ends_deleted,
     "edits on the archived copy": edits_on_archived_copy,
