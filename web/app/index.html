@@ -74,7 +74,7 @@
     <div id="backup-notice" class="notice" role="region" aria-labelledby="backup-notice-heading" hidden></div>
     <div id="home" hidden>
       <section id="home-empty" class="home-card" aria-labelledby="home-empty-heading" hidden><h2 id="home-empty-heading">No projects yet</h2>
-        <p class="muted">Create one with New project in the sidebar, or import data in Settings › Data.</p></section>
+        <p class="muted">Create one with New project in the sidebar, or import data or load sample data in Settings › Data.</p></section>
       <div id="home-body"></div>
     </div>
     <div id="project-view">
@@ -111,7 +111,7 @@
   <div id="task-detail" role="dialog" aria-modal="true" aria-label="Task details" aria-labelledby="task-heading" hidden></div>
 </div>
 <div id="settings-parts" hidden>
-  <section id="sync-section">
+  <section id="sync-section" data-setting="sync">
     <p id="sync-status" role="status" class="small">Not signed in</p>
     <p id="sync-detail" class="muted small"></p>
     <form id="sync-form" class="stack">
@@ -132,12 +132,18 @@
     <button id="sync-signout" type="button" class="danger" hidden>Sign out and remove local data</button>
   </section>
   <section id="data-section">
+    <div data-setting="import-export">
     <div class="detail-actions">
       <button id="export" type="button">Export JSON</button>
       <button id="import" type="button" aria-describedby="import-hint">Import JSON…</button>
     </div>
     <p id="last-backup" class="muted small"></p>
     <p id="import-hint" class="muted small">Adds the file's projects and tasks and replaces items with the same id, on every synced device.</p>
+    </div>
+    <div data-setting="sample-data">
+      <button id="sample-data" type="button" aria-describedby="sample-hint">Load sample data…</button>
+      <p id="sample-hint" class="muted small">Adds 5 example projects with 56 tasks. Delete those projects to remove them.</p>
+    </div>
     <input id="import-file" type="file" accept=".json,application/json" hidden>
     <p id="transfer-status" role="status" class="small"></p>
     <p id="transfer-error" role="alert"></p>

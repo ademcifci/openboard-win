@@ -1,11 +1,16 @@
 /* The Windows app's look (windows/OpenBoard.Win/Design: ObTheme, BoardMetrics, ProjectTheme). */
 :root {
   --project: #6366f1; /* set from the project's colour token */
+  --accent: color-mix(in srgb, var(--project) 55%, #000); /* white text passes 4.5:1 on every token */
+}
+/* index.html and main.ts set data-theme from the Appearance setting, or from the system's scheme.
+   A project can force the sidebar's (and the theme sample's) own data-theme, so the colours are not tied to :root. */
+:root, [data-theme="light"] {
   --shell: #f6f5fa;
   --text: #1d1d1f;
   --muted: #5f5f6b;
   --sidebar-text: #2a2340;
-  --tint: color-mix(in srgb, var(--project) 14%, var(--shell));
+  --tint-share: 14%;
   --surface: #ffffff;
   --lane: rgba(60, 50, 90, 0.07);
   --line: #dcdae6;
@@ -13,23 +18,20 @@
   --field: #ffffff;
   --field-line: #7d7a94; /* 3:1 or more on white, the sidebar tint and the shell (WCAG 1.4.11) */
   --hover: rgba(255, 255, 255, 0.6);
-  --accent: color-mix(in srgb, var(--project) 55%, #000); /* white text passes 4.5:1 on every token */
   --accent-text: color-mix(in srgb, var(--project) 55%, #000);
   --chip: #f0eff5;
   --chip-text: #3f3d4a;
   --error: #aa2319;
-  --active-tint: color-mix(in srgb, var(--project) 12%, var(--surface)); /* an active filter button */
-  --active-line: color-mix(in srgb, var(--project) 50%, var(--line));
+  --ok: #1a7f37;
 }
-/* index.html and main.ts set data-theme from the Appearance setting, or from the system's scheme. */
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] {
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] {
   color-scheme: dark;
   --shell: #242329;
   --text: #f2f2f7;
   --muted: #b0afba;
   --sidebar-text: #f1eefb;
-  --tint: color-mix(in srgb, var(--project) 16%, var(--shell));
+  --tint-share: 16%;
   --surface: #2c2b32;
   --lane: rgba(255, 255, 255, 0.055);
   --line: rgba(255, 255, 255, 0.14);
@@ -40,7 +42,14 @@
   --accent-text: color-mix(in srgb, var(--project) 55%, #fff);
   --chip: rgba(255, 255, 255, 0.09);
   --chip-text: #e4e3ec;
-    --error: #ffb4ab;
+  --error: #ffb4ab;
+  --ok: #4ac26b;
+}
+/* Resolved where --project and the scheme are: the sidebar and the sample, not only :root (the sign-in page). */
+:root, .sidebar, .theme-sample { --tint: color-mix(in srgb, var(--project) var(--tint-share), var(--shell)); }
+:root, [data-theme] {
+  --active-tint: color-mix(in srgb, var(--project) 12%, var(--surface)); /* an active filter button */
+  --active-line: color-mix(in srgb, var(--project) 50%, var(--line));
 }
 
 * { box-sizing: border-box; }
@@ -130,10 +139,9 @@ form.inline-add [role="alert"]:empty { display: none; }
 #sidebar-foot button { min-height: 36px; border: 0; background: transparent; text-align: left; display: flex; align-items: center; gap: 8px; }
 #sidebar-foot button:hover { background: var(--hover); }
 .sync-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--muted); }
-.sync-dot[data-state="ok"] { background: #1a7f37; border-color: #1a7f37; }
+.sync-dot[data-state="ok"] { background: var(--ok); border-color: var(--ok); }
 .sync-dot[data-state="busy"] { background: var(--muted); }
 .sync-dot[data-state="error"] { background: var(--error); border-color: var(--error); }
-:root[data-theme="dark"] .sync-dot[data-state="ok"] { background: #4ac26b; border-color: #4ac26b; }
 .side-details summary { font-size: 12px; padding: 0 4px; }
 .side-details[open] { display: flex; flex-direction: column; gap: 6px; }
 
@@ -264,7 +272,17 @@ dialog.sheet[open] { display: flex; flex-direction: column; gap: 12px; }
 dialog.sheet h2 { font-size: 18px; }
 #theme-dialog input[type="color"] { width: 48px; min-height: 36px; padding: 2px; }
 #theme-dialog label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-@media (forced-colors: active) { #app { --grain: none !important; --tint: Canvas !important; --tint-flat: Canvas !important; } }
+@media (forced-colors: active) { .sidebar, .theme-sample { --grain: none !important; --tint: Canvas !important; --tint-flat: Canvas !important; } }
+.sidebar .muted { color: inherit; } /* the page's muted grey falls under 4.5:1 on a full-strength tint */
+.theme-sample { flex-basis: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--grain, none), var(--tint); color: var(--sidebar-text); }
+.theme-presets { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-presets .project-dot { margin-right: 4px; }
+.theme-presets button[aria-pressed="true"] { background: var(--active-tint); border-color: var(--accent-text); }
+@media (forced-colors: active) { .theme-presets button[aria-pressed="true"] { outline: 2px solid Highlight; } }
+#notes-preview { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+#task-detail #notes-preview .notes { cursor: auto; }
+#settings-dialog [data-found] { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.settings-count:empty { margin-top: -12px; }
 #palette-dialog { width: min(640px, calc(100vw - 32px)); }
 #palette-input { width: 100%; box-sizing: border-box; }
 #palette-list { max-height: min(50vh, 420px); overflow-y: auto; }
@@ -358,6 +376,8 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
   .sidebar { display: contents; }
   .sidebar > * { flex: 1 1 100%; order: 0; margin: 0; padding: 12px 16px 0; background: var(--tint-flat, var(--tint)); color: var(--sidebar-text); }
   .sidebar > :is(#pins-section, #sidebar-foot, details) { order: 3; background: none; color: inherit; padding-bottom: 12px; }
+  /* A forced sidebar scheme needs its own background here too, or its text lands on the page's. */
+  .sidebar[data-theme] > :is(#pins-section, #sidebar-foot, details) { background: var(--tint-flat, var(--tint)); color: var(--sidebar-text); }
   .content { order: 1; padding: 16px; }
   /* Lanes stack, so the board never scrolls sideways on a phone. */
   #board { flex-direction: column; align-items: stretch; overflow-x: visible; }
@@ -386,7 +406,7 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 #settings-dialog form:not(#sync-form), #shortcuts-dialog form, .settings-body { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
 #settings-dialog [role="tabpanel"] { display: flex; flex-direction: column; gap: 12px; min-height: 280px; }
 #settings-dialog [role="tabpanel"][hidden] { display: none; }
-#settings-dialog [role="tablist"] { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+#settings-dialog [role="tablist"] { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 #settings-dialog [role="tab"] { border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; background: transparent; padding: 0 14px; }
 #settings-dialog [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent-text); font-weight: 600; }
 #settings-dialog fieldset { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 16px; }

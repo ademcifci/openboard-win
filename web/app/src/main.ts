@@ -138,7 +138,7 @@ function loadFilters(id: string) {
   hideDone = saved.hideDone === true;
   dueSoon = saved.dueSoon === true;
 }
-type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string; theme_colors?: string[]; theme_intensity?: number; theme_grain?: number };
+type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string; theme_colors?: string[]; theme_intensity?: number; theme_grain?: number; theme_mode?: "auto" | "light" | "dark" };
 // The desktop's icon picker (IconPickerDialog) stores these emoji; older projects hold Mac symbol names, shown here as their emoji.
 const iconPresets = ["📁", "🚀", "🎯", "💡", "🛠", "📱", "🌐", "✨", "📊", "🧪", "📝", "🎨", "🏠", "⭐", "🔥", "📦", "🧭", "💼", "🎮", "📌", "🚩", "🔖", "❤️", "⚡", "🔔", "📅", "✉️", "📄", "📚", "📷", "🏷️", "🔑", "🔒"];
 const symbolIcons: Record<string, string> = { "star.fill": "⭐", "bookmark.fill": "🔖", "heart.fill": "❤️", "flag.fill": "🚩", "bolt.fill": "⚡", "bell.fill": "🔔",
@@ -886,7 +886,6 @@ async function refresh() {
     <button type="button" class="row-menu" aria-label=${`Project actions for ${p.name}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openProjectMenu(p, index, event.currentTarget as HTMLButtonElement)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openProjectMenu(p, index, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button></li>`), $("projects"));
-  $("app").style.setProperty("--project", tokenColor(current?.color));
   applyProjectTheme(current);
   const atHome = home || !current;
   $("project-title").textContent = atHome ? greeting(new Date().getHours()) : current.name;
@@ -1363,6 +1362,7 @@ async function refresh() {
       <button type="button" class="menu-button" aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false" @click=${(event: Event) => openMore(event.currentTarget as HTMLButtonElement)}
         @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openMore(event.currentTarget as HTMLButtonElement); } }}>More <span aria-hidden="true">▾</span></button>
     </div>` : null, $("task-detail"));
+  drawPreview();
   syncDrawer();
   if (focusPanel) {
     const { from } = focusPanel; focusPanel = undefined;
@@ -1442,18 +1442,11 @@ function historyValue(field: string, value: string) {
   return node;
 }
 
-// Kept while the task is unchanged, so background refreshes do not replace the DOM under the keyboard focus.
-let renderedNotes: { key: string; id: string; node: HTMLElement } | undefined;
-function notesView(task: Task, project: Project) {
-  const key = JSON.stringify(task);
-  if (renderedNotes?.key === key) return renderedNotes.node;
-  const old = renderedNotes?.id === task.id ? Array.from(renderedNotes.node.querySelectorAll("input")) : [];
-  const focused = old.indexOf(document.activeElement as HTMLInputElement);
+// Rendered notes, cleaned and with code blocks dressed up: the saved view and the preview while editing share it.
+function notesNode(notes: string): HTMLElement {
   const node = document.createElement("div");
   node.className = "notes";
-  if (task.notes) node.innerHTML = notesHtml(task.notes);
-  // Clicking the text (not a link, button or box, and not a text selection) edits it, like the desktop's notes.
-  node.onclick = (event) => { if (!(event.target as Element).closest("a, button, input") && !getSelection()?.toString()) void startNotes(task, project); };
+  if (notes) node.innerHTML = notesHtml(notes);
   cleanNotes(node);
   // Fenced code: a language label, a Copy button and colours. The pieces are text nodes, so the code can never become markup.
   node.querySelectorAll("pre > code").forEach((code) => {
@@ -1481,6 +1474,19 @@ function notesView(task: Task, project: Project) {
     pre.replaceChildren(body);
     pre.replaceWith(block); block.append(head, pre);
   });
+  return node;
+}
+
+// Kept while the task is unchanged, so background refreshes do not replace the DOM under the keyboard focus.
+let renderedNotes: { key: string; id: string; node: HTMLElement } | undefined;
+function notesView(task: Task, project: Project) {
+  const key = JSON.stringify(task);
+  if (renderedNotes?.key === key) return renderedNotes.node;
+  const old = renderedNotes?.id === task.id ? Array.from(renderedNotes.node.querySelectorAll("input")) : [];
+  const focused = old.indexOf(document.activeElement as HTMLInputElement);
+  const node = notesNode(task.notes);
+  // Clicking the text (not a link, button or box, and not a text selection) edits it, like the desktop's notes.
+  node.onclick = (event) => { if (!(event.target as Element).closest("a, button, input") && !getSelection()?.toString()) void startNotes(task, project); };
   const boxes = Array.from(node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
   const lines = checklistLineIndexes(task.notes);
   // shortcut: boxes map to checklist lines by order; when the counts differ (an item inside a code block, say) they stay read-only. Use the parser's positions if that bites.
@@ -1509,6 +1515,16 @@ const AUTOSAVE_MS = 2000;
 type NotesEdit_ = { id: string; task: Task; project: Project; base: Task; draft: string; timer: number; queue: Promise<void>; stopped: boolean };
 let notesEdit: NotesEdit_ | undefined;
 const notesDirty = (event: Event) => event.preventDefault(); // a reload or close inside the pause would drop the draft
+let notesPreview = ui("notesPreview") === "1", previewTimer = 0;
+let previewed: { box: HTMLElement; text: string } | undefined;
+// Unchanged text keeps its nodes, so a background refresh does not take focus out of them.
+function drawPreview() {
+  const box = document.getElementById("notes-preview"), s = notesEdit;
+  if (!box || !s || (previewed?.box === box && previewed.text === s.draft)) return;
+  const node = notesNode(s.draft);
+  node.querySelectorAll("input").forEach((input) => { input.disabled = true; });
+  box.replaceChildren(node); previewed = { box, text: s.draft };
+}
 async function startNotes(task: Task, project: Project) {
   if (editing || notesEdit?.id === task.id) return;
   notesEdit = { id: task.id, task, project, base: task, draft: task.notes, timer: 0, queue: Promise.resolve(), stopped: false };
@@ -1548,7 +1564,9 @@ async function leaveNotes(force: boolean, focusButton: boolean) {
 function notesEditor(s: NotesEdit_) {
   return html`<div class="notes-editor"
     @input=${(event: Event) => {
-      s.draft = (event.target as HTMLTextAreaElement).value;
+      if (!(event.target instanceof HTMLTextAreaElement)) return; // nothing else in here may become the draft
+      s.draft = event.target.value;
+      clearTimeout(previewTimer); previewTimer = window.setTimeout(drawPreview, 250);
       clearTimeout(s.timer); window.addEventListener("beforeunload", notesDirty);
       s.timer = window.setTimeout(() => { void saveNotes(); }, AUTOSAVE_MS);
     }}
@@ -1560,6 +1578,8 @@ function notesEditor(s: NotesEdit_) {
       setTimeout(() => { if (notesEdit === s && !box.contains(document.activeElement)) void leaveNotes(false, false); });
     }}>
     ${notesField("notes-edit", s.draft)}
+    <button type="button" id="notes-preview-toggle" class="small" aria-pressed=${String(notesPreview)} @click=${() => { notesPreview = !notesPreview; setUi("notesPreview", notesPreview ? "1" : "0"); void refresh(); }}>Preview while editing</button>
+    ${notesPreview ? html`<div id="notes-preview" role="region" aria-label="Notes preview"></div>` : null}
     <p class="autosave-status muted small" role="status"></p><p class="small" role="alert"></p>
   </div>`;
 }
@@ -1996,13 +2016,16 @@ function webUrl(value: string): string | null {
   try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.href : null; } catch { return null; }
 }
 // A theme set on the desktop (up to three #RRGGBB colours, intensity, grain) tints the sidebar. The mix is capped at 30% so the sidebar text keeps 4.5:1 on any colour in both schemes;
-// forced colours turn it off (app.css). The sidebar mode (forced light or dark) is not drawn: it stays as stored.
-function applyProjectTheme(project?: Project) {
-  const style = $("app").style;
+// forced colours turn it off (app.css). The desktop's forced light or dark sidebar is drawn; it is only chosen there.
+// `root` takes the project colour and `bar` the tint: the app and its sidebar, or the theme editor's sample for both.
+function applyProjectTheme(project?: Project, root = $("app"), bar = $("sidebar")) {
+  const style = bar.style;
+  if (project?.theme_mode === "light" || project?.theme_mode === "dark") bar.dataset.theme = project.theme_mode;
+  else delete bar.dataset.theme;
   const colors = (project?.theme_colors ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 3);
+  root.style.setProperty("--project", colors[0] ?? tokenColor(project?.color));
   if (!colors.length) { for (const name of ["--tint", "--tint-flat", "--grain"]) style.removeProperty(name); return; }
   const mix = (color: string) => `color-mix(in srgb, ${color} ${6 + 24 * (project?.theme_intensity ?? 50) / 100}%, var(--shell))`;
-  style.setProperty("--project", colors[0]);
   style.setProperty("--tint-flat", mix(colors[0]));
   style.setProperty("--tint", colors.length > 1 ? `linear-gradient(160deg, ${colors.map(mix).join(", ")})` : mix(colors[0]));
   const grain = project?.theme_grain ?? 0;
@@ -2010,6 +2033,13 @@ function applyProjectTheme(project?: Project) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)" opacity="${(0.25 * grain / 100).toFixed(3)}"/></svg>`;
   style.setProperty("--grain", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
 }
+// The desktop's presets (ThemeEditorDialog): colours only.
+const themePresets: [string, string[]][] = [
+  ["Indigo, purple and pink", ["#3E63DD", "#8E4EC6", "#D6409F"]],
+  ["Blue, teal and green", ["#0090FF", "#12A594", "#46A758"]],
+  ["Pale blue, lavender and lilac", ["#BBD8F2", "#C9C8F2", "#DCC6EE"]],
+  ["Mist, lilac and rose", ["#E7E3EE", "#D9D2F1", "#ECDCEF"]],
+];
 // Edit theme…: colours, intensity and grain; saved with a check against what the editor started from.
 const themeDialog = $<HTMLDialogElement>("theme-dialog");
 function openThemeEditor(project: Project) {
@@ -2017,7 +2047,8 @@ function openThemeEditor(project: Project) {
   const start = { colors: project.theme_colors ?? [], intensity: project.theme_intensity ?? 50, grain: project.theme_grain ?? 0 };
   let colors = [...start.colors], intensity = start.intensity, grain = start.grain, error = "";
   const colorInputs = () => Array.from(themeDialog.querySelectorAll<HTMLInputElement>('input[type="color"]'));
-  const draw = () => render(html`<form @submit=${async (event: SubmitEvent) => {
+  const same = (preset: string[]) => preset.length === colors.length && preset.every((color, i) => color === colors[i].toUpperCase());
+  const paint = () => render(html`<form @submit=${async (event: SubmitEvent) => {
       event.preventDefault();
       try {
         await call("update_project_theme", { id: project.id, expected_colors: start.colors, expected_intensity: start.intensity, expected_grain: start.grain,
@@ -2027,15 +2058,22 @@ function openThemeEditor(project: Project) {
     }}>
     ${dialogHead("theme-heading", `Theme for ${project.name}`, themeDialog, true)}
     <p class="muted small">Up to three colours tint the sidebar. With none, the project colour is used.</p>
-    ${colors.length ? html`<ul class="plain rows">${colors.map((color, i) => html`<li><label>Colour ${i + 1} <input type="color" .value=${color.toLowerCase()} @input=${(event: Event) => { colors[i] = (event.target as HTMLInputElement).value; }}></label>
+    ${colors.length ? html`<ul class="plain rows">${colors.map((color, i) => html`<li><label>Colour ${i + 1} <input type="color" .value=${color.toLowerCase()} @input=${(event: Event) => { colors[i] = (event.target as HTMLInputElement).value; draw(); }}></label>
       <button type="button" class="small" aria-label=${`Remove colour ${i + 1}`} @click=${() => { colors.splice(i, 1); draw(); (themeDialog.querySelector<HTMLElement>("#theme-add") ?? themeDialog.querySelector<HTMLElement>("#theme-save"))?.focus(); }}>Remove</button></li>`)}</ul>` : null}
     ${colors.length < 3 ? html`<button type="button" id="theme-add" @click=${() => { colors.push(colors.at(-1) ?? tokenColor(project.color)); draw(); colorInputs().at(-1)?.focus(); }}>Add colour</button>` : null}
+    <div class="theme-presets" role="group" aria-label="Presets">${themePresets.map(([name, preset]) => html`<button type="button" class="small" aria-pressed=${String(same(preset))} @click=${() => { colors = [...preset]; draw(); }}>${preset.map((color) => html`<span class="project-dot" aria-hidden="true" style=${`background: ${color}`}></span>`)}${name}</button>`)}</div>
+    <div id="theme-sample" class="theme-sample">Sidebar preview</div>
     <label>Intensity <input type="range" min="0" max="100" .value=${String(intensity)} @input=${(event: Event) => { intensity = Number((event.target as HTMLInputElement).value); draw(); }}> <output>${intensity}</output></label>
     <label>Grain <input type="range" min="0" max="100" .value=${String(grain)} @input=${(event: Event) => { grain = Number((event.target as HTMLInputElement).value); draw(); }}> <output>${grain}</output></label>
     <p role="alert">${error}</p>
     <div class="detail-actions"><button type="submit" id="theme-save" class="primary">Save</button>
       <button type="button" @click=${() => { colors = []; intensity = 50; grain = 0; error = ""; draw(); }}>Reset</button>
       <button type="button" @click=${() => themeDialog.close()}>Cancel</button></div></form>`, themeDialog);
+  const draw = () => {
+    paint();
+    const sample = $("theme-sample");
+    applyProjectTheme({ ...project, theme_colors: colors, theme_intensity: intensity, theme_grain: grain }, sample, sample);
+  };
   themeDialog.onclose = () => { if (!themeDialog.open) render(null, themeDialog); };
   draw();
   themeDialog.showModal();
@@ -2144,12 +2182,48 @@ const openShortcuts = () => {
 $("shortcuts-button").onclick = openShortcuts;
 document.addEventListener("keydown", (event) => { if (event.key === "F1" && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) { event.preventDefault(); openShortcuts(); } });
 const settingsDialog = $<HTMLDialogElement>("settings-dialog");
-// Sections as on the desktop: General, Sync (its controls live in #sync-section) and Data (#data-section); those two are moved in while the dialog is open.
-const settingsSections = [["general", "General"], ["sync", "Sync"], ["data", "Data"]] as const;
+// Pages as on the desktop, less Connections (no connectors or CLI here). Sync (#sync-section) and Data (#data-section) are moved in while the dialog is open.
+const settingsSections = [["general", "General"], ["board", "Board"], ["appearance", "Appearance"], ["sync", "Sync"], ["data", "Data"], ["shortcuts", "Shortcuts"]] as const;
 type SettingsSection = typeof settingsSections[number][0];
-const openSettings = (section: SettingsSection = "general") => {
+// What Settings search finds; each row carries its key as data-setting. Keywords follow the desktop's SettingsCatalog.
+type Setting = { key: string; title: string; page: SettingsSection; words: string };
+const settingsCatalog: Setting[] = [
+  { key: "launch-page", title: "Open on launch", page: "general", words: "startup home last viewed project page" },
+  { key: "confirm-deletes", title: "Confirm before deleting a task", page: "general", words: "delete tasks warning ask prompt safety" },
+  { key: "default-layout", title: "Default layout", page: "board", words: "board kanban list view lanes project launch" },
+  { key: "new-task-position", title: "Add new tasks to the top of the lane", page: "board", words: "position bottom order work item" },
+  { key: "appearance", title: "Appearance", page: "appearance", words: "theme dark light mode colour color system contrast" },
+  { key: "sidebar", title: "Show modules and labels in the sidebar", page: "appearance", words: "hide navigation planning" },
+  { key: "sync", title: "Sync", page: "sync", words: "devices sign server network computers" },
+  { key: "import-export", title: "Import and export", page: "data", words: "json merge backup file download" },
+  { key: "sample-data", title: "Sample data", page: "data", words: "sample example demo projects load" },
+  { key: "shortcuts", title: "Keyboard shortcuts", page: "shortcuts", words: "keys hotkeys search projects home tabs jump new task export lane link done rename delete arrows enter esc" },
+];
+const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
+// The desktop's rule: every query word starts a word of the title, page or keywords.
+function findSettings(query: string) {
+  const wanted = wordsOf(query);
+  return wanted.length ? settingsCatalog.filter((entry) => {
+    const have = wordsOf(`${entry.title} ${entry.page} ${entry.words}`);
+    return wanted.every((word) => have.some((candidate) => candidate.startsWith(word)));
+  }) : [];
+}
+const openSettings = (section: SettingsSection = "general", key?: string) => {
   if (document.querySelector("dialog[open]")) return;
-  const radios = (name: keyof typeof settings, legend: string, options: [string, string][]) => html`<fieldset><legend>${legend}</legend>${options.map(([value, text]) =>
+  let query = "";
+  const pageName = (id: SettingsSection) => settingsSections.find(([page]) => page === id)![1];
+  const goTo = (entry: { key: string; page: SettingsSection }) => {
+    query = ""; section = entry.page; draw();
+    const row = settingsDialog.querySelector<HTMLElement>(`[data-setting="${entry.key}"]`)!;
+    const control = row.querySelector<HTMLElement>("input:checked")
+      ?? Array.from(row.querySelectorAll<HTMLElement>("input, button, textarea, summary")).find((element) => element.checkVisibility());
+    if (!control) row.tabIndex = -1;
+    // Marked until focus leaves: a mouse pick may draw no focus ring.
+    row.dataset.found = "";
+    row.addEventListener("focusout", (event) => { if (!row.contains(event.relatedTarget as Node | null)) delete row.dataset.found; });
+    (control ?? row).focus();
+  };
+  const radios = (name: keyof typeof settings, legend: string, key: string, options: [string, string][]) => html`<fieldset data-setting=${key}><legend>${legend}</legend>${options.map(([value, text]) =>
     html`<label><input type="radio" name=${name} value=${value} .checked=${settings[name] === value} @change=${() => change({ [name]: value })}> ${text}</label>`)}</fieldset>`;
   const change = (patch: Partial<typeof settings>) => {
     settings = { ...settings, ...patch };
@@ -2159,32 +2233,42 @@ const openSettings = (section: SettingsSection = "general") => {
     void refresh();
   };
   const choose = (next: SettingsSection) => { section = next; draw(); $(`settings-tab-${next}`).focus(); };
-  const draw = () => render(html`<div class="settings-body">
+  const draw = () => { const matches = findSettings(query), searching = !!query.trim(); render(html`<div class="settings-body">
     ${dialogHead("settings-heading", "Settings", settingsDialog, true)}
-    <div role="tablist" aria-label="Settings sections" @keydown=${(event: KeyboardEvent) => {
+    <label for="settings-search">Search settings</label>
+    <input id="settings-search" type="search" autocomplete="off" .value=${live(query)} @input=${(event: Event) => { query = (event.target as HTMLInputElement).value; draw(); }}
+      @keydown=${(event: KeyboardEvent) => { if (event.key === "Escape" && query) { event.preventDefault(); query = ""; draw(); } }}>
+    <p class="muted small settings-count" role="status">${!searching ? "" : matches.length ? `${matches.length} ${matches.length === 1 ? "setting" : "settings"} found` : "No settings match"}</p>
+    <ul class="plain rows" ?hidden=${!searching}>${matches.map((entry) => html`<li><button type="button" @click=${() => goTo(entry)}>${entry.title} <span class="muted small">${pageName(entry.page)}</span></button></li>`)}</ul>
+    <div role="tablist" aria-label="Settings sections" ?hidden=${searching} @keydown=${(event: KeyboardEvent) => {
       const at = settingsSections.findIndex(([id]) => id === section);
       const go = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? settingsSections.length - 1 : -2;
       if (go === -2) return;
       event.preventDefault(); choose(settingsSections[(go + settingsSections.length) % settingsSections.length][0]);
     }}>${settingsSections.map(([id, text]) => html`<button type="button" role="tab" id=${`settings-tab-${id}`} aria-controls=${`settings-panel-${id}`} aria-selected=${String(section === id)} tabindex=${section === id ? 0 : -1} @click=${() => choose(id)}>${text}</button>`)}</div>
-    <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" ?hidden=${section !== "general"}>
-      <label><input type="checkbox" .checked=${settings.confirmDelete} @change=${(event: Event) => change({ confirmDelete: (event.target as HTMLInputElement).checked })}> Confirm before deleting a task</label>
-      <label><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
-      <label><input type="checkbox" .checked=${settings.sideParts} @change=${(event: Event) => change({ sideParts: (event.target as HTMLInputElement).checked })}> Show modules and labels in the sidebar</label>
-      ${radios("layout", "Default layout", [["list", "List"], ["board", "Kanban"]])}
-      ${radios("launch", "Open on launch", [["home", "Home"], ["last", "Last project"]])}
-      ${radios("theme", "Appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
-      <section aria-labelledby="shortcuts-heading"><h3 id="shortcuts-heading">Shortcuts</h3>${shortcutList}</section>
+    <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" ?hidden=${searching || section !== "general"}>
+      ${radios("launch", "Open on launch", "launch-page", [["home", "Home"], ["last", "Last project"]])}
+      <label data-setting="confirm-deletes"><input type="checkbox" .checked=${settings.confirmDelete} @change=${(event: Event) => change({ confirmDelete: (event.target as HTMLInputElement).checked })}> Confirm before deleting a task</label>
     </div>
-    <div role="tabpanel" id="settings-panel-sync" aria-labelledby="settings-tab-sync" ?hidden=${section !== "sync"}></div>
-    <div role="tabpanel" id="settings-panel-data" aria-labelledby="settings-tab-data" ?hidden=${section !== "data"}></div>
-  </div>`, settingsDialog);
+    <div role="tabpanel" id="settings-panel-board" aria-labelledby="settings-tab-board" ?hidden=${searching || section !== "board"}>
+      ${radios("layout", "Default layout", "default-layout", [["list", "List"], ["board", "Kanban"]])}
+      <label data-setting="new-task-position"><input type="checkbox" .checked=${settings.addToTop} @change=${(event: Event) => change({ addToTop: (event.target as HTMLInputElement).checked })}> Add new tasks to the top of the lane</label>
+    </div>
+    <div role="tabpanel" id="settings-panel-appearance" aria-labelledby="settings-tab-appearance" ?hidden=${searching || section !== "appearance"}>
+      ${radios("theme", "Appearance", "appearance", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
+      <label data-setting="sidebar"><input type="checkbox" .checked=${settings.sideParts} @change=${(event: Event) => change({ sideParts: (event.target as HTMLInputElement).checked })}> Show modules and labels in the sidebar</label>
+    </div>
+    <div role="tabpanel" id="settings-panel-sync" aria-labelledby="settings-tab-sync" ?hidden=${searching || section !== "sync"}></div>
+    <div role="tabpanel" id="settings-panel-data" aria-labelledby="settings-tab-data" ?hidden=${searching || section !== "data"}></div>
+    <div role="tabpanel" id="settings-panel-shortcuts" aria-labelledby="settings-tab-shortcuts" ?hidden=${searching || section !== "shortcuts"}><div data-setting="shortcuts">${shortcutList}</div></div>
+  </div>`, settingsDialog); };
   draw();
   $("settings-panel-sync").append($("sync-section"));
   $("settings-panel-data").append($("data-section"));
   settingsDialog.onclose = () => { $("settings-parts").append($("sync-section"), $("data-section")); render(null, settingsDialog); };
   settingsDialog.showModal();
-  $("settings-heading").focus();
+  const entry = settingsCatalog.find((setting) => setting.key === key);
+  if (entry) goTo(entry); else $("settings-heading").focus();
 };
 $("settings").onclick = () => openSettings();
 $("sync-line").onclick = () => openSettings("sync");
@@ -2231,11 +2315,26 @@ $<HTMLInputElement>("import-file").onchange = async (event) => {
   input.value = "";
   $("transfer-error").textContent = ""; $("transfer-status").textContent = "";
   if (!file || editing) return;
+  try { await importJson(await file.text()); }
+  catch (error) { $("transfer-error").textContent = `Could not import: ${(error as Error).message}`; }
+};
+async function importJson(json: string) {
+  const summary: { projects: number; tasks: number } = await call("import_json", { json });
+  $("transfer-status").textContent = `Imported ${summary.projects} ${summary.projects === 1 ? "project" : "projects"} and ${summary.tasks} ${summary.tasks === 1 ? "task" : "tasks"}.`;
+  await refresh(); void syncNow();
+}
+// The sample ids are fixed and an import replaces rows with the same id, so loading twice would undo edits to the samples, everywhere.
+$("sample-data").onclick = async () => {
+  $("transfer-error").textContent = ""; $("transfer-status").textContent = "";
+  if (editing || !window.confirm(`Load sample data? This adds 5 projects with 56 tasks${syncToken ? " and sends them to every synced device" : ""}. To remove it, delete those projects.`)) return;
   try {
-    const summary: { projects: number; tasks: number } = await call("import_json", { json: await file.text() });
-    $("transfer-status").textContent = `Imported ${summary.projects} ${summary.projects === 1 ? "project" : "projects"} and ${summary.tasks} ${summary.tasks === 1 ? "task" : "tasks"}.`;
-    await refresh(); void syncNow();
-  } catch (error) { $("transfer-error").textContent = `Could not import: ${(error as Error).message}`; }
+    // Samples another device already loaded and edited must be here before the check; syncNow reports failure only in the status line.
+    if (syncToken) { await syncNow(); if ($("sync-status").textContent !== "Synced") throw new Error("this device has to sync first."); }
+    const sample = (await import("../../../samples/sample-data.json")).default;
+    const ids = new Set(sample.projects.map((project) => project.id));
+    if ((await call("projects_all") as Project[]).some((project) => ids.has(project.id))) { $("transfer-status").textContent = "Sample data is already here."; return; }
+    await importJson(JSON.stringify(sample));
+  } catch (error) { $("transfer-error").textContent = `Could not load sample data: ${(error as Error).message}`; }
 };
 
 // Command palette (Ctrl+K), as the desktop's: commands and search results in one list. refresh() fills `palette` with what applies to the open project and task.
@@ -2270,6 +2369,8 @@ function openPalette() {
     const named = (id: string) => all.find((project) => project.id === id);
     return [
       ...commands.filter((command) => words.every((word) => command.name.toLowerCase().includes(word))).map((command) => ({ group: "Commands", label: command.name, keys: command.keys, run: command.run })),
+      // Before the data rows: those arrive later and would move the row Enter is about to pick.
+      ...findSettings(query).slice(0, 5).map((entry) => ({ group: "Settings", label: entry.title, run: () => openSettings(entry.page, entry.key) })),
       ...found.projects.map((project) => ({ group: "Projects", label: project.name, run: () => openFound(project.id) })),
       ...found.modules.map((module) => ({ group: "Modules", label: `${module.name}${named(module.project_id) ? ` (${named(module.project_id)!.name})` : ""}${module.archived ? " · archived" : ""}`, run: () => openFound(module.project_id, "", module.id) })),
       ...found.tasks.map((task) => ({ group: "Tasks", label: `${named(task.project_id)?.key}-${task.number} ${task.title}`, run: () => openFound(task.project_id, task.id) })),
@@ -2288,7 +2389,7 @@ function openPalette() {
           if (move >= 0 || event.key === "ArrowUp") { event.preventDefault(); at = Math.max(0, Math.min(move, list.length - 1)); draw(); }
           else if (event.key === "Enter" && list[at]) { event.preventDefault(); choose(list[at]); }
         }}>
-      <div id="palette-list" role="listbox" aria-label="Results">${["Commands", "Projects", "Modules", "Tasks"].map((group) => list.some((row) => row.group === group) ? html`<div role="group" aria-label=${group}>
+      <div id="palette-list" role="listbox" aria-label="Results">${["Commands", "Settings", "Projects", "Modules", "Tasks"].map((group) => list.some((row) => row.group === group) ? html`<div role="group" aria-label=${group}>
         <div class="palette-group" aria-hidden="true">${group}</div>${list.filter((row) => row.group === group).map((row) => html`<div role="option" id=${`palette-opt-${row.i}`} class="palette-option" aria-selected=${String(row.i === at)} @click=${() => choose(row)}>${row.label}${row.keys ? html`<kbd>${row.keys}</kbd>` : null}</div>`)}</div>` : null)}</div>
       <p id="palette-status" role="status" class="sr-only">${list.length} ${list.length === 1 ? "result" : "results"}</p>`, paletteDialog);
     document.getElementById(`palette-opt-${at}`)?.scrollIntoView({ block: "nearest" });
