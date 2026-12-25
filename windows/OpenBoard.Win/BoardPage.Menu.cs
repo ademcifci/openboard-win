@@ -23,7 +23,7 @@ public sealed partial class BoardPage
             Foreground = TryBrush("OpenBoardMutedBrush"),
         };
         var flyout = BuildTaskMenu(task);
-        flyout.Opening += (_, _) => RememberMenuOrigin();
+        TrackMenuOrigin(flyout);
         button.Flyout = flyout;
         ToolTipService.SetToolTip(button, "Task actions");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Task actions");

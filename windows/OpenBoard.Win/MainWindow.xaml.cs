@@ -398,12 +398,14 @@ public sealed partial class MainWindow : Window
                     _ = MoveProjectAsync(project.Id, position + delta);
                 }
             };
-            if (project.Id == focusedId)
-            {
-                dot.Loaded += (_, _) => dot.Focus(FocusState.Keyboard);
-            }
-
             SpaceDotsHost.Children.Add(dot);
+        }
+
+        if (focusedId is not null && SpaceDotsHost.Children.OfType<Button>().FirstOrDefault(b => (b.Tag as ProjectSummary)?.Id == focusedId) is { } again)
+        {
+            // Focus now, not on Loaded: a second rebuild before Loaded would find no focused dot and lose it.
+            SpaceDotsHost.UpdateLayout();
+            if (!again.Focus(FocusState.Keyboard)) again.Loaded += (_, _) => again.Focus(FocusState.Keyboard);
         }
     }
 

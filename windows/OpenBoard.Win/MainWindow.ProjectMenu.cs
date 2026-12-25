@@ -94,11 +94,13 @@ public sealed partial class MainWindow
 
         var id = ((ProjectSummary)dots[0].Tag).Id;
         dots[0].Focus(FocusState.Keyboard);
+        // Twice in a row, as a save landing during a move does: the second rebuild must still find the focused dot.
         RebuildSpaceDots();
-        await Task.Delay(200);
-        var after = SpaceDotsHost.Children.OfType<Button>().FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
-        if (after?.Tag is not ProjectSummary kept || kept.Id != id)
-            throw new InvalidOperationException("Rebuilding the project dots lost keyboard focus.");
+        RebuildSpaceDots();
+        ProjectSummary? Kept() => SpaceDotsHost.Children.OfType<Button>().FirstOrDefault(b => b.FocusState != FocusState.Unfocused)?.Tag as ProjectSummary;
+        await UntilAsync(() => Kept()?.Id == id, 200);
+        if (Kept()?.Id != id)
+            throw new InvalidOperationException($"Rebuilding the project dots lost keyboard focus (focused: {FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}).");
         if (!SidebarProjects.CanReorderItems || SidebarProjects.ItemsSource is not System.Collections.ObjectModel.ObservableCollection<SidebarProjectRow>)
             throw new InvalidOperationException("The sidebar project list cannot be reordered.");
         return $"Project dots: {dots.Count} draggable, numbered, focus kept on rebuild; the sidebar list reorders.";
