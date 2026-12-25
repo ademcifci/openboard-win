@@ -1,0 +1,214 @@
+"""Throwaway spike: two-way sync of projects, lanes and tasks between an `openboard` store and a
+sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
+server cells come back as change lines for `openboard apply`.
+
+`server` is any function `(method, path, body, bearer) -> (status, dict)`.
+"""
+
+import hashlib
+import json
+import subprocess
+
+PROTOCOL = 6
+DEVICE = "upstream-bridge"
+MINE = "upstream:"  # stamps the bridge pushes, so they are not sent back down
+ENTITIES = ("project", "lane", "task")
+LOCAL = {"project": {"next_number": 1}, "task": {"agent": "", "agent_session": "", "agent_claim": ""}}
+
+
+class Upstream:
+    def __init__(self, exe, store):
+        self.exe, self.store = str(exe), str(store)
+
+    def run(self, *args, stdin=None):
+        done = subprocess.run([self.exe, "--store", self.store, *args], input=stdin,
+                              capture_output=True, encoding="utf-8")
+        if done.returncode:
+            raise RuntimeError(f"openboard {args}: {done.stderr}")
+        return done.stdout
+
+
+def new_state(token):
+    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": []}
+
+
+def column(value):
+    """An export value as the server's column holds it."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, list):  # theme_colors; empty in this spike
+        return ",".join(value)
+    return value
+
+
+def to_changes(state, lines):
+    """Upstream change lines as one change set."""
+    cells, orders, tombs = [], [], []
+
+    def stamp(line):
+        wall, counter, device = line["clock"].split("-")
+        d = MINE + device
+        state["counters"][d] = state["counters"].get(d, 0) + 1
+        return {"h": int(wall) * 65536 + int(counter, 16), "d": d, "n": state["counters"][d]}
+
+    def cell(t, r, c, v, line):
+        key = f"{t}|{r}|{c}"
+        new = {"t": t, "r": r, "c": c, "v": column(v), **stamp(line)}
+        # What this edit was made on top of, so the server does not report a sequential edit as a clash.
+        old = state["stamps"].get(key)
+        if old and line["op"] == "set" and old["v"] == column(line.get("old")):
+            new["seen"] = {old["d"]: old["n"]}
+        state["stamps"][key] = {"d": new["d"], "n": new["n"], "v": new["v"]}
+        cells.append(new)
+
+    def history(line, field, old, new):
+        """One History row, only for what the change itself says."""
+        sync_id = hashlib.sha256(f"{line['id']}|{field}".encode()).hexdigest()[:32]
+        row = {"present": None, "task_id": line["entity_id"], "at": line["at"], "field": field,
+               "old_value": old, "new_value": new, "actor": "upstream", "old_raw": "", "new_raw": ""}
+        for c, v in row.items():
+            cells.append({"t": "task_change", "r": sync_id, "c": c, "v": v, **stamp(line)})
+
+    for line in lines:
+        t, r, op = line["entity"], line["entity_id"], line["op"]
+        if op == "order":
+            if line["field"] in ("lanes", "tasks"):
+                kind = "project_lanes" if line["field"] == "lanes" else "lane_tasks"
+                orders.append({"t": kind, "r": r, "ids": line["new"], **stamp(line)})
+            continue
+        if t not in ENTITIES:
+            continue  # out of the spike's scope
+        if op == "create":
+            row = {k: v for k, v in line["new"].items() if k not in ("id", "label_ids")}
+            if t in ("task", "lane"):
+                row.pop("sort_order", None)  # travels as an order
+            for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
+                cell(t, r, c, v, line)
+            if t == "task":
+                history(line, "created", "", line["new"]["title"])
+        elif op == "set" and line["field"] != "label_ids":
+            cell(t, r, line["field"], line["new"], line)
+            if t == "task" and line["field"] == "title":
+                history(line, "title", line["old"], line["new"])
+        elif op in ("archive", "restore"):
+            field = "archived_at" if t == "task" else "archived"
+            value = (line["at"] if op == "archive" else None) if t == "task" else op == "archive"
+            cell(t, r, field, value, line)
+        elif op == "delete":
+            tombs.append({"t": t, "r": r, **stamp(line)})
+    return {"vector": {}, "cells": cells, "orders": orders, "tombstones": tombs}
+
+
+def to_lines(state, changes, export):
+    """Server cells the bridge did not push, as change lines for upstream."""
+    here = {t: {row["id"]: row for row in export[t + "s"]} for t in ENTITIES}
+    lines = []
+
+    def line(stamped, entity, entity_id, project_id, op, **rest):
+        wall, counter = stamped["h"] >> 16, stamped["h"] & 0xFFFF
+        device = hashlib.sha256(stamped["d"].encode()).hexdigest()[:16]
+        if device not in state["ours"]:
+            state["ours"].append(device)
+        lines.append({"id": f"{device}:{stamped['n']}", "clock": f"{wall:013}-{counter:04x}-{device}",
+                      "at": wall, "device": device, "actor": "sync", "entity": entity,
+                      "entity_id": entity_id, "project_id": project_id, "op": op, **rest})
+
+    rows = {}
+    for c in changes["cells"]:
+        if c["t"] in ENTITIES:
+            rows.setdefault((ENTITIES.index(c["t"]), c["r"]), []).append(c)
+            if not c["d"].startswith(MINE):
+                state["stamps"][f"{c['t']}|{c['r']}|{c['c']}"] = {"d": c["d"], "n": c["n"], "v": c["v"]}
+
+    for (index, r), cells in sorted(rows.items(), key=lambda item: item[0][0]):
+        t = ENTITIES[index]
+        cells = [c for c in cells if not c["d"].startswith(MINE)]
+        if not cells:
+            continue
+        values = {c["c"]: c["v"] for c in cells if c["c"] not in ("present", *LOCAL.get(t, {}))}
+        if "archived" in values:
+            values["archived"] = bool(values["archived"])
+        if "theme_colors" in values:
+            values["theme_colors"] = [v for v in (values["theme_colors"] or "").split(",") if v]
+        old = here[t].get(r)
+        if old is None:
+            row = {"id": r, **values}
+            if t == "task":
+                row["label_ids"] = []
+            row.setdefault("sort_order", 0)
+            here[t][r] = row
+            project = r if t == "project" else row["project_id"]
+            newest = max(cells, key=lambda c: (c["h"], c["n"]))
+            line(newest, t, r, project, "create", new=row)
+            continue
+        project = r if t == "project" else old["project_id"]
+        # A move sets completed_at itself, so the lane goes first and the real time lands on top.
+        for c in sorted(cells, key=lambda c: c["c"] != "lane_id"):
+            field = c["c"]
+            if field not in values or old.get(field) == values[field]:
+                continue
+            if field == "archived_at":
+                line(c, t, r, project, "archive" if values[field] else "restore")
+            elif field == "archived":
+                line(c, t, r, project, "archive" if values[field] else "restore")
+            else:
+                line(c, t, r, project, "set", field=field, old=old.get(field), new=values[field])
+
+    for order in changes["orders"]:
+        if order["d"].startswith(MINE):
+            continue
+        entity, field = ("project", "lanes") if order["t"] == "project_lanes" else ("lane", "tasks")
+        owner = here[entity].get(order["r"])
+        if owner:
+            project = order["r"] if entity == "project" else owner["project_id"]
+            line(order, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
+    for tomb in changes["tombstones"]:
+        if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
+            old = here[tomb["t"]].get(tomb["r"])
+            if old:
+                project = tomb["r"] if tomb["t"] == "project" else old["project_id"]
+                line(tomb, tomb["t"], tomb["r"], project, "delete")
+    return lines
+
+
+def sync(upstream, server, state, save, crash=None):
+    """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
+    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
+
+    # 1. Journal what upstream changed before any request, so a retry sends the same stamps.
+    if state["pending"] is None:
+        lines = [json.loads(x) for x in upstream.run("changes", "--since", str(state["seq"])).splitlines()]
+        if lines:
+            state["seq"] = lines[-1]["seq"]
+            theirs = [x for x in lines if x["device"] not in state["ours"]]
+            state["pending"] = to_changes(state, theirs)
+            save(state)
+
+    while True:
+        changes = state["pending"] or {"vector": {}, "cells": [], "orders": [], "tombstones": []}
+        status, reply = server("POST", "/v1/sync",
+                               {"protocol": PROTOCOL, "device": DEVICE, "vector": state["vector"],
+                                "changes": changes}, state["token"])
+        if status != 200:
+            raise RuntimeError(f"server {status}: {reply}")
+        if crash == "after-push":
+            raise SystemExit(3)
+        counts["pushed"] += len(changes["cells"]) + len(changes["orders"]) + len(changes["tombstones"])
+
+        lines = to_lines(state, reply["changes"], json.loads(upstream.run("export")))
+        if lines:
+            save(state)  # the made-up device ids must survive a crash, or their lines echo back
+            summary = json.loads(upstream.run("apply", stdin="".join(json.dumps(x) + "\n" for x in lines)))
+            for key in ("applied", "older", "refused"):
+                counts[key] += summary[key]
+            counts["refusals"] += summary["refusals"]
+        if crash == "after-apply":
+            raise SystemExit(3)
+
+        # 2. Only now move the cursors.
+        state["pending"] = None
+        for key, value in (reply["changes"].get("through") or {}).items():
+            state["vector"][key] = value
+        save(state)
+        if not reply["more"]:
+            return counts
