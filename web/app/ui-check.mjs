@@ -1505,6 +1505,72 @@ try {
   await sw.getByRole("button", { name: /^Display/ }).click(); await sw.getByRole("menuitemradio", { name: "None", exact: true }).click(); await sw.keyboard.press("Escape");
   await sw.locator(".swim-row").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => { throw new Error("None should draw the plain board again"); });
 
+  // Lane menu by keyboard, palette commands, and filters and card display kept per project.
+  const boardCard = (name) => sw.locator("#board").getByRole("button", { name }).first();
+  const focused = () => sw.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "");
+  const press = async (key, want) => { await sw.keyboard.press(key); await sw.waitForFunction((w) => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "").includes(w), want, { timeout: 5000 }).catch(async () => { throw new Error(`${key} should focus ${want}; focus is on ${await focused()}`); }); };
+  const display = async (name) => { await sw.getByRole("button", { name: /^Display/ }).click(); await sw.getByRole("menuitemradio", { name, exact: true }).click(); await sw.keyboard.press("Escape"); };
+  // Alpha and Beta are in the Backlog lane, the board's first.
+  await boardCard(/Alpha/).focus();
+  await press("ArrowUp", "Lane actions for Backlog");
+  await press("ArrowRight", "Lane actions for To Do");
+  await press("ArrowLeft", "Lane actions for Backlog");
+  await sw.keyboard.press("ArrowDown");
+  assert(await sw.evaluate(() => document.activeElement?.hasAttribute("data-task-id")), "Down from the lane menu should return to the tasks");
+  await press("ArrowUp", "Lane actions for Backlog");
+  await press("ArrowRight", "Lane actions for To Do");
+  await sw.keyboard.press("Enter"); await sw.getByRole("menuitem", { name: "Rename…" }).waitFor();
+  await press("Escape", "Lane actions for To Do");
+  await sw.keyboard.press("Enter"); await sw.getByRole("menuitem", { name: "Move right" }).click();
+  await sw.locator("#board-status").filter({ hasText: "To Do moved." }).waitFor();
+  await sw.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Lane actions for To Do");
+  await sw.keyboard.press("Enter"); await sw.getByRole("menuitem", { name: "Move left" }).click();
+  await sw.waitForFunction(() => { const names = [...document.querySelectorAll("#board section h2")].map((h) => h.textContent.trim()); return names.findIndex((n) => n.startsWith("To Do")) < names.findIndex((n) => n.startsWith("In Progress")); });
+  await display("Priority"); await sw.locator(".swim-row").first().waitFor();
+  await boardCard(/Beta/).focus();
+  await press("ArrowUp", "Lane actions for Backlog, Low");
+  await display("None"); await sw.locator(".swim-row").first().waitFor({ state: "detached" });
+
+  const palettePick = async (query) => { await sw.keyboard.press("Control+k"); const box = sw.getByRole("dialog").getByRole("combobox"); await box.fill(query); await box.press("Enter"); };
+  await boardCard(/Beta/).focus();
+  await sw.keyboard.press("Control+k");
+  await sw.getByRole("dialog").getByRole("combobox").fill("release task");
+  assert(await sw.getByRole("option", { name: /Release task from agent/ }).count() === 0, "The palette should not offer Release for a task nobody holds");
+  await sw.keyboard.press("Escape");
+  await boardCard(/Beta/).focus(); await palettePick("set task priority to urgent");
+  await boardCard(/Beta.*Urgent|Urgent.*Beta/).waitFor();
+  await boardCard(/Beta/).focus(); await palettePick("move task to in progress");
+  await sw.locator("#board section", { hasText: "In Progress" }).getByRole("button", { name: /Beta/ }).first().waitFor();
+  await palettePick("new module");
+  await sw.waitForFunction(() => !!document.activeElement?.closest("#module-form"));
+  await sw.locator('#project-tabs [data-tab="tasks"]').click();
+
+  await sw.evaluate(() => localStorage.setItem("openboard.ui.display", JSON.stringify({ compact: true }))); // the old browser-wide value
+  await sw.getByRole("button", { name: "New project…" }).click();
+  await sw.getByLabel("Project name").fill("Other");
+  await sw.getByRole("button", { name: "Create project" }).click();
+  const open = async (name) => { await sw.getByRole("button", { name, exact: true }).click(); await sw.locator(`#projects button[aria-current="true"]`, { hasText: name }).waitFor(); };
+  await swReload();
+  await open("Other");
+  await sw.getByRole("button", { name: "Kanban", exact: true }).click();
+  await sw.locator("#board.compact").waitFor();
+  assert(await sw.locator('#board .board-lane-menu[tabindex="0"]').count() === 1 && await sw.locator('#board h2[tabindex="0"]').count() === 0, "An empty board's Tab stop should be a lane menu");
+  await open("Rows");
+  await sw.locator("#board.compact").waitFor();
+  await sw.getByRole("button", { name: /^Display/ }).click(); await sw.getByRole("menuitemcheckbox", { name: "Compact cards" }).click(); await sw.keyboard.press("Escape");
+  await sw.getByRole("button", { name: /^Priority/ }).click(); await sw.getByRole("menuitemcheckbox", { name: "Low", exact: true }).click(); await sw.keyboard.press("Escape");
+  const filterLine = (text) => sw.waitForFunction((t) => document.getElementById("filter-status").textContent.includes(t) && (t !== "" || !document.getElementById("filter-status").textContent), text);
+  await filterLine("Priority: Low");
+  await open("Other");
+  await filterLine("");
+  assert(await sw.locator("#board.compact").count() === 1, "Another project should keep its own card display");
+  await swReload();
+  await open("Rows");
+  await filterLine("Priority: Low");
+  assert(await sw.locator("#board.compact").count() === 0, "A project's card display should survive a reload");
+  await sw.locator("#filter-clear").click(); await filterLine("");
+  await swReload(); await filterLine("");
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);

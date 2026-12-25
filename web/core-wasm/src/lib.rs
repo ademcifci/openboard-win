@@ -79,6 +79,14 @@ pub async fn forget_local() -> Result<(), JsError> {
     Ok(())
 }
 
+/// Stands in for the claim key, which stays in the core: a release names the exact claim the person saw.
+fn claim_tag(task: &openboard_core::TaskItem) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    (&task.agent, &task.agent_claim).hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, JsError> {
     args.get(key)
         .and_then(Value::as_str)
@@ -218,11 +226,18 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                 .suggest_project_key(text(&args, "name")?.into())
                 .map_err(err)?,
         ),
-        "tasks" => serde_json::to_string(
-            &store
+        "tasks" => {
+            let tasks = store
                 .tasks(text(&args, "project_id")?.into())
-                .map_err(err)?,
-        ),
+                .map_err(err)?;
+            let mut rows = serde_json::to_value(&tasks).map_err(|e| err(e.to_string()))?;
+            for (index, task) in tasks.iter().enumerate() {
+                if task.agent_session.holds() {
+                    rows[index]["claim_tag"] = json!(claim_tag(task));
+                }
+            }
+            serde_json::to_string(&rows)
+        }
         "lanes" => serde_json::to_string(
             &store
                 .lanes(text(&args, "project_id")?.into())
@@ -537,6 +552,24 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
             serde_json::to_string(
                 &store
                     .set_task_status(task.id, openboard_core::TaskStatus::Done)
+                    .map_err(err)?,
+            )
+        }
+        "release_task" => {
+            let task = store
+                .tasks(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|task| task.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("This task no longer exists."))?;
+            if !task.agent_session.holds() || claim_tag(&task) != text(&args, "expected")? {
+                return Err(err("The hold changed elsewhere. Check who has it now and try again."));
+            }
+            // With neither agent nor claim the core releases any hold; a claim from older data has no key.
+            let claim = Some(task.agent_claim).filter(|key| !key.is_empty());
+            serde_json::to_string(
+                &store
+                    .release_task(task.id, Some(task.agent), claim)
                     .map_err(err)?,
             )
         }
