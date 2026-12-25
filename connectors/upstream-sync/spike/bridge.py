@@ -2,12 +2,17 @@
 sync server, with no private shadow store. Upstream changes go up as cells that keep their clocks;
 server cells come back as change lines for `openboard apply`.
 
+A server delete wins over a later server edit. A task the server deleted is sent again, whole, if it
+is still live upstream after the delete was applied there: it was restored, or edited after the delete
+and before upstream heard of it. Editing the archived copy does not revive it.
+
 `server` is any function `(method, path, body, bearer) -> (status, dict)`.
 """
 
 import hashlib
 import json
 import subprocess
+import time
 
 PROTOCOL = 6
 DEVICE = "upstream-bridge"
@@ -29,7 +34,8 @@ class Upstream:
 
 
 def new_state(token):
-    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": []}
+    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [],
+            "deleted": {}}  # server tombstones: id -> HLC
 
 
 def column(value):
@@ -85,7 +91,7 @@ def to_changes(state, lines):
             for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
                 cell(t, r, c, v, line)
             if t == "task":
-                history(line, "created", "", line["new"]["title"])
+                history(line, "restored" if line.get("revive") else "created", "", line["new"]["title"])
         elif op == "set" and line["field"] != "label_ids":
             cell(t, r, line["field"], line["new"], line)
             if t == "task" and line["field"] == "title":
@@ -132,6 +138,9 @@ def to_lines(state, changes, export):
             values["theme_colors"] = [v for v in (values["theme_colors"] or "").split(",") if v]
         old = here[t].get(r)
         if old is None:
+            # A new row always has `present`. Without it this is an edit to a row deleted meanwhile.
+            if not any(c["c"] == "present" for c in cells):
+                continue
             row = {"id": r, **values}
             if t == "task":
                 row["label_ids"] = []
@@ -164,11 +173,31 @@ def to_lines(state, changes, export):
             line(order, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
     for tomb in changes["tombstones"]:
         if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
+            state["deleted"][tomb["r"]] = tomb["h"]
             old = here[tomb["t"]].get(tomb["r"])
             if old:
                 project = tomb["r"] if tomb["t"] == "project" else old["project_id"]
                 line(tomb, tomb["t"], tomb["r"], project, "delete")
     return lines
+
+
+def revivals(state, export):
+    """The change set that sends deleted tasks upstream still has live, or None."""
+    lines = []
+    for task in export["tasks"]:
+        tomb = state["deleted"].get(task["id"])
+        # A task whose project or lane went too has nowhere to go on the server.
+        if tomb is None or task.get("archived_at") or {task["project_id"], task["lane_id"]} & set(state["deleted"]):
+            continue
+        wall = max(int(time.time() * 1000), (tomb >> 16) + 1)  # newer than the tombstone
+        stamped = {"clock": f"{wall:013}-0000-revive", "at": wall}
+        lines.append({**stamped, "id": f"revive:{task['id']}:{wall}", "entity": "task", "entity_id": task["id"],
+                      "op": "create", "new": task, "revive": True})
+        lane = sorted((t for t in export["tasks"] if t["lane_id"] == task["lane_id"]), key=lambda t: t["sort_order"])
+        lines.append({**stamped, "entity": "lane", "entity_id": task["lane_id"], "op": "order", "field": "tasks",
+                      "new": [t["id"] for t in lane]})
+        del state["deleted"][task["id"]]
+    return to_changes(state, lines) if lines else None
 
 
 def sync(upstream, server, state, save, crash=None):
@@ -205,10 +234,10 @@ def sync(upstream, server, state, save, crash=None):
         if crash == "after-apply":
             raise SystemExit(3)
 
-        # 2. Only now move the cursors.
-        state["pending"] = None
+        # 2. Only now move the cursors. Revivals are queued in the same save, after the deletes were applied.
+        state["pending"] = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
         for key, value in (reply["changes"].get("through") or {}).items():
             state["vector"][key] = value
         save(state)
-        if not reply["more"]:
+        if not reply["more"] and state["pending"] is None:
             return counts
