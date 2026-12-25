@@ -117,8 +117,11 @@ try {
   assert(confirms === 1 && (await titles()).length === 2, "Delete should ask first by default");
   await settingsButton.click();
   await dialog.getByLabel("Confirm before deleting a task").uncheck();
+  const settingsTab = (name) => dialog.getByRole("tab", { name }).click();
+  await settingsTab("Board");
   await dialog.getByLabel("Add new tasks to the top of the lane").check();
   await dialog.getByLabel("Kanban").check();
+  await settingsTab("Appearance");
   await dialog.getByLabel("Dark").check();
   await dialog.getByRole("button", { name: "Close" }).click();
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
@@ -128,11 +131,13 @@ try {
   await settingsButton.click();
   assert(!(await dialog.getByLabel("Confirm before deleting a task").isChecked()) && await dialog.getByLabel("Add new tasks to the top of the lane").isChecked()
     && await dialog.getByLabel("Kanban").isChecked() && await dialog.getByLabel("Dark").isChecked(), "Settings did not survive reload");
+  await settingsTab("Appearance");
   await dialog.getByLabel("System").check();
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, scheme, { timeout: 3000 }).catch(() => { throw new Error(`System appearance did not follow a ${scheme} system`); });
   }
+  await settingsTab("Board");
   await dialog.getByLabel("List").check();
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.locator("#tasks:not([hidden])").waitFor({ state: "attached" }); // no remembered layout here, so the default applies at once
@@ -485,6 +490,25 @@ try {
   await detail.getByRole("button", { name: "Edit task" }).focus();
   await detail.locator(".notes").getByText("Saved on blur", { exact: true }).waitFor();
   assert(await detail.locator("#notes-edit").count() === 0, "Leaving the notes editor should show the rendered view");
+  // Preview while editing: off by default, follows the typing, escapes raw HTML, and focus inside it keeps editing.
+  await detail.locator("#edit-notes").click();
+  const previewToggle = detail.getByRole("button", { name: "Preview while editing" }), preview = detail.getByRole("region", { name: "Notes preview" });
+  assert(await previewToggle.getAttribute("aria-pressed") === "false" && await preview.count() === 0, "The preview should be off by default");
+  await previewToggle.click();
+  const previewText = "**bold** <b>raw</b> [a link](https://example.com)\n\n- [ ] box";
+  await noteBox.fill(previewText);
+  await preview.locator("strong", { hasText: "bold" }).waitFor();
+  assert(await preview.locator("b").count() === 0 && (await preview.textContent()).includes("<b>raw</b>") && await preview.locator("input[type=checkbox]").isDisabled(), "The preview should show raw HTML as text and keep boxes read-only");
+  await preview.getByRole("link", { name: "a link" }).focus();
+  await h.waitForTimeout(200);
+  assert(await noteBox.count() === 1 && await noteBox.inputValue() === previewText, "Focus in the preview should keep editing and leave the draft alone");
+  await noteBox.focus(); await h.keyboard.press("Escape");
+  await detail.locator("#edit-notes").click();
+  await preview.locator("strong", { hasText: "bold" }).waitFor(); // still on, and the saved note is what was typed
+  assert(await noteBox.inputValue() === previewText, "The saved note should equal what was typed");
+  await previewToggle.click(); await preview.waitFor({ state: "detached" });
+  await noteBox.fill("Saved on blur"); await h.keyboard.press("Escape");
+  await detail.locator(".notes").getByText("Saved on blur", { exact: true }).waitFor();
   // Autosave: the Edit task form keeps title only (after a pause, not per keystroke).
   await detail.getByRole("button", { name: "Edit task" }).click();
   assert(await detail.locator(".edit-form").getByLabel("Notes").count() === 0, "The Edit task form should not have a notes field");
@@ -613,8 +637,9 @@ try {
   const oSettings = o.getByRole("dialog", { name: "Settings" });
   assert(await o.locator("#side-parts").isHidden(), "Modules and labels should be off in the sidebar by default");
   await o.getByRole("button", { name: "Settings" }).click();
-  await oSettings.getByRole("heading", { name: "Shortcuts" }).waitFor();
+  await oSettings.getByRole("tab", { name: "Shortcuts" }).click();
   assert(await oSettings.locator("dl.shortcuts dt", { hasText: "Alt+1 to Alt+9" }).count() === 1 && await oSettings.locator("dl.shortcuts dt", { hasText: "Ctrl+Alt+Left / Right" }).count() === 1, "Shortcuts list is missing the project shortcuts");
+  await oSettings.getByRole("tab", { name: "Appearance" }).click();
   await oSettings.getByLabel("Show modules and labels in the sidebar").check();
   await oSettings.getByRole("button", { name: "Close" }).click();
   const parts = o.locator("#side-parts");
@@ -1297,6 +1322,7 @@ try {
     assert(await style('#board button[data-task-id]:focus', "outlineStyle") !== "none", "Forced colours: the focused card has no outline");
     assert(parseFloat(await style('#board button[aria-current="true"]', "borderTopWidth")) >= 1, "Forced colours: the current card has no border");
     assert(await style("#board .chip-dot", "backgroundColor") !== await style("#board", "backgroundColor") && await style("#board .chip-dot", "backgroundColor") !== "rgba(0, 0, 0, 0)", "Forced colours: the label dot lost its colour");
+    assert(await hc.evaluate(() => getComputedStyle(document.getElementById("sidebar")).getPropertyValue("--tint").trim()) === "Canvas", "Forced colours should turn the sidebar tint off");
     for (const scheme of ["light", "dark"]) {
       await hc.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
       if (shots) await hc.screenshot({ path: join(shots, `forced-colors-${scheme}.png`) });
@@ -1460,7 +1486,7 @@ try {
   await sw.getByRole("button", { name: "Rows", exact: true }).waitFor();
   await addTask(sw, "Alpha"); await addTask(sw, "Beta");
   const swReload = async () => { await sw.reload(); await sw.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 }); };
-  const appStyle = (name) => sw.evaluate((n) => document.getElementById("app").style.getPropertyValue(n), name);
+  const appStyle = (name) => sw.evaluate((n) => document.getElementById(n === "--project" ? "app" : "sidebar").style.getPropertyValue(n), name);
   // Theme: two colours, full intensity and some grain tint the sidebar; Reset puts the project colour back.
   await sw.locator("#project-menu").click();
   await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
@@ -1471,7 +1497,7 @@ try {
   await themeDialog.locator('input[type="color"]').nth(1).fill("#0000ff");
   await themeDialog.getByLabel("Intensity").fill("100"); await themeDialog.getByLabel("Grain").fill("40");
   await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
-  await sw.waitForFunction(() => document.getElementById("app").style.getPropertyValue("--tint").includes("linear-gradient"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
+  await sw.waitForFunction(() => document.getElementById("sidebar").style.getPropertyValue("--tint").includes("linear-gradient"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
   assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && (await appStyle("--project")).toLowerCase() === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
   await swReload();
   assert((await appStyle("--tint")).includes("linear-gradient"), "The theme should survive a reload");
@@ -1480,7 +1506,7 @@ try {
   for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
   await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
   await themeDialog.getByRole("button", { name: "Reset" }).click(); await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
-  await sw.waitForFunction(() => !document.getElementById("app").style.getPropertyValue("--tint"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
+  await sw.waitForFunction(() => !document.getElementById("sidebar").style.getPropertyValue("--tint"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
   assert(await appStyle("--tint") === "" && await appStyle("--grain") === "", "Reset should put the project colour back");
   // Swimlanes by priority: rows for every priority, arrow keys between rows, and a drop that reassigns the priority.
   await sw.getByRole("button", { name: /Beta/ }).click();
@@ -1570,6 +1596,93 @@ try {
   assert(await sw.locator("#board.compact").count() === 0, "A project's card display should survive a reload");
   await sw.locator("#filter-clear").click(); await filterLine("");
   await swReload(); await filterLine("");
+
+  // Sample data, settings search, theme presets and the desktop's forced sidebar mode, in a fresh store.
+  const v = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" })).newPage();
+  v.on("pageerror", (e) => { throw e; });
+  await v.goto(origin); await v.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 });
+  const vSettings = v.getByRole("dialog", { name: "Settings" });
+  const search = vSettings.getByRole("searchbox", { name: "Search settings" });
+  await v.keyboard.press("Control+,");
+  await search.fill("dark");
+  await vSettings.getByRole("status").filter({ hasText: "1 setting found" }).waitFor();
+  assert(await vSettings.getByRole("tab").count() === 0, "Searching should hide the pages");
+  await vSettings.getByRole("button", { name: /^Appearance/ }).click();
+  await v.waitForFunction(() => !!document.activeElement?.closest('[data-setting="appearance"][data-found]'), null, { timeout: 5000 }).catch(() => { throw new Error("A found setting should take focus and be marked"); });
+  await search.fill("zzz");
+  await vSettings.getByRole("status").filter({ hasText: "No settings match" }).waitFor();
+  await search.press("Escape");
+  assert(await vSettings.isVisible() && await search.inputValue() === "", "Escape should clear the search before closing");
+  await v.keyboard.press("Escape"); await vSettings.waitFor({ state: "hidden" });
+  await v.keyboard.press("Control+k");
+  const vBox = v.getByRole("dialog").getByRole("combobox");
+  await vBox.fill("sample");
+  await v.getByRole("option", { name: "Sample data" }).waitFor();
+  await vBox.press("Enter");
+  await v.waitForFunction(() => document.activeElement?.id === "sample-data", null, { timeout: 5000 }).catch(() => { throw new Error("A settings result in the palette should focus the setting"); });
+  await v.setViewportSize({ width: 320, height: 640 });
+  for (const tab of ["General", "Data", "Shortcuts"]) {
+    await vSettings.getByRole("tab", { name: tab }).click();
+    assert(await v.evaluate(() => { const d = document.getElementById("settings-dialog"); return d.scrollWidth <= d.clientWidth; }), `Settings ${tab} should not scroll sideways at 320 px`);
+  }
+  await v.setViewportSize({ width: 1280, height: 800 });
+  await vSettings.getByRole("tab", { name: "Data" }).click();
+  const sampleButton = vSettings.getByRole("button", { name: "Load sample data…" }), transfer = v.locator("#transfer-status");
+  v.once("dialog", (d) => { void d.dismiss(); });
+  await sampleButton.click(); await v.waitForTimeout(300);
+  assert(await v.locator("#projects > li").count() === 0 && await transfer.textContent() === "", "Declining should add nothing");
+  v.once("dialog", (d) => { void d.accept(); });
+  await sampleButton.click();
+  await transfer.getByText("Imported 5 projects and 56 tasks.").waitFor({ timeout: 20000 });
+  v.once("dialog", (d) => { void d.accept(); });
+  await sampleButton.click();
+  await transfer.getByText("Sample data is already here.").waitFor({ timeout: 20000 });
+  await v.keyboard.press("Escape"); await vSettings.waitFor({ state: "hidden" });
+  assert(await v.locator("#projects > li").count() === 4 && await v.locator("#archived-projects > li").count() === 1, "Sample data should add four active projects and one archived");
+
+  await v.locator("#projects button").first().click();
+  await v.locator("#project-menu").click(); await v.getByRole("menuitem", { name: "Edit theme…" }).click();
+  const vTheme = v.getByRole("dialog", { name: /^Theme for/ });
+  const tint = (id) => v.evaluate((i) => document.getElementById(i).style.getPropertyValue("--tint"), id);
+  const before = await tint("sidebar");
+  await vTheme.getByRole("button", { name: "Blue, teal and green" }).click();
+  assert((await tint("theme-sample")).includes("#0090FF") && await tint("sidebar") === before && await vTheme.getByRole("button", { name: "Blue, teal and green" }).getAttribute("aria-pressed") === "true", "A preset should change the sample, not the sidebar");
+  await vTheme.getByRole("button", { name: "Cancel" }).click(); await vTheme.waitFor({ state: "hidden" });
+  assert(await tint("sidebar") === before, "Cancel should leave the theme alone");
+
+  // A project with no colours, forced dark on a light page: its own colour tints a dark sidebar, readable on a phone too.
+  await v.keyboard.press("Control+,"); await vSettings.getByRole("tab", { name: "Data" }).click();
+  const exportData = async () => { await Promise.all([v.waitForEvent("download"), v.getByRole("button", { name: "Export JSON" }).click()]); return JSON.parse(await v.locator("#export-out").inputValue()); };
+  const data = await exportData();
+  const themed = data.projects.find((project) => !project.archived);
+  const currentName = (await v.locator("#project-title").textContent()).trim();
+  Object.assign(data.projects.find((project) => project.name === currentName) ?? themed, { theme_mode: "dark", theme_colors: [], color: "green" });
+  await v.locator("#import-file").setInputFiles({ name: "dark.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });
+  await transfer.getByText(/^Imported/).waitFor();
+  await v.keyboard.press("Escape"); await vSettings.waitFor({ state: "hidden" });
+  await v.waitForFunction(() => document.getElementById("sidebar").dataset.theme === "dark" && document.documentElement.dataset.theme === "light", null, { timeout: 5000 }).catch(() => { throw new Error("A forced dark sidebar should be drawn on a light page"); });
+  const tinted = await v.evaluate(() => {
+    const sidebar = document.getElementById("sidebar");
+    const probe = document.createElement("i"); probe.style.color = "color-mix(in srgb, #6366f1 16%, #242329)"; document.body.append(probe);
+    const indigo = getComputedStyle(probe).color; probe.remove();
+    return { indigo, shown: getComputedStyle(sidebar).backgroundColor };
+  });
+  assert(tinted.shown !== tinted.indigo, `An unthemed green project should not be tinted indigo: ${tinted.shown}`);
+  await v.setViewportSize({ width: 390, height: 844 });
+  const ratio = await v.evaluate(() => {
+    const lum = (css) => { const scale = css.startsWith("color(") ? 1 : 255; const [r, g, b] = css.match(/[\d.]+/g).slice(0, 3).map(Number).map((n) => { n /= scale; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const foot = getComputedStyle(document.getElementById("sidebar-foot"));
+    const [hi, lo] = [lum(foot.color), lum(foot.backgroundColor)].sort((a, b) => b - a);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+  assert(ratio >= 4.5, `The forced sidebar's foot text should keep 4.5:1 on a phone: ${ratio}`);
+  await v.setViewportSize({ width: 1280, height: 800 });
+  await v.locator("#project-menu").click(); await v.getByRole("menuitem", { name: "Edit theme…" }).click();
+  assert(await v.evaluate(() => document.getElementById("theme-sample").dataset.theme) === "dark", "The sample should follow the sidebar mode");
+  await vTheme.getByRole("button", { name: "Mist, lilac and rose" }).click();
+  await vTheme.getByRole("button", { name: "Save" }).click(); await vTheme.waitFor({ state: "hidden" });
+  await v.keyboard.press("Control+,"); await vSettings.getByRole("tab", { name: "Data" }).click();
+  assert((await exportData()).projects.find((project) => project.name === currentName).theme_mode === "dark", "Saving colours should keep the sidebar mode");
 
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
