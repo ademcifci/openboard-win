@@ -264,7 +264,7 @@ pub unsafe extern "C" fn openboard_sync_server_code(path: *const c_char) -> *mut
     unsafe { call(path, |store| json_string(&crate::client::code(store, KEY_SERVICE)?)) }
 }
 
-/// `{"devices": [{device, name, last_seen}]}`.
+/// `{"devices": [{device, name, last_seen, kind}]}`.
 ///
 /// # Safety
 /// Pointers must be valid UTF-8.

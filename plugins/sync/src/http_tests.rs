@@ -220,6 +220,29 @@ fn tokens_from_before_expiry_count_from_their_last_use() {
     let issued: i64 =
         conn.query_row("SELECT issued FROM obsync_http_token WHERE hash = 'h'", [], |r| r.get(0)).unwrap();
     assert_eq!(issued, 1234);
+    super::http::ensure(&conn).unwrap(); // a second run adds nothing
+    let kind: Option<String> =
+        conn.query_row("SELECT kind FROM obsync_http_token WHERE hash = 'h'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kind, None);
+}
+
+#[test]
+fn a_device_says_its_kind_when_it_signs_in_or_is_listed_without_one() {
+    let (s, _f) = server();
+    let a = claimed(&s, "a");
+    let now = NOW + 60;
+    let body = json!({ "code": code(&s, now), "name": "b", "device": "b", "kind": "web" });
+    assert_eq!(call(&s, now, "POST", "/v1/login", None, body).0, 200);
+    let kinds = |now| {
+        let (_, v) = call(&s, now, "GET", "/v1/devices", Some(&a), json!({}));
+        v["devices"].as_array().unwrap().iter().map(|d| (d["device"].clone(), d["kind"].clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(now), [(json!("a"), Value::Null), (json!("b"), json!("web"))]);
+    // Signing in again replaces it.
+    let now = now + 60;
+    let body = json!({ "code": code(&s, now), "name": "b", "device": "b", "kind": "desktop" });
+    assert_eq!(call(&s, now, "POST", "/v1/login", None, body).0, 200);
+    assert_eq!(kinds(now)[1].1, json!("desktop"));
 }
 
 #[test]

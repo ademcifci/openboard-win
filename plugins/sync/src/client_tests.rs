@@ -199,6 +199,7 @@ fn another_pc_signs_in_with_a_code_from_the_seed_and_a_wrong_code_is_refused() {
     assert!(client::code(&b, SERVICE).is_err());
     let listed = devices(&a, SERVICE).unwrap();
     assert_eq!(listed["devices"].as_array().unwrap().len(), 2, "{listed}");
+    assert!(listed["devices"].as_array().unwrap().iter().all(|d| d["kind"] == "desktop"), "{listed}");
     // The same code is refused a second time.
     let (c, _fc, _cc) = client_store("c");
     assert!(login(&c, SERVICE, &l.url(), &code).is_err());

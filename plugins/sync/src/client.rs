@@ -189,7 +189,13 @@ fn code_info(uri: &str, now: u64) -> Result<Value, CoreError> {
 pub fn claim(store: &ProjectStore, service: &str, url: &str, secret: &str) -> Result<Value, CoreError> {
     let url = clean_url(url)?;
     let (device, name) = identity(store, service)?;
-    let reply = call(&url, None, "POST", "/v1/claim", json!({ "secret": secret, "name": name, "device": device }))?;
+    let reply = call(
+        &url,
+        None,
+        "POST",
+        "/v1/claim",
+        json!({ "secret": secret, "name": name, "device": device, "kind": "desktop" }),
+    )?;
     keep(store, service, &url, &reply)?;
     code(store, service)
 }
@@ -198,7 +204,13 @@ pub fn claim(store: &ProjectStore, service: &str, url: &str, secret: &str) -> Re
 pub fn login(store: &ProjectStore, service: &str, url: &str, code: &str) -> Result<(), CoreError> {
     let url = clean_url(url)?;
     let (device, name) = identity(store, service)?;
-    let reply = call(&url, None, "POST", "/v1/login", json!({ "code": code.trim(), "name": name, "device": device }))?;
+    let reply = call(
+        &url,
+        None,
+        "POST",
+        "/v1/login",
+        json!({ "code": code.trim(), "name": name, "device": device, "kind": "desktop" }),
+    )?;
     keep(store, service, &url, &reply)
 }
 
@@ -210,7 +222,7 @@ pub fn code(store: &ProjectStore, service: &str) -> Result<Value, CoreError> {
     code_info(&link, unix())
 }
 
-/// `{"devices": [{device, name, last_seen}]}` as the server lists them.
+/// `{"devices": [{device, name, last_seen, kind}]}` as the server lists them.
 pub fn devices(store: &ProjectStore, service: &str) -> Result<Value, CoreError> {
     let server = signed_in(store, service)?;
     call(&server.url, Some(&server.token), "GET", "/v1/devices", Value::Null)

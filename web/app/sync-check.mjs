@@ -145,6 +145,15 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await withSettings(a, "Sync", async (d) => {
     await d.getByText("Signed-in devices", { exact: true }).click();
     await d.getByRole("button", { name: "Sign out Temporary test device" }).waitFor();
+    const row = (name) => d.locator("li", { hasText: name });
+    await row("Temporary test device").getByText(/^Web, last seen /).waitFor();
+    // An older sign-in has no kind, and a later server may send one this build does not name.
+    await a.route("**/v1/devices", (route) => route.fulfill({ json: { devices: [{ device: "x", name: "Old PC", last_seen: 1 }, { device: "y", name: "Bridge", kind: "upstream-bridge" }] } }));
+    await d.getByRole("button", { name: "Refresh devices" }).click();
+    await row("Old PC").getByText(/^last seen /).waitFor();
+    await row("Bridge").getByText("Upstream bridge", { exact: true }).waitFor();
+    await a.unroute("**/v1/devices");
+    await d.getByRole("button", { name: "Refresh devices" }).click();
     a.once("dialog", (dialog) => dialog.accept());
     await d.getByRole("button", { name: "Sign out Temporary test device" }).click();
     await d.getByText("Temporary test device signed out.").waitFor();

@@ -317,6 +317,8 @@ function setSignedIn(signedIn: boolean) {
 
 $("sync-now").onclick = () => { setSyncStatus("Syncing…"); void syncNow(); };
 
+// An older server or sign-in sends no kind; an unknown one is shown as sent.
+const kindText: Record<string, string> = { desktop: "Desktop", android: "Android", web: "Web", "upstream-bridge": "Upstream bridge" };
 async function refreshDevices() {
   const token = syncToken;
   if (!token || signoutStage) return;
@@ -325,9 +327,10 @@ async function refreshDevices() {
       fetch(api("v1/devices"), { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }), call("sync_identity"),
     ]);
     if (!response.ok) throw new Error("Could not load signed-in devices.");
-    const result: { devices: { device: string; name: string; last_seen?: number }[] } = await response.json();
+    const result: { devices: { device: string; name: string; last_seen?: number; kind?: string | null }[] } = await response.json();
     if (token !== syncToken || signoutStage) return;
-    render(result.devices.map((device) => html`<li>${device.name}${device.last_seen ? html` <span class="muted small">last seen ${new Date(device.last_seen * 1000).toLocaleString()}</span>` : null}${device.device === me ? " (this device)" : html`
+    const about = (device: { kind?: string | null; last_seen?: number }) => [device.kind && (kindText[device.kind] ?? device.kind), device.last_seen && `last seen ${new Date(device.last_seen * 1000).toLocaleString()}`].filter(Boolean).join(", ");
+    render(result.devices.map((device) => html`<li>${device.name}${about(device) ? html` <span class="muted small">${about(device)}</span>` : null}${device.device === me ? " (this device)" : html`
       <button type="button" aria-label=${`Sign out ${device.name}`} @click=${async (event: Event) => {
         if (!window.confirm(`Sign out ${device.name}? Its unsynced changes will stay on that device until it signs in again.`)) return;
         const button = event.currentTarget as HTMLButtonElement;
@@ -401,7 +404,7 @@ async function signIn(mode: "claim" | "login", name: string, secret: string, rep
     const device = await call("sync_identity");
     const response = await fetch(api(`v1/${mode}`), {
       method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-      body: JSON.stringify({ device, name, [mode === "claim" ? "secret" : "code"]: secret }),
+      body: JSON.stringify({ device, name, kind: "web", [mode === "claim" ? "secret" : "code"]: secret }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message ?? "Could not sign in.");

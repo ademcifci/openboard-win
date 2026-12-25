@@ -59,7 +59,7 @@ Inline code; one tab stop, arrow keys between buttons, `Ctrl+B` and `Ctrl+I` in 
 lines. Fenced code blocks in notes show their language, a Copy button and the desktop's syntax colours (keywords, strings,
 comments, numbers) for light and dark; the code is shown as text, never as markup.
 Signing out first syncs, revokes the browser and removes its local store. If the sync cannot finish, local data is kept.
-Signed-in devices can be listed and other devices signed out from the Sync section. The sign-in key can also be
+Signed-in devices can be listed, with each one's type (Desktop or Web, once it has signed in with this version) and when it was last seen, and other devices signed out from the Sync section. The sign-in key can also be
 rotated there; add the replacement key to an authenticator before signing out.
 An interrupted sign-out resumes on the next visit; if local removal fails, clear the site's browser data as instructed.
 On a secure origin, the app caches its static assets for offline reopen; API responses are not cached. Changes made

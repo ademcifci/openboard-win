@@ -192,7 +192,7 @@ the config file for `sync.php` (outside the web root), `wrangler secret put OPEN
 least 20 characters. The server keeps only a hash and compares in constant time. Until the server is claimed, nothing
 but `POST /v1/claim` is answered.
 
-`POST /v1/claim` with `{"secret": "<setup secret>", "name": "<device name>", "device": "<device id>"}`, reply `200`:
+`POST /v1/claim` with `{"secret": "<setup secret>", "name": "<device name>", "device": "<device id>", "kind": "<optional>"}`, reply `200`:
 
 ```json
 { "token": "<opaque>", "name": "<server's name>", "device": "<server's device id>",
@@ -203,7 +203,7 @@ The server is then claimed: the setup secret no longer works (`403 refused`). Th
 the OS credential store and can show the current code and the `otpauth://` URI as a QR code, so the person can also add
 it to any authenticator app.
 
-**Signing in a new device.** `POST /v1/login` with `{"code": "123456", "name": "<device name>", "device": "<device id>"}`.
+**Signing in a new device.** `POST /v1/login` with `{"code": "123456", "name": "<device name>", "device": "<device id>", "kind": "<optional>"}`.
 The browser web app is served by the server, so it needs no address; a PC enters the server's URL and a code.
 
 - Codes: 6 digits, SHA-1, 30-second steps (what authenticator apps support), the current step and one either side.
@@ -219,11 +219,14 @@ The browser web app is served by the server, so it needs no address; a PC enters
 **Tokens.** 32 random bytes, base64url, returned once. The server stores a hash, the device id and name, and when it
 was last used. Every other call sends `Authorization: Bearer <token>`; an unknown token is `401 unauthorized`.
 
-**Devices.** With a token: `GET /v1/devices` lists `{device, name, last_seen}`; `DELETE /v1/devices/<device>` signs one
+**Devices.** With a token: `GET /v1/devices` lists `{device, name, last_seen, kind}`; `DELETE /v1/devices/<device>` signs one
 out (its next call gets `401 unpaired`). A token stops working 90 days after it was issued (`401 expired`, "Your sign-in has expired. Sign in again."); the device signs in again with a code and gets a new one. `POST /v1/totp/rotate` issues a new seed (returned as `totp`) and invalidates
 the old one, for when a phone or code was lost; devices already signed in keep their tokens.
 
-*Built:* `GET /v1/devices` replies `{"devices": [{device, name, last_seen}]}` (`last_seen` is unix seconds, the
+`kind` is optional at sign-in: `desktop`, `web`, `android` or `upstream-bridge` (any string is kept), `null` for a device
+that sent none.
+
+*Built:* `GET /v1/devices` replies `{"devices": [{device, name, last_seen, kind}]}` (`last_seen` is unix seconds, the
 caller's clock); `DELETE /v1/devices/<id>` replies `{}`, or `404 not_found` for a device that is not signed in. A
 signed-out token is kept, marked, so its next call is `401 unpaired` rather than `unauthorized`. An unknown
 address or method is `404 not_found`.
