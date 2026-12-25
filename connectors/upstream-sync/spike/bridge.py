@@ -11,8 +11,12 @@ bridge sends what was added and removed, and builds the list again on the way do
 
 The server allows one pin per item, one link per source, kind and target, and one outside link per
 connector and item; of two, the lower id stays. The bridge applies the same rule upstream.
-Upstream also refuses blocking links that make a cycle, which the server accepts: a link upstream
-refuses for that is deleted from the server.
+The server also applies upstream's rules on labels (one per name) and blocking links (no loop), so two sides
+that break one together are settled there and the result comes down like any other change. A link upstream
+refuses as a loop before the server has settled it is held and offered again.
+
+Upstream's task edits are written into the server's History as the app would word them. The server's
+History stays on the server.
 
 Both directions are split. What goes up is cut into requests under the server's size limit, parents
 first. Reply pages are collected and applied together, so that rows which belong together (a task's
@@ -155,9 +159,14 @@ def column(value):
     return value
 
 
-def to_changes(state, lines):
+def to_changes(state, lines, export):
     """Upstream change lines as one change set."""
     cells, orders, tombs = [], [], []
+    typed = {}  # task -> its latest History row, while that is a title or notes edit
+    # Kept in the state, so a row can still name a lane or label deleted in the same batch.
+    names = state.setdefault("names", {})
+    for key in ("lanes", "labels", "modules", "cycles"):
+        names.update({x["id"]: x["name"] for x in export[key]})
 
     def stamp(line):
         wall, counter, device = line["clock"].split("-")
@@ -176,13 +185,37 @@ def to_changes(state, lines):
         state["stamps"][key] = {"h": new["h"], "d": new["d"], "n": new["n"], "v": new["v"]}
         cells.append(new)
 
-    def history(line, field, old, new):
-        """One History row, only for what the change itself says."""
+    def history(line, field, old="", new="", old_raw="", new_raw=""):
+        """One History row. As in the app, typing within a minute extends the last title or notes row."""
+        last = typed.pop(line["entity_id"], None)
+        if field in ("title", "notes"):
+            if last and last["field"]["v"] == field and line["at"] - last["at"]["v"] < 60_000:
+                last["at"]["v"], last["new_value"]["v"] = line["at"], new
+                typed[line["entity_id"]] = last
+                return
         sync_id = hashlib.sha256(f"{line['id']}|{field}".encode()).hexdigest()[:32]
         row = {"present": None, "task_id": line["entity_id"], "at": line["at"], "field": field,
-               "old_value": old, "new_value": new, "actor": "upstream", "old_raw": "", "new_raw": ""}
-        for c, v in row.items():
-            cells.append({"t": "task_change", "r": sync_id, "c": c, "v": v, **stamp(line)})
+               "old_value": old, "new_value": new, "actor": "upstream", "old_raw": old_raw, "new_raw": new_raw}
+        made = {c: {"t": "task_change", "r": sync_id, "c": c, "v": v, **stamp(line)} for c, v in row.items()}
+        cells.extend(made.values())
+        if field in ("title", "notes"):
+            typed[line["entity_id"]] = made
+
+    def edited(line):
+        """The History row for one edited task field, worded as the app words it."""
+        field, old, new = line["field"], line.get("old"), line.get("new")
+        raw = lambda v: json.dumps(v, separators=(",", ":"))
+        if field in ("title", "notes"):
+            history(line, field, old or "", new or "")
+        elif field in ("kind", "priority"):
+            shown = lambda v: "No priority" if v == "none" else (v or "").capitalize()
+            history(line, "type" if field == "kind" else field, shown(old), shown(new))
+        elif field in ("due_date", "commit_id", "commit_date"):
+            label = {"due_date": "due date", "commit_id": "commit ID", "commit_date": "commit date"}[field]
+            history(line, label, old or "", new or "")
+        elif field in ("lane_id", "module_id", "cycle_id"):
+            label = "status" if field == "lane_id" else field[:-3]
+            history(line, label, names.get(old, ""), names.get(new, ""), raw(old), raw(new))
 
     for line in lines:
         t, r, op = line["entity"], line["entity_id"], line["op"]
@@ -206,9 +239,16 @@ def to_changes(state, lines):
             for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
                 cell(t, r, c, v, line)
             if t == "task":
-                history(line, "restored" if line.get("revive") else "created", "", line["new"]["title"])
+                if line.get("revive"):
+                    history(line, "restored")
+                else:
+                    history(line, "created", new=names.get(line["new"]["lane_id"], ""))
         elif op == "set" and line["field"] == "label_ids":
             old, new = set(line["old"] or []), set(line["new"])
+            if old != new and "id" in line:  # a revival's labels line is the bridge's own, not an edit
+                sides = [sorted(old), sorted(new)]
+                history(line, "labels", *(", ".join(sorted(names.get(x, "") for x in s)) for s in sides),
+                        *(json.dumps(s, separators=(",", ":")) for s in sides))
             for label in sorted(old ^ new):
                 pair = f"{r}|{label}"
                 stamped = stamp(line)
@@ -220,24 +260,17 @@ def to_changes(state, lines):
                     tombs.append({"t": "task_label", "r": pair, **stamped})
         elif op == "set":
             cell(t, r, line["field"], line["new"], line)
-            if t == "task" and line["field"] == "title":
-                history(line, "title", line["old"], line["new"])
+            if t == "task":
+                edited(line)
         elif op in ("archive", "restore"):
             field = "archived_at" if t == "task" else "archived"
             # `at` of the line is when it was recorded, which is not always the task's archive time.
             value = (line.get("archived_at") or line["at"] if op == "archive" else None) if t == "task" else op == "archive"
             cell(t, r, field, value, line)
+            if t == "task":
+                history(line, "archived" if op == "archive" else "restored")
         elif op == "delete":
             tombs.append({"t": TABLE.get(t, t), "r": r, **stamp(line)})
-    # A task delete drops its outside links on the server with no tombstone, and a lone edit to a missing row
-    # is refused for good. So an edited link goes whole, its other cells at their old stamps: the server
-    # then knows what the row belonged to and drops it with its task.
-    sent = {(x["r"], x["c"]) for x in cells if x["t"] == "outside_link"}
-    for r in {r for r, _ in sent}:
-        for key, old in state["stamps"].items():
-            entity, row, c = key.split("|")
-            if entity == "outside" and row == r and (r, c) not in sent:
-                cells.append({"t": "outside_link", "r": r, "c": c, **old})
     return {"vector": {}, "cells": cells, "orders": orders, "tombstones": tombs}
 
 
@@ -433,20 +466,7 @@ def revivals(state, export):
                 if task["id"] in tasks_of(entity, item) and not any(i in state["deleted"] for _, i in needed):
                     lines.append({**stamped, "id": f"revive:{item['id']}:{wall}", "entity": entity,
                                   "entity_id": item["id"], "op": "create", "new": item})
-    return to_changes(state, lines) if lines else None
-
-
-def removals(state, lines, refusals):
-    """Tombstones for the blocking links upstream refused because they close a cycle."""
-    refused = {x["id"] for x in refusals if "blocking cycle" in x["reason"]}
-    d = own(state) + "cycle"
-    tombs = []
-    for line in lines:
-        if line["id"] in refused and line["entity"] == "link" and line["op"] == "create":
-            state["counters"][d] = state["counters"].get(d, 0) + 1
-            tombs.append({"t": "item_link", "r": line["entity_id"], "h": int(time.time() * 1000) * 65536, "d": d,
-                          "n": state["counters"][d]})
-    return tombs
+    return to_changes(state, lines, export) if lines else None
 
 
 def nothing():
@@ -515,7 +535,7 @@ def sync(upstream, server, state, save, crash=None):
             state["seq"] = lines[-1]["seq"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
             export = json.loads(upstream.run("export"))
-            state["pending"] = to_changes(state, archive_times(theirs, export) + lane_orders(theirs, export))
+            state["pending"] = to_changes(state, archive_times(theirs, export) + lane_orders(theirs, export), export)
             save(state)
 
     while True:
@@ -549,6 +569,12 @@ def sync(upstream, server, state, save, crash=None):
         lines = to_lines(state, {key: list(held.values()) for key, held in inbox.items()},
                          json.loads(upstream.run("export")),
                          {f"{o['t']}|{o['r']}" for o in (rest or nothing())["orders"]})
+        held = state.setdefault("held", {})  # link id -> the line upstream refused as a loop
+        for gone in inbox["tombstones"].values():
+            if gone["t"] == "item_link":
+                held.pop(gone["r"], None)
+        coming = {x["entity_id"] for x in lines}
+        lines += [x for link, x in held.items() if link not in coming]  # last: after what may break the loop
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
@@ -558,13 +584,11 @@ def sync(upstream, server, state, save, crash=None):
             counts["refusals"] += summary["refusals"]
         if crash == "after-apply":
             raise SystemExit(3)
+        looped = {x["id"] for x in summary["refusals"] if "blocking cycle" in x["reason"]}
+        state["held"] = {x["entity_id"]: x for x in lines if x["entity"] == "link" and x["id"] in looped}
 
-        # 2. Only now move the cursors. Revivals and refused links are queued in the same save.
+        # 2. Only now move the cursors. Revivals are queued in the same save.
         queued = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
-        tombs = removals(state, lines, summary["refusals"])
-        if tombs:
-            queued = queued or nothing()
-            queued["tombstones"] += tombs
         if rest and queued:
             queued = {key: rest[key] + queued[key] for key in ("cells", "orders", "tombstones")}
         state["pending"], state["inbox"] = queued or rest, None

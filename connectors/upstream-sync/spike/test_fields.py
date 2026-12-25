@@ -3,7 +3,9 @@
 Every editable field in schema.json, changed on each side in turn, then the whole rows compared.
 """
 
+import contextlib
 import json
+import sqlite3
 import sys
 import tempfile
 import time
@@ -116,6 +118,40 @@ def task(c, check):
     quiet(c, check)
 
 
+def history_rows(side, task_id):
+    with contextlib.closing(sqlite3.connect(side.store)) as db:
+        return db.execute("SELECT field, old_value, new_value FROM task_change WHERE task_id = ?"
+                          " ORDER BY at, field", (task_id,)).fetchall()
+
+
+def history(c, check):
+    """The same edits, read back from upstream's History and from the server's."""
+    c.upstream.run("add", "SHR", "Traced", "--status", "todo")
+    module, cycle = create(c, c.upstream, "module", "M"), create(c, c.upstream, "cycle", "C")
+    c.upstream.run("label-add", "SHR", "zeta")
+    c.upstream.run("label-add", "SHR", "alpha")
+    c.settle()
+    tid = c.task(c.upstream, "Traced")["id"]
+    labels = [x["id"] for x in c.export(c.upstream)["labels"] if x["name"] in ("zeta", "alpha")]
+    for field, value in (("title", "Traced 2"), ("notes", "why"), ("kind", "bug"), ("priority", "urgent"),
+                         ("priority", "none"), ("due_date", "2027-03-01"), ("due_date", None),
+                         ("commit_id", "a" * 40), ("commit_date", "2026-12-01T10:00:00+11:00"),
+                         ("module_id", module), ("cycle_id", cycle), ("module_id", None), ("label_ids", labels),
+                         ("label_ids", labels[:1])):
+        time.sleep(0.05)
+        change(c, c.upstream, "task", "tasks", tid, field, value)
+        c.settle()
+    for command in (("done", "Traced 2"), ("archive", "Traced 2"), ("restore", "Traced 2")):
+        time.sleep(0.05)
+        ref = f"SHR-{c.task(c.upstream, command[1])['number']}"
+        c.upstream.run(command[0], ref)
+        c.settle()
+    ours, theirs = history_rows(c.upstream, tid), history_rows(c.fork, tid)
+    check("the server's History reads as upstream's", ours == theirs,
+          {"missing": [x for x in ours if x not in theirs], "extra": [x for x in theirs if x not in ours]})
+    check("and has a row for each edit", len({field for field, _, _ in theirs}) >= 13, theirs)
+
+
 def planning(c, check):
     module, cycle = create(c, c.upstream, "module", "M"), create(c, c.upstream, "cycle", "C")
     c.settle()
@@ -125,7 +161,7 @@ def planning(c, check):
     quiet(c, check)
 
 
-CASES = {"project fields": project, "lane fields": lane, "task fields": task, "module and cycle fields": planning}
+CASES = {"project fields": project, "lane fields": lane, "task fields": task, "task history": history, "module and cycle fields": planning}
 
 
 def main(exes):

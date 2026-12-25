@@ -143,13 +143,18 @@ def same_outside(c, check):
 
 
 def opposite_blocks(first, second):
-    """Whichever was made first, upstream's link stays: it refuses the other, which is then deleted."""
+    """The server drops the link with the higher id, whoever made it first, and both sides end up with the other."""
     def case(c, check):
         ends = {"upstream": ("SHR-1", "SHR-2"), "fork": ("SHR-2", "SHR-1")}
         for side in (first, second):
             step(c, side, "link", ends[side][0], "blocks", ends[side][1])
+        sides = {"upstream": c.upstream, "fork": c.fork}
+        made = [x for side in sides.values() for x in c.export(side)["links"]]
+        kept = min(made, key=lambda x: x["id"])["id"]
         c.settle()
-        agree(c, check, "upstream's link on both sides", "links", [("Doomed", "blocks", "Other")])
+        for name, side in sides.items():
+            left = [x["id"] for x in c.export(side)["links"]]
+            check(f"{name} keeps the lower id", left == [kept], [kept, left])
         quiet(c, check)
     return case
 

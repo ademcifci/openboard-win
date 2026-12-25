@@ -167,9 +167,9 @@ def same_name(c, check):
     c.upstream.run("label-add", "SHR", "Same")
     c.fork.run("label-add", "SHR", "Same")
     c.settle()
-    a = sorted(x["name"] for x in c.export(c.upstream)["labels"] if x["name"] == "Same")
-    b = sorted(x["name"] for x in c.export(c.fork)["labels"] if x["name"] == "Same")
-    check("same name made on both sides ends up the same", a == b, [a, b])
+    a = [x["id"] for x in c.export(c.upstream)["labels"] if x["name"] == "Same"]
+    b = [x["id"] for x in c.export(c.fork)["labels"] if x["name"] == "Same"]
+    check("same name made on both sides becomes one label", a == b and len(a) == 1, [a, b])
     quiet(c, check)
 
 

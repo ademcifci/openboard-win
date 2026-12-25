@@ -84,7 +84,10 @@ def outcome(c):
          "links": [x for x in a["links"] if not kept & set(x)],
          "outside": [x for x in a["outside"] if x[0] not in kept],
          "pins": [x for x in a["pins"] if x not in kept]}
-    got = {side: {k: sorted(v) for k, v in rows.items()} for side, rows in (("up", a), ("server", b))}
+    # Of the two looping links the lower id stays, and ids are random: between runs, either direction is right.
+    loop = {"Task 00004", "Task 00005"}
+    got = {side: {k: sorted(tuple(sorted(x)) if k == "links" and set(x) == loop else x for x in v)
+                  for k, v in rows.items()} for side, rows in (("up", a), ("server", b))}
     return a, b, {**got, "archived": sorted(kept)}
 
 
