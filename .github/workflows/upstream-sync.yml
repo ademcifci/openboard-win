@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: python connectors/upstream-sync/fixtures.py upstream/core/target/release/openboard fixtures
       - name: Build the sync server command
-        run: cargo build --locked --release --bin openboard --features sync-http
+        run: cargo build --locked --release --bin openboard --features serve
         working-directory: full
       # Each line shows as it happens, and is kept in the artifact.
       - name: Bridge spike
@@ -50,7 +50,7 @@ jobs:
           set -o pipefail
           mkdir -p logs
           failed=""
-          for suite in spike deletes labels planning links order paging kill; do
+          for suite in spike deletes labels planning links order paging peers https kill; do
             echo "== $suite"
             python -u "connectors/upstream-sync/spike/test_$suite.py" full/target/release/openboard \
               upstream/core/target/release/openboard 2>&1 | tee "logs/$suite.log" || failed="$failed $suite"

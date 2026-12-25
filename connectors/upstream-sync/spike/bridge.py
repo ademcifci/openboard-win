@@ -18,18 +18,22 @@ Both directions are split. What goes up is cut into requests under the server's 
 first. Reply pages are collected and applied together, so that rows which belong together (a task's
 delete and its links', a new task and its lane's order) are never applied apart.
 
-`server` is any function `(method, path, body, bearer) -> (status, dict)`.
+`server` is any function `(method, path, body, bearer) -> (status, dict)`; `http_server` makes the real one.
 """
 
 import hashlib
 import json
 import os
+import secrets
 import subprocess
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 PROTOCOL = 6
 DEVICE = "upstream-bridge"
-MINE = "upstream:"  # stamps the bridge pushes, so they are not sent back down
+MINE = "upstream:"  # starts the stamps any bridge pushes; `own` narrows it to one
 ATTACHED = ("link", "outside", "pin")  # hang off other rows, one per target
 ENTITIES = ("project", "lane", "label", "module", "cycle", "task", *ATTACHED)  # parents first
 TABLE = {"link": "item_link", "outside": "outside_link"}  # upstream name -> server table
@@ -53,8 +57,47 @@ class Upstream:
         return done.stdout
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the token wherever it points."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def http_server(base, context=None, timeout=60):
+    """A `server` for a sync server at `base`: https, or plain http to this computer only."""
+    base = base.rstrip("/")
+    url = urllib.parse.urlsplit(base)
+    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")):
+        raise ValueError("The server address must start with https://.")
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+
+    def server(method, path, body, bearer=None):
+        headers = {"Content-Type": "application/json", "User-Agent": "openboard-upstream-sync"}
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        request = urllib.request.Request(base + path, json.dumps(body).encode(), headers, method=method)
+        try:
+            with opener.open(request, timeout=timeout) as reply:
+                return reply.status, json.load(reply)
+        except urllib.error.HTTPError as error:
+            text = error.read().decode(errors="replace")
+            try:
+                return error.code, json.loads(text)
+            except ValueError:  # a proxy's own page, or a redirect
+                return error.code, {"error": text[:200]}
+
+    return server
+
+
+def own(state):
+    """What this bridge's stamps start with, so they alone are not sent back down to it. Another bridge's
+    are changes like any other, and a bridge that starts over is another bridge."""
+    return f"{MINE}{state['instance']}:"
+
+
 def new_state(token):
-    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
+    return {"instance": secrets.token_hex(4), "token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
             "split": False, "order_h": {},  # an upload in parts, and the newest order sent per list
             "deleted": {},  # server tombstones: id -> HLC
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
@@ -111,7 +154,7 @@ def to_changes(state, lines):
 
     def stamp(line):
         wall, counter, device = line["clock"].split("-")
-        d = MINE + device
+        d = own(state) + device
         state["counters"][d] = state["counters"].get(d, 0) + 1
         return {"h": int(wall) * 65536 + int(counter, 16), "d": d, "n": state["counters"][d]}
 
@@ -195,6 +238,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
     order is still waiting to go up: the server's order for them is about to be replaced."""
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
     lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
+    born = {}  # task created by these lines -> its clock, which its labels must follow
     changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
                              for key in ("cells", "tombstones")}}
 
@@ -215,14 +259,14 @@ def to_lines(state, changes, export, unsent=frozenset()):
                       "entity_id": entity_id, "project_id": project_id, "op": op, **rest})
 
     for tomb in changes["tombstones"]:
-        if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
+        if tomb["t"] in ENTITIES and not tomb["d"].startswith(own(state)):
             state["deleted"][tomb["r"]] = tomb["h"]
 
     rows = {}
     for c in changes["cells"]:
         if c["t"] in ENTITIES:
             rows.setdefault((ENTITIES.index(c["t"]), c["r"]), []).append(c)
-            if not c["d"].startswith(MINE):
+            if not c["d"].startswith(own(state)):
                 mine = state["stamps"].get(f"{c['t']}|{c['r']}|{c['c']}")
                 # The reply is from before this request: a position upstream has since changed is stale.
                 if c["c"] == "sort_order" and mine and c["h"] < mine["h"]:
@@ -231,7 +275,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
 
     for (index, r), cells in sorted(rows.items(), key=lambda item: item[0][0]):
         t = ENTITIES[index]
-        cells = [c for c in cells if not c["d"].startswith(MINE)]
+        cells = [c for c in cells if not c["d"].startswith(own(state))]
         if not cells:
             continue
         if t in ("project", "pin"):
@@ -268,6 +312,8 @@ def to_lines(state, changes, export, unsent=frozenset()):
                     line(now, t, x["id"], project_of(t, x, x["id"]), "delete")
                     del here[t][x["id"]]
             here[t][r] = row
+            if t == "task":
+                born[r] = newest["h"]
             line(newest, t, r, project_of(t, row, r), "create", new=row)
             continue
         project = project_of(t, old, r)
@@ -298,7 +344,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
     pairs = {}
     for on, items in ((True, changes["cells"]), (False, changes["tombstones"])):
         for x in items:
-            if x["t"] == "task_label" and not x["d"].startswith(MINE) and x["h"] >= state["pairs"].get(x["r"], 0):
+            if x["t"] == "task_label" and not x["d"].startswith(own(state)) and x["h"] >= state["pairs"].get(x["r"], 0):
                 if x["r"] not in pairs or x["h"] > pairs[x["r"]][0]["h"]:
                     pairs[x["r"]] = (x, on)
     by_task = {}
@@ -320,7 +366,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
         if new != old:
             newest = max((x for _, x, _ in edits), key=lambda x: x["h"])
             # The server has already merged what upstream sent, so this must not lose to it.
-            h = max(newest["h"], state["label_h"].get(task, 0) + 1)
+            h = max(newest["h"], state["label_h"].get(task, 0) + 1, born.get(task, 0) + 1)
             line({**newest, "h": h}, "task", task, row["project_id"], "set", field="label_ids",
                  old=sorted(old), new=sorted(new))
 
@@ -333,7 +379,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
 
     for order in changes["orders"]:
         key = f"{order['t']}|{order['r']}"
-        if order["d"].startswith(MINE) or key in unsent or order["h"] < state["order_h"].get(key, 0):
+        if order["d"].startswith(own(state)) or key in unsent or order["h"] < state["order_h"].get(key, 0):
             continue
         entity, field = ("project", "lanes") if order["t"] == "project_lanes" else ("lane", "tasks")
         owner = here[entity].get(order["r"])
@@ -341,7 +387,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
             project = order["r"] if entity == "project" else owner["project_id"]
             line(order, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
     for tomb in changes["tombstones"]:
-        if tomb["t"] in ENTITIES and not tomb["d"].startswith(MINE):
+        if tomb["t"] in ENTITIES and not tomb["d"].startswith(own(state)):
             old = here[tomb["t"]].get(tomb["r"])
             # A deleted task keeps its pins and links on the archived copy upstream.
             if old and not (tomb["t"] in ATTACHED and tasks_of(tomb["t"], old) & set(state["deleted"])):
@@ -384,7 +430,7 @@ def revivals(state, export):
 def removals(state, lines, refusals):
     """Tombstones for the blocking links upstream refused because they close a cycle."""
     refused = {x["id"] for x in refusals if "blocking cycle" in x["reason"]}
-    d = MINE + "cycle"
+    d = own(state) + "cycle"
     tombs = []
     for line in lines:
         if line["id"] in refused and line["entity"] == "link" and line["op"] == "create":
