@@ -14,6 +14,10 @@ connector and item; of two, the lower id stays. The bridge applies the same rule
 Upstream also refuses blocking links that make a cycle, which the server accepts: a link upstream
 refuses for that is deleted from the server.
 
+Both directions are split. What goes up is cut into requests under the server's size limit, parents
+first. Reply pages are collected and applied together, so that rows which belong together (a task's
+delete and its links', a new task and its lane's order) are never applied apart.
+
 `server` is any function `(method, path, body, bearer) -> (status, dict)`.
 """
 
@@ -30,6 +34,9 @@ ENTITIES = ("project", "lane", "label", "module", "cycle", "task", *ATTACHED)  #
 TABLE = {"link": "item_link", "outside": "outside_link"}  # upstream name -> server table
 NAME = {table: name for name, table in TABLE.items()}
 PIN_KINDS = ("task", "cycle", "module")
+MAX_PUSH = 4 << 20  # bytes of changes in one request; the server refuses a body over 8 MiB
+RANK = ("project", "lane", "label", "module", "cycle", "task", "task_label", "item_link", "outside_link", "pin",
+        "task_change")  # server tables, parents first
 LOCAL = {"project": {"next_number": 1}, "task": {"agent": "", "agent_session": "", "agent_claim": ""}}
 
 
@@ -46,7 +53,8 @@ class Upstream:
 
 
 def new_state(token):
-    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [],
+    return {"token": token, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
+            "split": False, "order_h": {},  # an upload in parts, and the newest order sent per list
             "deleted": {},  # server tombstones: id -> HLC
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
 
@@ -312,7 +320,7 @@ def to_lines(state, changes, export):
         line(stamped, "project", project, project, "order", field=field, old=[], new=ids)
 
     for order in changes["orders"]:
-        if order["d"].startswith(MINE):
+        if order["d"].startswith(MINE) or order["h"] < state["order_h"].get(f"{order['t']}|{order['r']}", 0):
             continue
         entity, field = ("project", "lanes") if order["t"] == "project_lanes" else ("lane", "tasks")
         owner = here[entity].get(order["r"])
@@ -373,6 +381,54 @@ def removals(state, lines, refusals):
     return tombs
 
 
+def nothing():
+    return {"vector": {}, "cells": [], "orders": [], "tombstones": []}
+
+
+def split(changes):
+    """The first request's worth of a change set, and the rest (None if it all fits).
+
+    A row's cells stay together. Removed pins, links and labels go first, so a replacement does not clash
+    with what it replaces; other deletes go last, after whatever moved out of the deleted row.
+    """
+    rows = {}
+    for c in changes["cells"]:
+        rows.setdefault((RANK.index(c["t"]), c["r"]), []).append(c)
+    early = ("task_label", "item_link", "outside_link", "pin")
+    units = [("tombstones", [x]) for x in changes["tombstones"] if x["t"] in early]
+    units += [("cells", rows[key]) for key in sorted(rows)]
+    units += [("orders", [x]) for x in changes["orders"]]
+    units += [("tombstones", [x]) for x in changes["tombstones"] if x["t"] not in early]
+    head, rest, size = nothing(), nothing(), 0
+    for kind, items in units:
+        size += len(json.dumps(items))
+        target = head if size <= MAX_PUSH or not any(head[k] for k in ("cells", "orders", "tombstones")) else rest
+        target[kind] += items
+    return head, rest if any(rest[k] for k in ("cells", "orders", "tombstones")) else None
+
+
+def collect(inbox, changes):
+    """Adds a reply page to those already held; a later copy of a cell, order or tombstone replaces it."""
+    inbox = inbox or {"cells": {}, "orders": {}, "tombstones": {}}
+    for key, fields in (("cells", "trc"), ("orders", "tr"), ("tombstones", "tr")):
+        for x in changes[key]:
+            inbox[key]["|".join(x[f] for f in fields)] = x
+    return inbox
+
+
+def lane_orders(lines, export):
+    """An order line for each lane that new tasks went into.
+
+    Upstream records none for tasks that came in through `apply`, and without one the server makes up
+    an order and sends it back.
+    """
+    lanes = {x["new"]["lane_id"] for x in lines if x["entity"] == "task" and x["op"] == "create"}
+    newest = max((x["clock"] for x in lines), default="")
+    return [{"clock": newest, "entity": "lane", "entity_id": lane, "op": "order", "field": "tasks",
+             "new": [t["id"] for t in sorted(export["tasks"], key=lambda t: t["sort_order"]) if t["lane_id"] == lane]}
+            for lane in sorted(lanes)]
+
+
 def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
     counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
@@ -383,11 +439,19 @@ def sync(upstream, server, state, save, crash=None):
         if lines:
             state["seq"] = lines[-1]["seq"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
-            state["pending"] = to_changes(state, theirs)
+            state["pending"] = to_changes(state, theirs + lane_orders(theirs, json.loads(upstream.run("export"))))
             save(state)
 
     while True:
-        changes = state["pending"] or {"vector": {}, "cells": [], "orders": [], "tombstones": []}
+        changes, rest = split(state["pending"] or nothing())
+        # In a split upload, rows reach the server before the order that lists them, and it stamps an order of
+        # its own. So the order is dated when it is sent, and the server's interim one is stale on the way down.
+        state["split"] = state["split"] or rest is not None
+        for order in changes["orders"]:
+            if state["split"]:
+                order["h"] = max(order["h"], int(time.time() * 1000) * 65536)
+            key = f"{order['t']}|{order['r']}"
+            state["order_h"][key] = max(order["h"], state["order_h"].get(key, 0))
         status, reply = server("POST", "/v1/sync",
                                {"protocol": PROTOCOL, "device": DEVICE, "vector": state["vector"],
                                 "changes": changes}, state["token"])
@@ -397,7 +461,17 @@ def sync(upstream, server, state, save, crash=None):
             raise SystemExit(3)
         counts["pushed"] += len(changes["cells"]) + len(changes["orders"]) + len(changes["tombstones"])
 
-        lines = to_lines(state, reply["changes"], json.loads(upstream.run("export")))
+        inbox = collect(state["inbox"], reply["changes"])
+        through = reply["changes"].get("through") or {}
+        if reply["more"]:
+            # Held, not applied, until the last page. Saved with the cursor that asks for the next one.
+            state["inbox"], state["pending"] = inbox, rest
+            state["vector"].update(through)
+            save(state)
+            continue
+
+        lines = to_lines(state, {key: list(held.values()) for key, held in inbox.items()},
+                         json.loads(upstream.run("export")))
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
@@ -412,11 +486,14 @@ def sync(upstream, server, state, save, crash=None):
         queued = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
         tombs = removals(state, lines, summary["refusals"])
         if tombs:
-            queued = queued or {"vector": {}, "cells": [], "orders": [], "tombstones": []}
+            queued = queued or nothing()
             queued["tombstones"] += tombs
-        state["pending"] = queued
-        for key, value in (reply["changes"].get("through") or {}).items():
-            state["vector"][key] = value
+        if rest and queued:
+            queued = {key: rest[key] + queued[key] for key in ("cells", "orders", "tombstones")}
+        state["pending"], state["inbox"] = queued or rest, None
+        state["vector"].update(through)
         save(state)
-        if not reply["more"] and state["pending"] is None:
+        if state["pending"] is None:
+            state["split"] = False
+            save(state)
             return counts
