@@ -26,7 +26,7 @@ use openboard_core::{CoreError, ProjectStore};
 
 const HTTP_SQL: &str = "
 CREATE TABLE IF NOT EXISTS obsync_http_state (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, issued INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS obsync_http_token (hash TEXT PRIMARY KEY, device TEXT NOT NULL, name TEXT NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, issued INTEGER NOT NULL DEFAULT 0, kind TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS obsync_http_server (server TEXT PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID;
 ";
 
@@ -53,6 +53,15 @@ pub(crate) fn ensure(conn: &Connection) -> Result<(), CoreError> {
         // Another process may add it first (two PHP requests right after an upgrade): then it is there, which is all we need.
         let _ = conn.execute_batch("ALTER TABLE obsync_http_token ADD COLUMN issued INTEGER NOT NULL DEFAULT 0;");
         conn.execute("UPDATE obsync_http_token SET issued = last_seen WHERE issued = 0", [])?;
+    }
+    // What the device said it is when it signed in; unknown for older sign-ins.
+    let has_kind: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('obsync_http_token') WHERE name = 'kind'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_kind {
+        let _ = conn.execute_batch("ALTER TABLE obsync_http_token ADD COLUMN kind TEXT;");
     }
     Ok(())
 }
@@ -209,12 +218,18 @@ pub(crate) fn right(conn: &Connection, client: &str) -> Result<(), CoreError> {
 }
 
 /// A new token for `device` (replacing its old ones). 32 random bytes, base64url; only the hash is stored.
-pub(crate) fn issue(conn: &Connection, device: &str, name: &str, now: u64) -> Result<String, CoreError> {
+pub(crate) fn issue(
+    conn: &Connection,
+    device: &str,
+    name: &str,
+    kind: Option<&str>,
+    now: u64,
+) -> Result<String, CoreError> {
     let token = BASE64URL_NOPAD.encode(&random(32));
     conn.execute("DELETE FROM obsync_http_token WHERE device = ?1", [device])?;
     conn.execute(
-        "INSERT INTO obsync_http_token (hash, device, name, last_seen, issued) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![sha256_hex(&token), device, name, now.cast_signed()],
+        "INSERT INTO obsync_http_token (hash, device, name, last_seen, issued, kind) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+        params![sha256_hex(&token), device, name, now.cast_signed(), kind],
     )?;
     Ok(token)
 }
@@ -322,11 +337,11 @@ fn route(store: &ProjectStore, now: u64, req: &Request, page: usize) -> Result<S
     match (method, path) {
         ("GET", _) => {
             let mut statement = conn.prepare(
-                "SELECT device, name, last_seen FROM obsync_http_token WHERE revoked = 0 AND issued + ?1 >= ?2 ORDER BY name, device",
+                "SELECT device, name, last_seen, kind FROM obsync_http_token WHERE revoked = 0 AND issued + ?1 >= ?2 ORDER BY name, device",
             )?;
             let devices = statement
                 .query_map(params![TOKEN_LIFETIME.cast_signed(), now.cast_signed()], |r| {
-                    Ok(json!({ "device": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)? }))
+                    Ok(json!({ "device": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)?, "kind": r.get::<_, Option<String>>(3)? }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({ "devices": devices }).to_string())
@@ -383,6 +398,8 @@ struct SignIn {
     code: String,
     name: String,
     device: String,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 fn sign_in(body: &str) -> Result<SignIn, Fail> {
@@ -421,7 +438,7 @@ fn claim(conn: &Connection, now: u64, client: &str, body: &str) -> Result<String
         put(tx, "used_step", 0)?;
         put(tx, "claimed", 1)?;
         tx.execute("DELETE FROM obsync_http_state WHERE k = 'setup'", [])?;
-        let token = issue(tx, &b.device, &b.name, now)?;
+        let token = issue(tx, &b.device, &b.name, b.kind.as_deref(), now)?;
         Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)?, "totp": otpauth(&seed) })
             .to_string()))
     })
@@ -442,7 +459,7 @@ fn login(conn: &Connection, now: u64, client: &str, body: &str) -> Result<String
         };
         right(tx, client)?;
         put(tx, "used_step", step)?;
-        let token = issue(tx, &b.device, &b.name, now)?;
+        let token = issue(tx, &b.device, &b.name, b.kind.as_deref(), now)?;
         Ok(Ok(json!({ "token": token, "name": SERVER_NAME, "device": own_device(tx)? }).to_string()))
     })
 }
@@ -593,9 +610,8 @@ fn unsent(conn: &Connection, theirs: &str) -> Result<bool, CoreError> {
 }
 
 fn server_vector(conn: &Connection, server: &str) -> Result<String, CoreError> {
-    let stored = conn
-        .query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0))
-        .optional()?;
+    let stored =
+        conn.query_row("SELECT vector FROM obsync_http_server WHERE server = ?1", [server], |r| r.get(0)).optional()?;
     Ok(stored.unwrap_or_else(|| "{}".to_string()))
 }
 
@@ -678,8 +694,7 @@ impl ClientSync {
 
     /// Applies a response and returns true when both sides are caught up.
     pub fn accept(&mut self, store: &ProjectStore, response: Response) -> Result<bool, CoreError> {
-        let more =
-            self.pending.take().ok_or_else(|| crate::invalid("There is no sync request in flight."))?;
+        let more = self.pending.take().ok_or_else(|| crate::invalid("There is no sync request in flight."))?;
         if response.status != 200 {
             let message = serde_json::from_str::<Value>(&response.body)
                 .ok()
