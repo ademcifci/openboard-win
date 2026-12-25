@@ -1880,3 +1880,340 @@ fn syncing_a_task_leaves_the_other_sides_attachments_alone() {
     assert_eq!(p.a.attachments(task.clone()).unwrap().len(), 1);
     assert!(p.b.attachments(task).unwrap().is_empty());
 }
+
+/// Applies to `to` what `from` has that `to` lacks, one way only.
+fn send(from: &ProjectStore, to: &ProjectStore) {
+    to.sync_apply(from.sync_changes_since(to.sync_vector().unwrap()).unwrap()).unwrap();
+}
+
+#[test]
+fn a_late_edit_of_a_row_removed_by_a_cascade_is_dropped_not_refused() {
+    let p = pair();
+    let task = p.a.tasks(first_project(&p.a)).unwrap()[3].id.clone();
+    // Only `a` has these rows when `b` deletes the task, so `b` sends no tombstone for them.
+    p.a.connect_task(task.clone(), "github".into(), "o/r#1".into(), "https://x/1".into()).unwrap();
+    let before = p.a.sync_changes_since(p.b.sync_vector().unwrap()).unwrap();
+    tick();
+    p.b.delete_task(task).unwrap();
+    send(&p.b, &p.a);
+    assert_eq!(count(&p.a, "SELECT count(*) FROM outside_link"), 0);
+
+    // A peer that has not heard of the delete edits the link: cells alone, with no `present`.
+    let mut late: serde_json::Value = serde_json::from_str(&before).unwrap();
+    let cells = late["cells"].as_array_mut().unwrap();
+    cells.retain(|c| c["t"] == "outside_link" && c["c"] != "present");
+    assert!(!cells.is_empty());
+    for c in cells {
+        c["h"] = serde_json::json!(c["h"].as_i64().unwrap() + (60_000 << 16));
+    }
+    late["orders"] = serde_json::json!([]);
+    late["tombstones"] = serde_json::json!([]);
+    late.as_object_mut().unwrap().remove("through");
+    p.a.sync_apply(late.to_string()).unwrap();
+    converge(&p.a, &p.b, "cascade tombstone");
+}
+
+#[test]
+fn labels_of_one_name_become_one_and_keep_their_tasks() {
+    let p = pair();
+    let project = first_project(&p.a);
+    let tasks = p.a.tasks(project.clone()).unwrap();
+    let ids: Vec<String> = [3, 4, 5].iter().map(|i| tasks[*i].id.clone()).collect();
+    let x = p.a.create_label(project.clone(), "Same".into(), "#111111".into()).unwrap();
+    let y = p.b.create_label(project.clone(), "same".into(), "#222222".into()).unwrap();
+    p.a.set_task_labels(ids[0].clone(), vec![x.id.clone()]).unwrap();
+    p.b.set_task_labels(ids[1].clone(), vec![y.id.clone()]).unwrap();
+    let (keep, lost) = if x.id < y.id { (&x, &y) } else { (&y, &x) };
+    // The store that holds the label that stays hears first and merges; the other has not heard yet and uses the
+    // old one again.
+    let (first, late) = if x.id < y.id { (&p.a, &p.b) } else { (&p.b, &p.a) };
+    send(late, first);
+    tick();
+    late.set_task_labels(ids[2].clone(), vec![lost.id.clone()]).unwrap();
+    converge(&p.a, &p.b, "label merge");
+    for s in [&p.a, &p.b] {
+        assert_eq!(count(s, "SELECT count(*) FROM label WHERE lower(name) = 'same'"), 1);
+        for id in &ids {
+            let labels = s.tasks(project.clone()).unwrap().into_iter().find(|t| &t.id == id).unwrap().label_ids;
+            assert_eq!(labels, vec![keep.id.clone()]);
+        }
+    }
+
+    // A rename onto a taken name merges too.
+    let mut other = p.b.create_label(project.clone(), "Other".into(), "#333333".into()).unwrap();
+    converge(&p.a, &p.b, "label rename");
+    other.name = "BUG".into();
+    p.b.update_label(other).unwrap();
+    converge(&p.a, &p.b, "label rename onto a name");
+    assert_eq!(count(&p.a, "SELECT count(*) FROM label WHERE lower(name) = 'bug'"), 1);
+}
+
+#[test]
+fn a_loop_of_blocking_links_loses_its_highest_id_on_every_store() {
+    for length in [2, 3] {
+        let p = pair();
+        let tasks = p.a.tasks(first_project(&p.a)).unwrap();
+        let ids: Vec<String> = (0..length).map(|i| tasks[3 + i].id.clone()).collect();
+        for i in 0..length - 1 {
+            p.a.add_link(ids[i].clone(), LinkKind::Blocks, ids[i + 1].clone()).unwrap();
+        }
+        p.b.add_link(ids[length - 1].clone(), LinkKind::Blocks, ids[0].clone()).unwrap();
+        let blocks = |s: &ProjectStore| -> Vec<String> {
+            let conn = s.connection();
+            let mut rows = conn.prepare("SELECT id FROM item_link WHERE kind = 'blocks' ORDER BY id").unwrap();
+            rows.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        let mut all: Vec<String> = blocks(&p.a).into_iter().chain(blocks(&p.b)).collect();
+        all.sort();
+        all.pop();
+        converge(&p.a, &p.b, "blocking loop");
+        assert_eq!(blocks(&p.a), all);
+        assert_eq!(blocks(&p.b), all);
+    }
+}
+
+fn label_id(s: &ProjectStore, id: &str, name: &str) {
+    let p = first_project(s);
+    let l = s.create_label(p, name.into(), "#111111".into()).unwrap();
+    // same row, chosen id
+    let c = s.connection();
+    c.execute("UPDATE label SET name = 'tmpx' WHERE id = ?1", [&l.id]).unwrap();
+    let cols: Vec<String> = c
+        .prepare("SELECT name FROM pragma_table_info('label') WHERE name <> 'id' AND name <> 'name'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let cols = cols.join(",");
+    c.execute(
+        &format!("INSERT INTO label (id, name, {cols}) SELECT ?1, ?3, {cols} FROM label WHERE id = ?2"),
+        rusqlite::params![id, l.id, name],
+    )
+    .unwrap();
+    c.execute("DELETE FROM label WHERE id = ?1", [&l.id]).unwrap();
+}
+fn labels_of(s: &ProjectStore, t: &str) -> Vec<String> {
+    s.tasks(first_project(s)).unwrap().into_iter().find(|x| x.id == t).unwrap().label_ids
+}
+fn copy_of(s: &ProjectStore, dev: &str) -> (Arc<ProjectStore>, Cleanup) {
+    let path = fresh_path();
+    s.connection().execute(&format!("VACUUM INTO '{}'", path.display()), []).unwrap();
+    let n = open(&path);
+    n.sync_rebind(dev.into()).unwrap();
+    (n, Cleanup(vec![path]))
+}
+
+#[test]
+fn a_page_cut_after_a_lane_delete_keeps_the_task_that_moved_out() {
+    let mut lost = vec![];
+    for limit in [1, 2, 4, 11, 22] {
+        let p = pair();
+        converge(&p.a, &p.b, "base");
+        let lanes = lane_ids(&p.a);
+        let t = lane_order(&p.a, &lanes[1])[0].clone();
+        p.a.delete_lane(lanes[1].clone(), lanes[0].clone()).unwrap();
+        p.a.move_task(t.clone(), lanes[2].clone(), 0).unwrap();
+        let mut fail = String::new();
+        for _ in 0..200 {
+            let (json, more) =
+                super::changes::changes_page(&p.a.connection(), &p.b.sync_vector().unwrap(), limit).unwrap();
+            if let Err(e) = p.b.sync_apply(json) {
+                fail = e.to_string();
+                break;
+            }
+            if !more {
+                break;
+            }
+        }
+        if !fail.is_empty() {
+            println!("limit {limit}: page refused: {fail}");
+            lost.push((limit, (-1, -1)));
+            continue;
+        }
+        for _ in 0..3 {
+            exchange(&p.a, &p.b);
+        }
+        let n = (count(&p.a, "SELECT count(*) FROM task"), count(&p.b, "SELECT count(*) FROM task"));
+        if n != (9, 9) {
+            lost.push((limit, n));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn rule5_a_new_backlog_task_in_a_deleted_project_is_kept() {
+    for one_way_first in [false, true] {
+        let p = pair();
+        let project = first_project(&p.a);
+        let lanes = lane_ids(&p.a);
+        p.a.delete_project(project.clone()).unwrap();
+        tick();
+        let t = p.b.create_task(lanes[0].clone(), "new".into(), false).unwrap();
+        if one_way_first {
+            send(&p.b, &p.a);
+        }
+        converge(&p.a, &p.b, "new backlog task");
+        assert_eq!(
+            count(&p.b, &format!("SELECT count(*) FROM task WHERE id='{}'", t.id)),
+            1,
+            "one_way_first {one_way_first}, projects {}",
+            count(&p.b, "SELECT count(*) FROM project")
+        );
+    }
+}
+
+#[test]
+fn breaking_a_loop_does_not_bring_back_a_deleted_link() {
+    let mut seen = 0;
+    while seen < 3 {
+        let p = pair();
+        let ts = p.a.tasks(first_project(&p.a)).unwrap();
+        let id = |i: usize| ts[i].id.clone();
+        p.a.add_link(id(3), LinkKind::Blocks, id(4)).unwrap();
+        converge(&p.a, &p.b, "base");
+        let l1: String =
+            p.a.connection().query_row("SELECT id FROM item_link WHERE kind='blocks'", [], |r| r.get(0)).unwrap();
+        let (c, _f) = copy_of(&p.a, "c");
+        converge(&p.a, &c, "base c");
+        c.delete_item_link(l1.clone()).unwrap();
+        tick();
+        p.a.add_link(id(4), LinkKind::Blocks, id(5)).unwrap();
+        p.b.add_link(id(5), LinkKind::Blocks, id(3)).unwrap();
+        converge(&p.a, &p.b, "loop");
+        let had = count(&p.a, &format!("SELECT count(*) FROM item_link WHERE id='{l1}'"));
+        if had == 0 {
+            continue;
+        }
+        seen += 1;
+        converge(&p.a, &c, "c");
+        converge(&p.a, &p.b, "ab");
+        assert_eq!(count(&c, &format!("SELECT count(*) FROM item_link WHERE id='{l1}'")), 0, "had {had}");
+    }
+}
+
+#[test]
+fn an_import_replace_that_restores_a_merged_label_keeps_its_assignments() {
+    let p = pair();
+    let t = p.a.tasks(first_project(&p.a)).unwrap()[3].id.clone();
+    label_id(&p.a, "zz", "same");
+    p.a.set_task_labels(t.clone(), vec!["zz".into()]).unwrap();
+    let backup = p.a.export_json().unwrap();
+    label_id(&p.b, "00", "same");
+    converge(&p.a, &p.b, "merge");
+    assert_eq!(labels_of(&p.a, &t), vec!["00".to_string()]);
+    tick();
+    p.a.import_json(backup, ImportMode::Replace).unwrap();
+    assert_eq!(labels_of(&p.a, &t), vec!["zz".to_string()]);
+    for _ in 0..4 {
+        exchange(&p.a, &p.b);
+    }
+    assert_eq!((labels_of(&p.a, &t), labels_of(&p.b, &t)), (vec!["zz".to_string()], vec!["zz".to_string()]));
+}
+
+#[test]
+fn a_retry_does_not_bring_back_a_removed_merged_label() {
+    let p = pair();
+    let ts = p.a.tasks(first_project(&p.a)).unwrap();
+    let t = ts[3].id.clone();
+    label_id(&p.a, "00", "same");
+    label_id(&p.b, "zz", "same");
+    send(&p.b, &p.a);
+    p.b.set_task_labels(t.clone(), vec!["zz".into()]).unwrap();
+    let set = p.b.sync_changes_since(p.a.sync_vector().unwrap()).unwrap();
+    p.a.sync_apply(set.clone()).unwrap();
+    assert_eq!(labels_of(&p.a, &t), vec!["00".to_string()]);
+    tick();
+    p.a.set_task_labels(t.clone(), vec![]).unwrap();
+    p.a.sync_apply(set).unwrap(); // retry after a lost reply
+    let after = labels_of(&p.a, &t);
+    converge(&p.a, &p.b, "retried assignment");
+    assert!(after.is_empty() && labels_of(&p.b, &t).is_empty(), "{after:?}");
+}
+
+#[test]
+fn a_late_assignment_follows_a_merge_through_a_relay() {
+    let p = pair(); // a merges; c made zz; b hears of the merge from a only
+    let t = p.a.tasks(first_project(&p.a)).unwrap()[3].id.clone();
+    let (c, _f) = copy_of(&p.a, "c");
+    label_id(&p.a, "00", "same");
+    label_id(&c, "zz", "same");
+    send(&c, &p.a);
+    tick();
+    c.set_task_labels(t.clone(), vec!["zz".into()]).unwrap();
+    converge(&p.a, &p.b, "ab");
+    converge(&p.b, &c, "bc");
+    converge(&p.a, &p.b, "ab");
+    converge(&p.a, &c, "ac");
+    assert_eq!(labels_of(&c, &t), vec!["00".to_string()]);
+}
+
+#[test]
+fn a_paged_swap_of_label_names_merges_nothing() {
+    let mut bad = vec![];
+    for limit in 1..6 {
+        let p = pair();
+        let ts = p.a.tasks(first_project(&p.a)).unwrap();
+        label_id(&p.a, "00", "one");
+        label_id(&p.a, "zz", "two");
+        p.a.set_task_labels(ts[3].id.clone(), vec!["00".into()]).unwrap();
+        p.a.set_task_labels(ts[4].id.clone(), vec!["zz".into()]).unwrap();
+        converge(&p.a, &p.b, "base");
+        let get = |id: &str| p.a.labels(first_project(&p.a)).unwrap().into_iter().find(|l| l.id == id).unwrap();
+        for (id, name) in [("00", "tmp"), ("zz", "one"), ("00", "two")] {
+            let mut l = get(id);
+            l.name = name.into();
+            p.a.update_label(l).unwrap();
+        }
+        pull(&p.a, &p.b, limit);
+        converge(&p.a, &p.b, "swap");
+        if labels_of(&p.a, &ts[4].id) != vec!["zz".to_string()] {
+            bad.push(limit);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn random_blocking_loops_on_three_stores_converge() {
+    for seed in 0..25u64 {
+        let p = pair();
+        let (c, _f) = copy_of(&p.a, "c");
+        let ts = p.a.tasks(first_project(&p.a)).unwrap();
+        let mut rng = Rng(seed + 1);
+        let stores = [&p.a, &p.b, &c];
+        for _ in 0..40 {
+            let (i, j, k) = (rng.below(3), rng.below(5), rng.below(5));
+            _ = stores[i].add_link(ts[j].id.clone(), LinkKind::Blocks, ts[k].id.clone());
+            if rng.below(6) == 0 {
+                send(stores[i], stores[(i + 1) % 3]);
+            }
+        }
+        for _ in 0..12 {
+            exchange(&p.a, &p.b);
+            exchange(&p.b, &c);
+            exchange(&c, &p.a);
+        }
+        assert_eq!(dump(&p.a), dump(&p.b), "seed {seed}");
+        assert_eq!(dump(&p.a), dump(&c), "seed {seed}");
+        let links: Vec<(String, String)> =
+            p.a.connection()
+                .prepare("SELECT source_item, target_item FROM item_link WHERE kind='blocks'")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+        let mut left = links.clone();
+        loop {
+            let n = left.len();
+            let l2 = left.clone();
+            left.retain(|(_, t)| l2.iter().any(|(s, _)| s == t));
+            if left.len() == n {
+                break;
+            }
+        }
+        assert!(left.is_empty(), "loop remains, seed {seed}");
+    }
+}
