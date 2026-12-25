@@ -654,6 +654,22 @@ pub fn call(op: &str, args_json: &str) -> Result<String, JsError> {
                     .map_err(err)?,
             )
         }
+        "set_module_archived" => {
+            let module = store
+                .modules(text(&args, "project_id")?.into())
+                .map_err(err)?
+                .into_iter()
+                .find(|module| module.id == text(&args, "id").unwrap_or_default())
+                .ok_or_else(|| err("Module no longer exists."))?;
+            let archived = args
+                .get("archived")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| err("missing archived state"))?;
+            if module.archived == archived {
+                return Err(err("The module changed elsewhere. Refresh and try again."));
+            }
+            serde_json::to_string(&store.set_module_archived(module.id, archived).map_err(err)?)
+        }
         "set_module_description" => {
             let module = store
                 .modules(text(&args, "project_id")?.into())

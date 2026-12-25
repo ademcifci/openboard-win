@@ -149,14 +149,14 @@ const dueText = (date: string) => {
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { completed_at?: number | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Task = { created_at: number; completed_at?: number | null; commit_id?: string | null; commit_date?: string | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
-type Module = Named & { description: string };
+type Module = Named & { description: string; archived: boolean };
 type Pin = { id: string; kind: "task" | "cycle" | "module"; item_id: string };
 type OutsideLink = { id: string; connector: string; outside_id: string; url: string };
 type Link = { id: string; kind: string; direction: string; display_id: string; title: string; target_ref: string };
-type TaskChange = { seq?: number; at: number; field: string; old_value: string; new_value: string };
+type TaskChange = { seq?: number; at: number; field: string; old_value: string; new_value: string; actor?: string; outcome?: string };
 const propertyDrafts = new Map<string, string>();
 const propertyBaselines = new Map<string, string>();
 let searchVersion = 0;
@@ -171,7 +171,12 @@ async function openFound(project: string, task = "", module = "") {
   $<HTMLInputElement>("search").value = "";
   void search();
   await refresh();
-  if (module) { setTab("modules"); $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module)}"] button`)?.focus(); }
+  if (module) {
+    setTab("modules");
+    const row = $("tab-modules").querySelector(`[data-item-id="${CSS.escape(module)}"]`);
+    const group = row?.closest("details"); if (group) group.open = true;
+    row?.querySelector("button")?.focus();
+  }
 }
 async function search() {
   const version = ++searchVersion;
@@ -183,7 +188,7 @@ async function search() {
     const open = openFound;
     render([
       ...found.projects.map((project) => html`<li><button type="button" @click=${() => open(project.id)}>Project: ${project.name}</button></li>`),
-      ...found.modules.map((module) => html`<li><button type="button" @click=${() => open(module.project_id, "", module.id)}>Module: ${module.name}${projects.find((p) => p.id === module.project_id) ? ` (${projects.find((p) => p.id === module.project_id)!.name})` : ""}</button></li>`),
+      ...found.modules.map((module) => html`<li><button type="button" @click=${() => open(module.project_id, "", module.id)}>${module.archived ? "Archived module" : "Module"}: ${module.name}${projects.find((p) => p.id === module.project_id) ? ` (${projects.find((p) => p.id === module.project_id)!.name})` : ""}</button></li>`),
       ...found.tasks.map((task) => html`<li><button type="button" @click=${() => open(task.project_id, task.id)}>${projects.find((p) => p.id === task.project_id)?.key}-${task.number} ${task.title}</button></li>`),
     ], $("search-results"));
     $("search-status").textContent = `${found.projects.length + found.modules.length + found.tasks.length} results`;
@@ -565,6 +570,15 @@ async function refresh() {
     try { await call("set_pin", { project_id: current.id, kind, id, expected: pinned(kind, id) }); $("pins-status").textContent = "Pin updated."; await refresh(); void syncNow(); }
     catch (error) { $("pins-status").textContent = (error as Error).message; await refresh(); }
   };
+  const setModuleArchived = async (module: Module, archived: boolean) => {
+    if (!current) return;
+    try {
+      await call("set_module_archived", { project_id: current.id, id: module.id, archived });
+      $("project-setup-status").textContent = `${archived ? "Archived" : "Restored"} ${module.name}.`;
+      await refresh(); void syncNow();
+      (archived ? $("archived-modules").querySelector("summary") : $("module-list").querySelector<HTMLElement>(`[data-item-id="${CSS.escape(module.id)}"] button`))?.focus();
+    } catch (error) { $("project-setup-status").textContent = (error as Error).message; await refresh(); }
+  };
   const movePin = async (pin: Pin, before: Pin) => {
     if (!current) return;
     try { await call("move_pin", { project_id: current.id, id: pin.id, index: pins.indexOf(before), expected: pins.map((item) => item.id) }); $("pins-status").textContent = "Pin moved."; await refresh(); void syncNow(); }
@@ -855,14 +869,15 @@ async function refresh() {
   $("side-parts").hidden = !(current && settings.sideParts);
   const sideItem = (text: string, action: () => void) => html`<li><button type="button" @click=${action}>${text}</button></li>`;
   const openPart = () => { projectSelectionVersion++; setHome(false); };
-  render(html`<h2>Modules</h2><ul class="plain" aria-label="Modules in this project">${modules.length ? modules.map((module) => sideItem(module.name, () => {
+  const activeModules = modules.filter((module) => !module.archived);
+  render(html`<h2>Modules</h2><ul class="plain" aria-label="Modules in this project">${activeModules.length ? activeModules.map((module) => sideItem(module.name, () => {
       if (editing) return; openPart(); setTab("modules"); void refresh().then(() => $("module-list").querySelector<HTMLButtonElement>(`[data-item-id="${CSS.escape(module.id)}"] button`)?.focus());
     })) : html`<li class="muted small">None</li>`}</ul>
     <h2>Labels</h2><ul class="plain" aria-label="Labels in this project">${labels.length ? labels.map((label) => sideItem(label.name, () => {
       if (editing) return; openPart(); labelFilter.clear(); labelFilter.add(label.id); setTab("tasks"); void refresh();
     })) : html`<li class="muted small">None</li>`}</ul>`, $("side-parts"));
   // Cycle pins (made on the desktop) stay in the store but are not shown; moves count positions among all pins.
-  const shown = pins.filter((pin) => pin.kind !== "cycle");
+  const shown = pins.filter((pin) => pin.kind !== "cycle" && !(pin.kind === "module" && modules.some((module) => module.id === pin.item_id && module.archived)));
   $("pins-section").hidden = !current || !shown.length;
   render(shown.map((pin, index) => {
     const item = pin.kind === "task" ? tasks.find((task) => task.id === pin.item_id) : modules.find((item) => item.id === pin.item_id);
@@ -1002,10 +1017,16 @@ async function refresh() {
       <label>Color for ${label.name} <select .value=${propertyDrafts.get(label.id) ?? label.color} @change=${(event: Event) => changed(label.id, label.color, event)}>
         ${colors.includes(label.color) ? null : html`<option value=${label.color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === label.color}>${label.color}</option>`}
         ${colors.map((color) => html`<option value=${color} ?selected=${(propertyDrafts.get(label.id) ?? label.color) === color}>${capital(color)}</option>`)}</select></label><button>Save color</button></form></li>`), $("label-list"));
-  render(modules.map((module) => html`<li data-item-id=${module.id}><span class="row-name">${module.name}</span> ${manageButtons("module", module)}
-    <button type="button" aria-label=${`${pinned("module", module.id) ? "Unpin" : "Pin"} ${module.name}`} @click=${() => togglePin("module", module.id)}>${pinned("module", module.id) ? "Unpin" : "Pin"}</button>
+  const moduleRow = (module: Module) => html`<li data-item-id=${module.id}><span class="row-name">${module.name}</span> ${manageButtons("module", module)}
+    ${module.archived ? null : html`<button type="button" aria-label=${`${pinned("module", module.id) ? "Unpin" : "Pin"} ${module.name}`} @click=${() => togglePin("module", module.id)}>${pinned("module", module.id) ? "Unpin" : "Pin"}</button>`}
+    <button type="button" aria-label=${`${module.archived ? "Restore" : "Archive"} ${module.name}`} @click=${() => setModuleArchived(module, !module.archived)}>${module.archived ? "Restore" : "Archive"}</button>
     <form @submit=${(event: SubmitEvent) => saveProperty(event, "set_module_description", "description", module, module.description)}>
-      <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`), $("module-list"));
+      <label>Description for ${module.name} <input .value=${propertyDrafts.get(module.id) ?? module.description} @input=${(event: Event) => changed(module.id, module.description, event)}></label><button>Save description</button></form></li>`;
+  const archivedModules = modules.filter((module) => module.archived);
+  render(repeat(activeModules, (module) => module.id, moduleRow), $("module-list"));
+  render(repeat(archivedModules, (module) => module.id, moduleRow), $("archived-module-list"));
+  $("archived-modules").hidden = !archivedModules.length;
+  $("archived-modules").querySelector("summary")!.textContent = `Archived (${archivedModules.length})`;
   const activeTask = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#board, #tasks")
     ? document.activeElement : null;
   const activeTaskId = activeTask?.dataset.taskId;
@@ -1110,10 +1131,10 @@ async function refresh() {
     } catch (error) { panelNote = { id: task.id, text: "", error: `Could not restore: ${(error as Error).message}` }; await refresh(); }
     focusIfLost(() => document.querySelector<HTMLElement>("#task-history summary"));
   };
-  const copyOutside = async (link: OutsideLink) => {
+  const copyValue = async (value: string, label = value) => {
     if (!task) return;
-    let text = `Copied ${link.outside_id}.`;
-    try { await navigator.clipboard.writeText(link.outside_id); } catch { text = `Could not copy. The ID is ${link.outside_id}.`; }
+    let text = `Copied ${label}.`;
+    try { await navigator.clipboard.writeText(value); } catch { text = `Could not copy. The ID is ${value}.`; }
     panelNote = { id: task.id, text, error: "" };
     document.querySelector(".autosave-status")!.textContent = text; // no redraw: it would drop focus from the button
   };
@@ -1207,6 +1228,10 @@ async function refresh() {
         : html`<span class="muted">No labels in this project.</span>`}</dd>
     <dt><label for="pick-module">Module</label></dt><dd><select id="pick-module" @change=${(event: Event) => { const module = modules.find((item) => item.id === (event.target as HTMLSelectElement).value); pick(task, { module: module?.name ?? "" }, module ? `Module set to ${module.name}` : "Module cleared"); }}>
       <option value="">None</option>${modules.map((module) => html`<option value=${module.id} .selected=${live(module.id === task.module_id)}>${module.name}</option>`)}</select></dd>
+    <dt>Created</dt><dd>${timeText(task.created_at)}</dd>
+    ${task.completed_at != null ? html`<dt>Completed</dt><dd>${timeText(task.completed_at)}</dd>` : null}
+    ${task.commit_id ? html`<dt>Commit</dt><dd><code>${task.commit_id.slice(0, 7)}</code>${task.commit_date ? `, ${dueText(task.commit_date.slice(0, 10))}` : ""}
+      <button type="button" class="small" aria-label="Copy full commit ID" @click=${() => { void copyValue(task.commit_id!, "commit ID"); }}>Copy</button></dd>` : null}
     </dl>
     <p class="autosave-status muted small" role="status">${panelNote.id === task.id ? panelNote.text : ""}</p>
     <p class="small" role="alert">${panelNote.id === task.id ? panelNote.error : ""}</p>
@@ -1222,7 +1247,7 @@ async function refresh() {
       })}</ul>` : html`<p class="muted small">No links.</p>`}
       ${outside.length ? html`<h4 class="muted small">Outside</h4><ul class="plain rows" aria-label="Outside links">${outside.map((link) => html`<li><span class="row-name">${link.connector}: ${webUrl(link.url)
           ? html`<a href=${webUrl(link.url)!} target="_blank" rel="noopener noreferrer">${link.outside_id}<span class="sr-only"> (opens in a new tab)</span></a>` : link.outside_id}</span>
-          <button type="button" class="small" aria-label=${`Copy ID ${link.outside_id}`} @click=${() => { void copyOutside(link); }}>Copy ID</button></li>`)}</ul>` : null}
+          <button type="button" class="small" aria-label=${`Copy ID ${link.outside_id}`} @click=${() => { void copyValue(link.outside_id); }}>Copy ID</button></li>`)}</ul>` : null}
       <form class="link-form" @submit=${(event: SubmitEvent) => { event.preventDefault(); void changeLink({ kind: linkKind, target: linkTarget }); }}>
         <label>Link type <select .value=${linkKind} @change=${(event: Event) => { linkKind = (event.target as HTMLSelectElement).value; }}>
           <option value="blocks">Blocks</option><option value="relates">Relates</option><option value="evidence">Evidence</option></select></label>
@@ -1233,8 +1258,10 @@ async function refresh() {
     <details id="task-history" class="detail-section" ?open=${history.length > 0}><summary>History</summary>
       ${history.length ? html`<ol class="history">${history.map((change) => {
         const when = new Date(change.at);
+        const source = historySource(change);
         return html`<li>${Number.isFinite(when.getTime()) ? html`<time class="muted small" datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : html`<span class="muted small">Unknown date</span>`}
           <div><strong>${change.field}</strong> ${change.old_value ? html`${historyValue(change.field, change.old_value)} → ` : null}${historyValue(change.field, change.new_value)}</div>
+          ${source ? html`<span class="history-source small ${change.outcome === "older" || change.outcome === "refused" ? "not-applied" : "muted"}">${source}</span>` : null}
           ${change.seq && change.field !== "created" ? html`<button type="button" class="small" aria-label=${`Restore this value: ${change.field}, ${Number.isFinite(when.getTime()) ? when.toLocaleString() : "unknown date"}`} @click=${() => { void restoreChange(change); }}>Restore this value</button>` : null}</li>`;
       })}</ol>` : html`<p class="muted small">No history yet.</p>`}
     </details>
@@ -1306,6 +1333,14 @@ function cleanNotes(node: HTMLElement) {
     else { link.target = "_blank"; link.rel = "noopener noreferrer"; }
   });
 }
+// Unix milliseconds as a local <time>; History also draws records with a bad date.
+function timeText(at: number) {
+  const when = new Date(at);
+  return Number.isFinite(when.getTime()) ? html`<time datetime=${when.toISOString()}>${when.toLocaleString()}</time>` : "Unknown date";
+}
+// "actor · outcome", in the desktop's wording (SyncText.HistorySource); empty when there is neither.
+const outcomes: Record<string, string> = { applied: "synced", older: "not applied: a newer edit won", refused: "refused", renumbered: "renumbered" };
+const historySource = (change: TaskChange) => [change.actor, outcomes[change.outcome ?? ""]].filter(Boolean).join(" · ");
 // A History value: notes show as the rendered text (read only, no checkboxes to tick), every other field as plain text.
 function historyValue(field: string, value: string) {
   if (field !== "notes") return value;
@@ -2139,7 +2174,7 @@ function openPalette() {
     return [
       ...commands.filter((command) => words.every((word) => command.name.toLowerCase().includes(word))).map((command) => ({ group: "Commands", label: command.name, keys: command.keys, run: command.run })),
       ...found.projects.map((project) => ({ group: "Projects", label: project.name, run: () => openFound(project.id) })),
-      ...found.modules.map((module) => ({ group: "Modules", label: `${module.name}${named(module.project_id) ? ` (${named(module.project_id)!.name})` : ""}`, run: () => openFound(module.project_id, "", module.id) })),
+      ...found.modules.map((module) => ({ group: "Modules", label: `${module.name}${named(module.project_id) ? ` (${named(module.project_id)!.name})` : ""}${module.archived ? " · archived" : ""}`, run: () => openFound(module.project_id, "", module.id) })),
       ...found.tasks.map((task) => ({ group: "Tasks", label: `${named(task.project_id)?.key}-${task.number} ${task.title}`, run: () => openFound(task.project_id, task.id) })),
     ].map((row, i) => ({ ...row, i }));
   };
