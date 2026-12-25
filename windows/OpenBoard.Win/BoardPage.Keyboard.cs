@@ -88,11 +88,17 @@ public sealed partial class BoardPage
     private FocusState _originState = FocusState.Programmatic;
 
     // Focus sits in the popup while a card or lane menu is open, so the menu remembers the item it opened from.
-    // shortcut: a fixed 2 s window rather than tracking the menu's close; fine since commands read it at their start.
+    // Kept for as long as the menu is open, then 2 s more for the chosen command to read it.
     private (BoardFocusRequest Origin, FocusState State, long Until)? _menuFrom;
 
-    internal void RememberMenuOrigin() =>
-        _menuFrom = FocusOrigin() is { } o ? (o, _originState, Environment.TickCount64 + 2000) : null;
+    internal void TrackMenuOrigin(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase menu)
+    {
+        menu.Opening += (_, _) => _menuFrom = FocusOrigin() is { } o ? (o, _originState, long.MaxValue) : null;
+        menu.Closed += (_, _) =>
+        {
+            if (_menuFrom is { } m) _menuFrom = m with { Until = Environment.TickCount64 + 2000 };
+        };
+    }
 
     internal BoardFocusRequest? FocusOrigin()
     {
@@ -153,8 +159,7 @@ public sealed partial class BoardPage
                 if (!want.Focus(pending.State))
                     DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => want.Focus(pending.State));
                 want.StartBringIntoView();
-                // A ContentDialog closing after this render restores focus to a destroyed element; take it back once.
-                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { if (FocusLost()) want.Focus(pending.State); });
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => RetakeFocus(want, pending.State));
                 return;
             }
         }
@@ -166,6 +171,18 @@ public sealed partial class BoardPage
         // The rebuild can land mid-layout; one deferred retry covers a Focus that is refused right away.
         if (!control.Focus(saved.State))
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => control.Focus(saved.State));
+    }
+
+    // A closing menu or dialog can move focus after a render, and a later redraw can replace the item: look again for a while.
+    private async void RetakeFocus(Control want, FocusState state)
+    {
+        foreach (var wait in new[] { 0, 250, 750 })
+        {
+            await Task.Delay(wait);
+            if (!FocusLost()) continue;
+            if (want.IsLoaded) want.Focus(state);
+            else if (_navItems.TryGetValue(_roving, out var at)) at.Item.Focus(state);
+        }
     }
 
     private void SetRoving(BoardPos pos)
