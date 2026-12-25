@@ -338,6 +338,7 @@ ul.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pa
 .tok-comment { color: var(--tok-comment); } .tok-string { color: var(--tok-string); } .tok-number { color: var(--tok-number); } .tok-keyword { color: var(--tok-keyword); }
 #task-detail :is(.notes, .history-notes) pre { padding: 8px; border-radius: 6px; background: var(--lane); overflow-x: auto; }
 #task-history li { white-space: pre-wrap; overflow-wrap: anywhere; }
+#task-history .not-applied { color: var(--error); }
 
 /* Medium windows: narrower side panes keep the board usable next to the details panel. */
 @media (max-width: 1100px) {

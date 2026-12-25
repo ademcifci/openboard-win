@@ -21,6 +21,8 @@ public sealed partial class TaskPanelPage : Page
     private long _editRevision;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private string? _loadedTaskId;
+    internal bool IsReady => !_suppressAutosave && _loadedTaskId == Shell?.Session.SelectedTask?.Id; // self-test
+    internal string StatusText => PanelStatus.Text; // self-test
     private TaskSummary? _baseline;
 
     public TaskPanelPage()

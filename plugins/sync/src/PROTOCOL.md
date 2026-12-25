@@ -52,7 +52,9 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 1. Per cell, the higher stamp wins. A claim's agent, session and key share a stamp and travel together.
 2. An order cell wins whole; ids it does not name go last.
 3. A row re-created after a delete beats the tombstone.
-4. A delete beats edits to the row, and cascades are captured.
+4. A delete beats edits to the row, and cascades are captured. A row that a cascade removes while a change set is
+   applied gets a tombstone dated just after its `present` cell, so a later edit of it is skipped, not refused, and
+   a re-stamped (rescued) row still beats it.
 5. A task edited after its lane was deleted is rescued to Backlog.
 6. A unique clash (pins, links) keeps the lower id.
 7. A project's next task number is the larger of the two.
@@ -60,6 +62,11 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 9. A task's status follows its lane.
 10. A title or notes value that loses is kept in the task's History.
 11. History rows sync, including edits and deletes.
+12. Two labels of one name (ASCII case ignored) in a project become one when a change set brings or renames one:
+    the lower id stays, the other's assignments move to it, and a later assignment of the old id follows. A page that
+    carries any label cell carries every pending label cell and label delete, so a swap of names is not seen halfway.
+13. A change set that closes a loop of blocking links loses the loop's highest link id. Nothing is sent
+    again: a client that refuses a loop itself must hold on to the refused link until the loop is broken.
 
 Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenBoard on this PC.", a change set naming
 a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol

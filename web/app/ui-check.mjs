@@ -598,6 +598,14 @@ try {
   await sectionTabs.locator('[aria-current="page"]', { hasText: "Modules" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("A module search result should open the Modules tab"); });
   assert(await o.evaluate(() => document.activeElement?.closest("#module-list li")?.textContent.includes("Search")), "The module should be focused");
   assert(await o.getByLabel("Search projects and tasks").inputValue() === "", "Search should clear after opening a result");
+  // An archived module is still found, and opening it opens the Archived group.
+  await o.getByRole("button", { name: "Archive Search" }).click();
+  await o.locator("#project-setup-status").getByText("Archived Search.").waitFor();
+  await o.getByLabel("Search projects and tasks").fill("Search");
+  await o.getByRole("button", { name: /^Archived module: Search/ }).click();
+  await o.waitForFunction(() => document.activeElement?.closest("#archived-modules[open] li")?.textContent.includes("Search"), null, { timeout: 5000 });
+  await o.getByRole("button", { name: "Restore Search" }).click();
+  await o.locator("#project-setup-status").getByText("Restored Search.").waitFor();
   // Item 7: the web shows no cycles anywhere (data and sync are untouched).
   assert(await o.evaluate(() => !document.querySelector("#cycle-list, #cycle-form, #task-cycle") && !/\bcycles?\b/i.test(document.querySelector("main").innerText)), "Cycle UI should be gone");
   // Settings: shortcuts list, and modules and labels in the sidebar.
@@ -915,6 +923,18 @@ try {
   await rn.getByRole("button", { name: "Rename Mod one" }).waitFor();
   await renameVia("Rename module", () => rn.getByRole("button", { name: "Rename Mod one" }).click(), "Mod two", "Mod one");
   await focusedLabel("Rename Mod two");
+  // Archive and restore a module: it moves into the Archived group, and focus follows.
+  await rn.getByRole("button", { name: "Archive Mod two" }).click();
+  await rn.locator("#project-setup-status").getByText("Archived Mod two.").waitFor();
+  const archivedSummary = rn.locator("#archived-modules summary");
+  await rn.waitForFunction(() => document.activeElement?.matches("#archived-modules summary"), null, { timeout: 5000 });
+  assert(await archivedSummary.textContent() === "Archived (1)" && await rn.locator("#module-list li").count() === 0, "An archived module should leave the list");
+  await archivedSummary.click();
+  assert(await rn.getByRole("button", { name: "Pin Mod two" }).count() === 0, "An archived module cannot be pinned");
+  await rn.getByRole("button", { name: "Restore Mod two" }).click();
+  await rn.locator("#project-setup-status").getByText("Restored Mod two.").waitFor();
+  await focusedLabel("Rename Mod two");
+  assert(await rn.locator("#archived-modules").isHidden(), "The Archived group should hide when empty");
   await rnTabs.getByRole("button", { name: "Labels" }).click();
   await rn.getByLabel("Label name").fill("Lab one");
   await rn.getByRole("button", { name: "Add label" }).click();
@@ -1027,6 +1047,7 @@ try {
   }
   assert(await sb.locator("#pins-section").isHidden() && await sb.locator("#archived-wrap").isHidden(), "Empty Pinned and Archived groups should be hidden");
   assert(await sb.locator("#sync-line").textContent().then((t) => t.trim() === "Not signed in"), "The sidebar should end with the sync status line");
+  assert((await sb.locator("#sync-detail").textContent()) === "", "Signed out, there is no sync detail");
   const rowMenu = (name) => sb.getByRole("button", { name: `Project actions for ${name}` });
   const popup = sb.getByRole("menu");
   assert(await rowMenu("Side two").getAttribute("aria-haspopup") === "menu", "The row menu button should say it opens a menu");
@@ -1303,12 +1324,12 @@ try {
   assert(await w.locator("#backup-notice").isHidden(), "Not now should hide the reminder"); await wreload();
   assert(await w.locator("#backup-notice").isHidden(), "Not now should snooze the reminder across a reload");
   await w.evaluate((at) => localStorage.setItem("openboard.ui.backupSnooze", at), old); await wreload();
-  const [backup] = await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Download backup" }).click()]);
-  assert(/^openboard-.*\.json$/.test(backup.suggestedFilename()), "Download backup should save a file");
+  const [backup] = await Promise.all([w.waitForEvent("download"), w.getByRole("button", { name: "Download JSON export" }).click()]);
+  assert(/^openboard-.*\.json$/.test(backup.suggestedFilename()), "Download JSON export should save a file");
   assert(await w.locator("#backup-notice").isHidden(), "Downloading should hide the reminder");
   await w.getByRole("button", { name: "Settings" }).click();
   await w.getByRole("tab", { name: "Data" }).click();
-  assert(/Last backup downloaded/.test(await w.locator("#last-backup").textContent()), "Settings > Data should show the last backup");
+  assert(/Last JSON export downloaded/.test(await w.locator("#last-backup").textContent()), "Settings > Data should show the last backup");
   await w.keyboard.press("Escape");
   // Restore this value: change the priority, then put it back from History.
   await w.getByRole("button", { name: /Restore me/ }).click();
@@ -1330,6 +1351,11 @@ try {
   const file = JSON.parse(await w.locator("#export-out").inputValue());
   file.outside_links = [{ id: "ol-1", task_id: outsideTask, connector: "github", outside_id: "owner/repo#24", url: "https://example.com/pull/24", agreed: "{}", created_at: 1 },
     { id: "ol-2", task_id: outsideTask, connector: "jira", outside_id: "owner/repo#25", url: "javascript:alert(1)", agreed: "{}", created_at: 1 }];
+  // A finished task with a commit and a refused history entry, as a synced or exported store has them.
+  const doneLane = file.lanes.find((lane) => lane.status === "done" && lane.project_id === file.tasks.find((task) => task.id === outsideTask).project_id);
+  file.tasks.push({ ...file.tasks.find((task) => task.id === outsideTask), id: "committed-1", number: 900, title: "Committed one", lane_id: doneLane.id,
+    completed_at: Date.now(), commit_id: "0123456789abcdef0123456789abcdef01234567", commit_date: "2026-12-05T10:00:00+11:00" });
+  (file.history ??= []).push({ task_id: "committed-1", at: Date.now(), field: "priority", old_value: "low", new_value: "urgent", actor: "cli", outcome: "older" });
   await w.locator("#import-file").setInputFiles({ name: "outside.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
   await w.locator("#transfer-status, #transfer-error").getByText(/./).first().waitFor();
   assert(/Imported/.test(await w.locator("#transfer-status").textContent()), `Import failed: ${await w.locator("#transfer-error").textContent()}`);
@@ -1345,6 +1371,22 @@ try {
     assert(await w.evaluate(() => navigator.clipboard.readText()) === "owner/repo#24", "Copy ID should copy the outside id");
   }
   await closePanel(w);
+  await w.getByRole("button", { name: /Restore me/ }).click();
+  const facts = w.locator("#task-detail dl").first();
+  await facts.getByText("Created", { exact: true }).waitFor();
+  assert(await facts.getByText("Completed", { exact: true }).count() === 0, "An open task has no Completed time");
+  await closePanel(w);
+  await w.getByRole("button", { name: /Committed one/ }).click();
+  await w.locator("#task-detail").getByText("cli · not applied: a newer edit won").waitFor();
+  assert(await facts.getByText("Completed", { exact: true }).count() === 1 && await facts.locator("code").textContent() === "0123456", "Completed time and short commit hash should show");
+  if (target !== "firefox") {
+    await facts.getByRole("button", { name: "Copy full commit ID" }).click();
+    assert(await w.evaluate(() => navigator.clipboard.readText()) === "0123456789abcdef0123456789abcdef01234567", "Copy should copy the full commit ID");
+  }
+  await closePanel(w);
+  w.once("dialog", (d) => void d.accept()); // later steps count one done task
+  await w.getByRole("button", { name: /Committed one/ }).press("Delete");
+  await w.getByRole("button", { name: /Committed one/ }).waitFor({ state: "detached" });
   // Command palette: Ctrl+K opens it with focus in the box; a command runs on Enter; search results are listed; Esc puts focus back.
   await w.getByRole("button", { name: "Kanban", exact: true }).click();
   await w.locator("#board button[data-task-id]").first().focus(); // the board's card: the List's rows are still there until the switch has redrawn
@@ -1429,6 +1471,7 @@ try {
   await themeDialog.locator('input[type="color"]').nth(1).fill("#0000ff");
   await themeDialog.getByLabel("Intensity").fill("100"); await themeDialog.getByLabel("Grain").fill("40");
   await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
+  await sw.waitForFunction(() => document.getElementById("app").style.getPropertyValue("--tint").includes("linear-gradient"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
   assert((await appStyle("--tint")).includes("linear-gradient") && (await appStyle("--grain")).includes("data:image/svg+xml") && (await appStyle("--project")).toLowerCase() === "#ff0000", "A saved theme should tint the sidebar with a gradient and grain");
   await swReload();
   assert((await appStyle("--tint")).includes("linear-gradient"), "The theme should survive a reload");
@@ -1437,6 +1480,7 @@ try {
   for (const back of backs) { const text = await lum(await sw.evaluate(() => getComputedStyle(document.getElementById("sidebar")).color)), bg = await lum(back); assert((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, `The sidebar text should keep 4.5:1 on ${back} at full intensity`); }
   await sw.locator("#project-menu").click(); await sw.getByRole("menuitem", { name: "Edit theme…" }).click();
   await themeDialog.getByRole("button", { name: "Reset" }).click(); await themeDialog.getByRole("button", { name: "Save" }).click(); await themeDialog.waitFor({ state: "hidden" });
+  await sw.waitForFunction(() => !document.getElementById("app").style.getPropertyValue("--tint"), null, { timeout: 5000 }).catch(() => {}); // drawn by the refresh after the dialog closes
   assert(await appStyle("--tint") === "" && await appStyle("--grain") === "", "Reset should put the project colour back");
   // Swimlanes by priority: rows for every priority, arrow keys between rows, and a drop that reassigns the priority.
   await sw.getByRole("button", { name: /Beta/ }).click();

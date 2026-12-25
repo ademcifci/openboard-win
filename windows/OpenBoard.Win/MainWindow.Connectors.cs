@@ -86,10 +86,10 @@ public sealed partial class MainWindow
                 }
             }
 
-            if (!ShellDialogs.IsDialogOpen
-                && list.FirstOrDefault(c => c.Question is not null && !c.Running && !_putOffQuestions.Contains(QuestionKey(c))) is { } asking)
+            if (list.FirstOrDefault(c => c.Question is not null && !c.Running && !_putOffQuestions.Contains(QuestionKey(c))) is { } asking)
             {
-                await AskConnectorAsync(asking);
+                _connectorGeneration = ulong.MaxValue; // look again next tick: a dialog may be open now, or another connector may be asking
+                if (!ShellDialogs.IsDialogOpen) await AskConnectorAsync(asking);
             }
         }
         catch

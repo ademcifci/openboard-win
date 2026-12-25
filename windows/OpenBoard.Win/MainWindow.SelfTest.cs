@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         }
 
         await UiThread.InvokeAsync(DispatcherQueue, ShowHome);
-        await Task.Delay(500);
+        await UntilAsync(() => RootFrame.Content is MainPage mp && Descendants(mp).OfType<FrameworkElement>().Any(i => i.Name == "HomeRoot" && i.ActualWidth > 0), 500);
         await CaptureSelfTestViewAsync("home");
         if (RootFrame.Content is not MainPage home
             || Descendants(home).OfType<FrameworkElement>().FirstOrDefault(item => item.Name == "HomeRoot") is not { } homeRoot
@@ -91,6 +91,8 @@ public sealed partial class MainWindow
                 {
                     if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENBOARD_UI_CAPTURE_DIR")))
                         await Task.Delay(500); // Let the navigation transition finish before capturing.
+                        await UntilAsync(() => Descendants(RootFrame).OfType<StackPanel>().Any(i => i.Name == "LanesHost" && i.Children.Count > 0)
+                        && Descendants(RootFrame).OfType<ScrollViewer>().Any(i => i.Name == "BoardScroll" && i.Visibility == Visibility.Visible));
                     var lanes = Descendants(RootFrame).OfType<StackPanel>().FirstOrDefault(item => item.Name == "LanesHost");
                     var boardScroll = Descendants(RootFrame).OfType<ScrollViewer>().FirstOrDefault(item => item.Name == "BoardScroll");
                     if (lanes is null || lanes.Children.Count == 0 || boardScroll?.Visibility != Visibility.Visible)
@@ -163,7 +165,7 @@ public sealed partial class MainWindow
         var json = await global::System.IO.File.ReadAllTextAsync(global::System.IO.Path.Combine(AppContext.BaseDirectory, "sample-data.json"));
         var importing = ImportPickedJsonAsync(json);
         Button? import = null;
-        for (var attempt = 0; attempt < 40 && import is null; attempt++)
+        for (var attempt = 0; attempt < 200 && import is null; attempt++)
         {
             await Task.Delay(125);
             import = ShellDialogs.OpenDialog is { } dialog
@@ -225,7 +227,7 @@ public sealed partial class MainWindow
         if (!HasText(due, "Overview due task") || !HasText(recent, "Overview completed task")
             || !HasText(labels, labelName) || !HasText(modules, moduleName))
             throw new InvalidOperationException("Project overview did not show due, completed, label, and module summaries.");
-        await Task.Delay(500);
+        await UntilAsync(() => { CheckPageAlignment(); return true; }, 500);
         CheckPageAlignment();
         await CaptureSelfTestViewAsync("overview");
         var labelButton = labels!.Children.OfType<Button>().First(button =>
@@ -239,7 +241,7 @@ public sealed partial class MainWindow
         foreach (var tab in new[] { ProjectPageTab.Modules, ProjectPageTab.Labels })
         {
             OpenProject(project, tab: tab);
-            await Task.Delay(500);
+            await UntilAsync(() => { CheckPageAlignment(); return true; }, 500);
             CheckPageAlignment();
             await CaptureSelfTestViewAsync(tab.ToString().ToLowerInvariant());
         }
@@ -278,11 +280,7 @@ public sealed partial class MainWindow
         {
             var dialog = create();
             dialog.XamlRoot = Content.XamlRoot;
-            var opened = new TaskCompletionSource();
-            dialog.Opened += (_, _) => opened.TrySetResult();
-            var showing = ShellDialogs.ShowAsync(dialog);
-            if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
-                throw new InvalidOperationException($"{name} dialog did not open.");
+            var showing = await OpenDialogAsync(dialog, $"{name} dialog");
             try
             {
                 await Task.Delay(200);
@@ -343,7 +341,7 @@ public sealed partial class MainWindow
             ?? throw new InvalidOperationException("No task available to change priority.");
         boardPage.SelectTask(task);
         TaskPanelPage? panel = null;
-        for (var open = 0; open < 40; open++)
+        for (var open = 0; open < 200; open++)
         {
             await Task.Delay(125);
             await UiThread.InvokeAsync(DispatcherQueue, () =>
@@ -367,7 +365,7 @@ public sealed partial class MainWindow
         ComboBox? priorityBox = null;
         ComboBoxItem? high = null;
         var panelRef = panel;
-        for (var ready = 0; ready < 40; ready++)
+        for (var ready = 0; ready < 200; ready++)
         {
             await Task.Delay(125);
             await UiThread.InvokeAsync(DispatcherQueue, () =>
@@ -477,7 +475,7 @@ public sealed partial class MainWindow
         try
         {
             await ExportAllDataAsync();
-            await Task.Delay(400);
+            await UntilAsync(() => ShellNotice.IsOpen && ShellNotice.Title == "Export saved", 400);
             if (!ShellNotice.IsOpen || ShellNotice.Title != "Export saved")
                 throw new InvalidOperationException("Export did not show the Export saved notice.");
             if (!global::System.IO.File.Exists(path) || global::System.IO.File.ReadAllText(path).Length < 2)
@@ -486,7 +484,7 @@ public sealed partial class MainWindow
             (closeInvokePeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
                 as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("Export notice close button cannot be invoked.")).Invoke();
-            await Task.Delay(300);
+            await UntilAsync(() => !ShellNotice.IsOpen, 300);
             if (ShellNotice.IsOpen)
                 throw new InvalidOperationException("Export notice did not close.");
             return "Export: notice shown, file written, close button dismissed it.";
@@ -508,7 +506,7 @@ public sealed partial class MainWindow
         }
 
         BoardPage? boardPage = null;
-        for (var attempt = 0; attempt < 40; attempt++)
+        for (var attempt = 0; attempt < 200; attempt++)
         {
             if (TryGetBoardPage(out boardPage) && boardPage is not null)
             {
@@ -524,7 +522,7 @@ public sealed partial class MainWindow
         var task = board.Tasks.OrderByDescending(item => item.Number).FirstOrDefault()
             ?? throw new InvalidOperationException("No tasks on the board for the dirty navigation check.");
         boardPage.SelectTask(task);
-        await Task.Delay(400);
+        await UntilAsync(() => TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 400);
         if (TaskPanelFrame.Content is not TaskPanelPage panel)
             throw new InvalidOperationException("Task panel was not open for the dirty navigation check.");
         var title = panel.FindName("InspectorTitleBox") as TextBox
@@ -532,7 +530,7 @@ public sealed partial class MainWindow
         title.Text = task.Title + " dirty";
         Session.SetInspectorDirty(true);
         ShowHome();
-        await Task.Delay(400);
+        await UntilAsync(() => ShellNotice.IsOpen && ShellNotice.Title == "Unsaved work item", 400);
         if (!ShellNotice.IsOpen || ShellNotice.Title != "Unsaved work item")
             throw new InvalidOperationException("Dirty inspector navigation did not show the unsaved-work notice.");
         if (ShellNav.IsHome)
@@ -575,10 +573,11 @@ public sealed partial class MainWindow
                         : null;
                 }
                 if (box is null) throw new InvalidOperationException("Task panel did not load task A.");
+                await UntilAsync(() => TaskPanelFrame.Content is TaskPanelPage { IsReady: true });
                 await Task.Delay(300); // the panel's post-load Task.Yield clears dirty if an edit lands during it
                 box.Text = newTitle;
                 // TextChanged is raised asynchronously; the autosave timer starts at MarkDirty, so ~500 ms max stays well under its ~2 s.
-                for (var attempt = 0; attempt < 20 && !Session.InspectorHasUnsavedChanges; attempt++)
+                for (var attempt = 0; attempt < 60 && !Session.InspectorHasUnsavedChanges; attempt++)
                     await Task.Delay(25);
                 if (!Session.InspectorHasUnsavedChanges)
                     throw new InvalidOperationException("Editing the title did not make the task panel dirty.");
@@ -596,7 +595,7 @@ public sealed partial class MainWindow
             await DeleteSelectedTaskAsync(c);
             board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
             if (board.Tasks.Any(item => item.Id == c.Id))
-                throw new InvalidOperationException("Delete from the card menu did not delete the card's task.");
+                throw new InvalidOperationException($"Delete from the card menu did not delete the card's task. Panel: '{(TaskPanelFrame.Content as TaskPanelPage)?.StatusText}'");
             if (board.Tasks.SingleOrDefault(item => item.Id == a.Id)?.Title != $"Edited again A {id}")
                 throw new InvalidOperationException("Delete from the card menu lost the open task or its unsaved edit.");
             return "Card menu: Mark done and Delete acted on the card and kept the open task's unsaved edit.";
@@ -622,7 +621,18 @@ public sealed partial class MainWindow
         ShowShellError("Layout check", "A notice must float in the title bar: nothing moves, nothing is covered.");
         try
         {
-            await Task.Delay(400); // the title bar updates its clickable regions after layout
+            // The title bar updates its clickable regions after layout.
+            await UntilAsync(() =>
+            {
+                RootGrid.UpdateLayout();
+                if (Bounds(ShellNotice).Height < 10) return false;
+                var scaleNow = RootGrid.XamlRoot.RasterizationScale;
+                var button = Bounds(ShellNotice.Close);
+                var x = (button.X + button.Width / 2) * scaleNow;
+                var y = (button.Y + button.Height / 2) * scaleNow;
+                var rects = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id).GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough);
+                return rects.Length == 0 || rects.Any(r => x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height);
+            }, 400);
             RootGrid.UpdateLayout();
             var notice = Bounds(ShellNotice);
             var page = Bounds(PageArea);
@@ -657,7 +667,12 @@ public sealed partial class MainWindow
             (closeInvokePeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
                 as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("Notice close button cannot be invoked.")).Invoke();
-            await Task.Delay(400);
+            await UntilAsync(() =>
+            {
+                var rects = source.GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough);
+                bool Hit(double x, double y) => rects.Any(r => x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height);
+                return !ShellNotice.IsOpen && !Hit(noticeCentreX, noticeCentreY) && Hit((menu.X + 20) * scale, (menu.Y + menu.Height / 2) * scale);
+            }, 400);
             if (ShellNotice.IsOpen)
                 throw new InvalidOperationException("Invoking the notice close button did not dismiss it.");
             passthrough = source.GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough);
@@ -754,21 +769,17 @@ public sealed partial class MainWindow
         async Task SetPreferenceAsync(bool value)
         {
             var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
-            var opened = new TaskCompletionSource();
-            dialog.Opened += (_, _) => opened.TrySetResult();
-            var showing = ShellDialogs.ShowAsync(dialog);
-            if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
-                throw new InvalidOperationException("Settings dialog did not open.");
+            var showing = await OpenDialogAsync(dialog, "Settings dialog");
             try
             {
-                await Task.Delay(300);
+                await UntilAsync(() => Descendants((DependencyObject)dialog.Content).OfType<ToggleSwitch>().Any(c => c.Name == "SidebarPlanningToggle"), 300);
                 var toggle = Descendants((DependencyObject)dialog.Content).OfType<ToggleSwitch>()
                     .First(control => control.Name == "SidebarPlanningToggle");
                 toggle.IsOn = value;
             }
             finally { dialog.Hide(); await showing; }
             await ReloadSidebarPinsAsync();
-            await Task.Delay(300);
+            await UntilAsync(() => HasSection("Modules") == value && HasSection("Labels") == value, 300);
         }
         bool HasSection(string name) => Descendants(SidebarNavList).OfType<TextBlock>().Any(text => text.Text == name && text.Parent is Grid); // nav rows of the same name sit in a StackPanel
         await SetPreferenceAsync(false);
@@ -783,11 +794,7 @@ public sealed partial class MainWindow
     private async Task<string> CheckSettingsSearchAsync()
     {
         var dialog = new AppSettingsDialog(_storePath) { XamlRoot = Content.XamlRoot };
-        var opened = new TaskCompletionSource();
-        dialog.Opened += (_, _) => opened.TrySetResult();
-        var showing = ShellDialogs.ShowAsync(dialog);
-        if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
-            throw new InvalidOperationException("Settings dialog did not open.");
+        var showing = await OpenDialogAsync(dialog, "Settings dialog");
         try
         {
             await Task.Delay(300);
@@ -798,16 +805,17 @@ public sealed partial class MainWindow
             foreach (var pageName in OpenBoard.Shell.SettingsCatalog.Pages)
             {
                 dialog.Pages.SelectedItem = pageName;
-                await Task.Delay(100);
-                var onPage = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).Order().ToList();
+                List<string> OnPage() => dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).Order().ToList();
                 var wanted = OpenBoard.Shell.SettingsCatalog.Entries.Where(entry => entry.Section == pageName).Select(entry => entry.Key).Order().ToList();
+                await UntilAsync(() => OnPage().SequenceEqual(wanted), 100);
+                var onPage = OnPage();
                 if (!onPage.SequenceEqual(wanted))
                     throw new InvalidOperationException($"Settings page {pageName} showed [{string.Join(",", onPage)}], expected [{string.Join(",", wanted)}].");
             }
 
             dialog.SearchBox.Text = "dark";
             // TextChanged is raised asynchronously: wait for the real search path to apply.
-            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length == 0; attempt++) await Task.Delay(50);
+            await UntilAsync(() => dialog.SearchStatus.Text.Length != 0);
             var visible = dialog.Rows.Where(row => row.Value.Visibility == Visibility.Visible).Select(row => row.Key).ToList();
             if (!visible.SequenceEqual(["appearance"]))
                 throw new InvalidOperationException($"Settings search 'dark' showed [{string.Join(",", visible)}], expected [appearance].");
@@ -816,7 +824,7 @@ public sealed partial class MainWindow
                 || dialog.Headings["Appearance"].Visibility != Visibility.Visible)
                 throw new InvalidOperationException($"Settings search left the wrong headings or status ('{dialog.SearchStatus.Text}').");
             var cleared = dialog.ClearSearch();
-            for (var attempt = 0; attempt < 40 && dialog.SearchStatus.Text.Length != 0; attempt++) await Task.Delay(50);
+            await UntilAsync(() => dialog.SearchStatus.Text.Length == 0);
             if (!cleared || dialog.SearchBox.Text.Length != 0 || dialog.ClearSearch()
                 || dialog.Rows.Values.Count(row => row.Visibility == Visibility.Visible) != OpenBoard.Shell.SettingsCatalog.Entries.Count(entry => entry.Section == dialog.SelectedPage)
                 || dialog.SearchStatus.Text.Length != 0)
@@ -824,14 +832,10 @@ public sealed partial class MainWindow
         }
         finally { dialog.Hide(); await showing; }
         var picked = new AppSettingsDialog(_storePath, "dark", "appearance") { XamlRoot = Content.XamlRoot };
-        var pickedOpened = new TaskCompletionSource();
-        picked.Opened += (_, _) => pickedOpened.TrySetResult();
-        var pickedShowing = ShellDialogs.ShowAsync(picked);
-        if (await Task.WhenAny(pickedOpened.Task, Task.Delay(5000)) != pickedOpened.Task)
-            throw new InvalidOperationException("Settings dialog (palette pick) did not open.");
+        var pickedShowing = await OpenDialogAsync(picked, "Settings dialog (palette pick)");
         try
         {
-            await Task.Delay(300);
+            await UntilAsync(() => picked.Rows["appearance"].BorderThickness.Left == 2, 300);
             if (picked.Rows["appearance"].BorderThickness.Left != 2)
                 throw new InvalidOperationException("The Settings row picked from the palette is not highlighted.");
             if (picked.SelectedPage != "Appearance")
@@ -841,11 +845,42 @@ public sealed partial class MainWindow
         return "Settings search: rows match the catalog, 'dark' narrows to Appearance, clearing restores, a palette pick is highlighted.";
     }
 
+    // Waits at least `settle` ms, then for the state (slow VMs); the caller's own assertion still reports the failure.
+    private static async Task UntilAsync(Func<bool> done, int settle = 0)
+    {
+        await Task.Delay(settle);
+        bool Ready() { try { return done(); } catch (InvalidOperationException) { return false; } } // lookups throw while the board redraws
+        for (var clock = global::System.Diagnostics.Stopwatch.StartNew(); !Ready() && clock.ElapsedMilliseconds < 20000;) await Task.Delay(100);
+    }
+
+    // The app drops a focus request for a card that is not drawn yet, so ask again until it takes.
+    private static Task FocusOnAsync(BoardPage page, string id, int settle, Func<bool>? also = null)
+    {
+        page.FocusTaskForReturn(id);
+        return UntilAsync(() =>
+        {
+            if (page.KeyboardFocusedTask?.Id == id) return also?.Invoke() ?? true;
+            page.FocusTaskForReturn(id);
+            return false;
+        }, settle);
+    }
+
+    /// <summary>Shows the dialog and waits until it is open; the returned task ends when it closes.</summary>
+    private static async Task<Task<ContentDialogResult>> OpenDialogAsync(ContentDialog dialog, string what)
+    {
+        var opened = new TaskCompletionSource();
+        dialog.Opened += (_, _) => opened.TrySetResult();
+        var showing = ShellDialogs.ShowAsync(dialog);
+        if (await Task.WhenAny(opened.Task, showing, Task.Delay(30000)) == showing) await showing; // surfaces a ShowAsync error
+        if (!opened.Task.IsCompleted) throw new InvalidOperationException($"{what} did not open.");
+        return showing;
+    }
+
     private async Task<string> CheckNewModuleCommandAsync()
     {
         OnMenuNewModuleClick(this, new RoutedEventArgs());
         TextBox? field = null;
-        for (var attempt = 0; attempt < 40; attempt++)
+        for (var attempt = 0; attempt < 200; attempt++)
         {
             await Task.Delay(125);
             field = RootFrame.Content is DependencyObject root
@@ -928,7 +963,7 @@ public sealed partial class MainWindow
         }
         if (panel is null || title?.Text != task.Title)
             throw new InvalidOperationException("Task panel did not load the selected task.");
-        await Task.Delay(500);
+        await UntilAsync(() => panel.IsReady, 500);
         var previousWidth = _inspectorPreferredWidth;
         _inspectorPreferredWidth = 420;
         UpdateTaskPanelWidth();
@@ -1019,12 +1054,14 @@ public sealed partial class MainWindow
 
         async Task RespondToReloadAsync(string response)
         {
+            // A dialog that is still closing has the same buttons and ignores the click.
+            await UntilAsync(() => !ShellDialogs.IsDialogOpen);
             var reloadPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(reload);
             (reloadPeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
                 as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("Reload button cannot be invoked.")).Invoke();
             Button? choice = null;
-            for (var attempt = 0; attempt < 40 && choice is null; attempt++)
+            for (var attempt = 0; attempt < 160 && choice is null; attempt++)
             {
                 await Task.Delay(125);
                 choice = ShellDialogs.OpenDialog is { } confirmation
@@ -1063,14 +1100,10 @@ public sealed partial class MainWindow
         var task = board.Tasks.OrderByDescending(item => item.Number).First();
         var context = await Task.Run(() => StoreClient.LoadProjectContext(_storePath, project.Id));
         var dialog = new NewTaskDialog(_storePath, project.Id, board, context, task) { XamlRoot = Content.XamlRoot };
-        var opened = new TaskCompletionSource();
-        dialog.Opened += (_, _) => opened.TrySetResult();
-        var showing = ShellDialogs.ShowAsync(dialog);
-        if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
-            throw new InvalidOperationException("Edit task dialog did not open.");
+        var showing = await OpenDialogAsync(dialog, "Edit task dialog");
         try
         {
-            await Task.Delay(300);
+            await UntilAsync(() => Descendants((DependencyObject)dialog.Content).OfType<TextBox>().Any(b => b.PlaceholderText == "What needs doing?"), 300);
             var elements = Descendants((DependencyObject)dialog.Content).OfType<FrameworkElement>().ToList();
             var title = elements.OfType<TextBox>().First(box => box.PlaceholderText == "What needs doing?");
             title.Text = "Local unsaved edit";
@@ -1086,7 +1119,7 @@ public sealed partial class MainWindow
                 as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("Edit task Save button cannot be invoked.");
             invoke.Invoke();
-            for (var attempt = 0; attempt < 40 && !elements.OfType<InfoBar>().Any(info => info.IsOpen); attempt++)
+            for (var attempt = 0; attempt < 200 && !elements.OfType<InfoBar>().Any(info => info.IsOpen); attempt++)
                 await Task.Delay(125);
             if (showing.IsCompleted || title.Text != "Local unsaved edit"
                 || !elements.OfType<InfoBar>().Any(info => info.IsOpen && info.Message.Contains("changed elsewhere")))
@@ -1121,22 +1154,23 @@ public sealed partial class MainWindow
         var notes = panel is null ? null : Descendants(panel).OfType<LiveMarkdownNotesControl>().FirstOrDefault()
             ?? throw new InvalidOperationException("Task panel notes control not found.");
         var other = Descendants(panel!).OfType<TextBox>().First(box => box.Name == "InspectorTitleBox");
+        await UntilAsync(() => panel!.IsReady); // the panel load must not overwrite the notes
         notes!.Text = "Notes **preview** check";
-        await Task.Delay(300);
+        await UntilAsync(() => notes.EditorBox.Visibility == Visibility.Visible && notes.PreviewBox.Visibility == Visibility.Visible, 300);
         if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unfocused notes did not show the editor and the formatted preview.");
         notes.EditorBox.Focus(FocusState.Keyboard);
-        await Task.Delay(300);
+        await UntilAsync(() => notes.PreviewBox.Visibility == Visibility.Collapsed);
         if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Focusing the editor did not hide the preview.");
         other.Focus(FocusState.Programmatic);
-        await Task.Delay(400);
+        await UntilAsync(() => notes.EditorBox.Visibility == Visibility.Visible && notes.PreviewBox.Visibility == Visibility.Visible, 400);
         if (notes.EditorBox.Visibility != Visibility.Visible || notes.PreviewBox.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Leaving the editor did not return to the preview.");
         var text = "Swapped notes " + Guid.NewGuid().ToString("N");
         notes.EditorBox.Text = text;
         string? saved = null;
-        for (var attempt = 0; attempt < 60 && saved != text; attempt++)
+        for (var attempt = 0; attempt < 200 && saved != text; attempt++)
         {
             await Task.Delay(150);
             var reloaded = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
@@ -1153,11 +1187,12 @@ public sealed partial class MainWindow
         var position = AppWindow.Position;
         var size = AppWindow.Size;
         ToggleFullScreen();
-        await Task.Delay(500);
+        await UntilAsync(() => kind() == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen && ShellMenuBar.ActualHeight > 0, 500);
         if (kind() != Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen || ShellMenuBar.ActualHeight <= 0)
             throw new InvalidOperationException($"Full screen: presenter {kind()}, menu bar height {ShellMenuBar.ActualHeight}.");
         ToggleFullScreen();
-        await Task.Delay(500);
+        await UntilAsync(() => kind() == Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped && Math.Abs(AppWindow.Position.X - position.X) <= 2 && Math.Abs(AppWindow.Position.Y - position.Y) <= 2
+            && Math.Abs(AppWindow.Size.Width - size.Width) <= 2 && Math.Abs(AppWindow.Size.Height - size.Height) <= 2, 500);
         var after = (AppWindow.Position, AppWindow.Size);
         if (kind() != Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped
             || Math.Abs(after.Position.X - position.X) > 2 || Math.Abs(after.Position.Y - position.Y) > 2
@@ -1167,16 +1202,16 @@ public sealed partial class MainWindow
                 $"Full screen exit: presenter {kind()}, was {position.X},{position.Y} {size.Width}x{size.Height}, now {after.Position.X},{after.Position.Y} {after.Size.Width}x{after.Size.Height}, extends={AppWindow.TitleBar.ExtendsContentIntoTitleBar}.");
         var overlapped = (Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter;
         overlapped.Maximize();
-        await Task.Delay(500);
+        await UntilAsync(() => AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized }, 500);
         ToggleFullScreen();
-        await Task.Delay(500);
+        await UntilAsync(() => kind() == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen, 500);
         ToggleFullScreen();
-        await Task.Delay(500);
+        await UntilAsync(() => AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized }, 500);
         var state = (AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State;
         if (state != Microsoft.UI.Windowing.OverlappedPresenterState.Maximized)
             throw new InvalidOperationException($"Full screen from maximized came back as {state}.");
         ((Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter).Restore();
-        await Task.Delay(300);
+        await UntilAsync(() => AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Restored }, 300);
         return "Full screen: F11 toggle keeps the menu bar, restores size and position, and returns to maximized.";
     }
 
@@ -1206,14 +1241,11 @@ public sealed partial class MainWindow
         var board = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
         var context = await Task.Run(() => StoreClient.LoadProjectContext(_storePath, project.Id));
         var dialog = new NewTaskDialog(_storePath, project.Id, board, context) { XamlRoot = Content.XamlRoot };
-        var opened = new TaskCompletionSource();
-        dialog.Opened += (_, _) => opened.TrySetResult();
-        var showing = ShellDialogs.ShowAsync(dialog);
-        if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task)
-            throw new InvalidOperationException("New task dialog did not open.");
+        var showing = await OpenDialogAsync(dialog, "New task dialog");
         try
         {
-            await Task.Delay(300);
+            await UntilAsync(() => ((NewTaskDialog)dialog).Notes.EditorBox.ActualHeight >= 70, 300);
+            await UntilAsync(() => FocusManager.GetFocusedElement(dialog.XamlRoot) is TextBox { PlaceholderText: "What needs doing?" });
             await CaptureSelfTestViewAsync("new-task", (UIElement)dialog.Content);
             if (dialog.Content is not FrameworkElement host || host.ActualWidth <= 0)
                 throw new InvalidOperationException("New task dialog content has no width.");
@@ -1232,7 +1264,8 @@ public sealed partial class MainWindow
             if (((NewTaskDialog)dialog).Notes.EditorBox.ActualHeight < 70)
                 throw new InvalidOperationException("New task notes box is shorter than about three lines.");
             ((NewTaskDialog)dialog).Notes.EditorBox.Focus(FocusState.Programmatic);
-            await Task.Delay(300);
+            await UntilAsync(() => ((NewTaskDialog)dialog).Notes.ToolbarVisible);
+            await UntilAsync(() => ((NewTaskDialog)dialog).Notes.ToolButtons.Where(b => b.Visibility == Visibility.Visible).All(b => InsideHorizontalBounds(b, host)), 300); // then let the toolbar lay out
             elements = Descendants(host).OfType<FrameworkElement>().ToList(); // toolbar buttons are only realized once shown
             if (!((NewTaskDialog)dialog).Notes.ToolbarVisible)
                 throw new InvalidOperationException("Markdown toolbar did not appear when the notes got focus.");
@@ -1257,11 +1290,11 @@ public sealed partial class MainWindow
                 previewNotes.Text = "preview **check**";
                 previewNotes.SetPreviewWhileEditingForTest(true);
                 previewNotes.EditorBox.Focus(FocusState.Programmatic);
-                await Task.Delay(400);
+                await UntilAsync(() => previewNotes.PreviewBox.Visibility == Visibility.Visible);
                 if (previewNotes.PreviewBox.Visibility != Visibility.Visible)
                     throw new InvalidOperationException("Preview while editing is on but the preview is hidden while the editor has focus.");
                 previewNotes.SetPreviewWhileEditingForTest(false);
-                await Task.Delay(100);
+                await UntilAsync(() => previewNotes.PreviewBox.Visibility == Visibility.Collapsed);
                 if (previewNotes.PreviewBox.Visibility != Visibility.Collapsed)
                     throw new InvalidOperationException("Preview while editing is off but the preview shows while the editor has focus.");
             }
@@ -1324,7 +1357,7 @@ public sealed partial class MainWindow
             notes.Text = "Smoke test notes";
             titleField.Text = string.Empty;
             invoke.Invoke();
-            await Task.Delay(200);
+            await UntilAsync(() => showing.IsCompleted || !string.IsNullOrEmpty(titleField.Description?.ToString()));
             if (showing.IsCompleted || string.IsNullOrEmpty(titleField.Description?.ToString()))
                 throw new InvalidOperationException("An empty title was not rejected in the dialog.");
             titleField.Text = title;
@@ -1335,7 +1368,7 @@ public sealed partial class MainWindow
             ((NewTaskDialog)dialog).PriorityPicker.Select("high");
             ((NewTaskDialog)dialog).TypePicker.Select("bug");
             ((NewTaskDialog)dialog).SubmitFromTitle(); // what Enter in the title field runs
-            if (await Task.WhenAny(showing, Task.Delay(5000)) != showing || await showing != ContentDialogResult.Primary)
+            if (await Task.WhenAny(showing, Task.Delay(30000)) != showing || await showing != ContentDialogResult.Primary)
                 throw new InvalidOperationException("New task did not complete after a valid submission.");
             var savedBoard = await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id));
             var saved = savedBoard.Tasks.SingleOrDefault(task => task.Id == dialog.SavedTask?.Id);
@@ -1364,7 +1397,7 @@ public sealed partial class MainWindow
         var project = _projects[0];
         await UiThread.InvokeAsync(DispatcherQueue, () => OpenProject(project, tab: ProjectPageTab.Board));
         BoardPage? page = null;
-        for (var attempt = 0; attempt < 40 && page is null; attempt++)
+        for (var attempt = 0; attempt < 200 && page is null; attempt++)
         {
             await Task.Delay(150);
             if (TryGetBoardPage(out var found) && found is { HasLoadedBoard: true }) page = found;
@@ -1376,7 +1409,7 @@ public sealed partial class MainWindow
         var createdId = board.Tasks.Single(task => task.Title == title).Id;
         Session.SetBoard(board);
         Session.SetBoardListView(false);
-        await Task.Delay(500);
+        await UntilAsync(() => Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => i.IsCard && i.IsLoaded && i.TaskId == createdId), 500);
         var theme = RootGrid.ActualTheme;
         var shell = ObTheme.ShellBase(theme);
         var ring = FocusRing.RingBrush(theme) ?? throw new InvalidOperationException("ObFocusRingBrush is missing.");
@@ -1427,14 +1460,12 @@ public sealed partial class MainWindow
                 var peerOf = (BoardFocusItem i) => (Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider?)Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)
                     .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem);
                 ResetInspectorDirty(); Session.SelectTask(null); ActiveBoardPage?.ClearTaskSelection(); // a spurious panel autosave would re-select; the page highlight can outlive a session already at null
-                await Task.Delay(300);
-                BoardFocusItem item = null!;
-                for (var tries = 0; ; tries++) { try { item = Find(task.Id); break; } catch (InvalidOperationException) when (tries < 20) { await Task.Delay(150); } } // the board may still be redrawing
-                for (var i = 0; i < 20 && Bar(item).Visibility != Visibility.Collapsed; i++) { await Task.Delay(150); item = Find(task.Id); } // selection change reaches the page asynchronously
+                await UntilAsync(() => Bar(Find(task.Id)).Visibility == Visibility.Collapsed, 300); // the selection reaches the page asynchronously
+                var item = Find(task.Id);
                 if (Bar(item).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: selection bar visible while not selected.");
                 if (peerOf(item) is not { IsSelected: false }) throw new InvalidOperationException($"{what}: SelectionItem missing or IsSelected true while not selected.");
                 Session.SelectTask(task);
-                await Task.Delay(500);
+                await UntilAsync(() => Find(task.Id) is var it && Bar(it).Visibility == Visibility.Visible && peerOf(it) is { IsSelected: true } && ((Border)it.Content).BorderThickness.Left == 2, 500);
                 item = Find(task.Id);
                 var bar = Bar(item);
                 var outline = (Border)item.Content;
@@ -1442,8 +1473,7 @@ public sealed partial class MainWindow
                 if (outline.BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: selected outline missing.");
                 item.Inner!.Focus(FocusState.Programmatic);
                 await Task.Delay(150);
-                page.FocusTaskForReturn(task.Id);
-                await Task.Delay(200);
+                await FocusOnAsync(page, task.Id, 200, () => Find(task.Id) is var it && Bar(it).Visibility == Visibility.Visible && ((Border)it.Content).BorderThickness.Left == 1);
                 item = Find(task.Id);
                 if (page.KeyboardFocusedTask?.Id != task.Id) throw new InvalidOperationException($"{what}: did not take keyboard focus.");
                 if (Bar(item).Visibility != Visibility.Visible) throw new InvalidOperationException($"{what}: bar hidden while selected and focused.");
@@ -1463,21 +1493,22 @@ public sealed partial class MainWindow
                 }
                 if (item.FocusState is FocusState.Programmatic or FocusState.Keyboard) // WinUI sometimes reports Pointer for Focus(Programmatic); then there is no ring to test
                 {
+                await UntilAsync(() => ((Border)item.Content).BorderThickness.Left == 1);
                     if (((Border)item.Content).BorderThickness.Left != 1) throw new InvalidOperationException($"{what}: {item.FocusState} focus still draws the selected stroke (double border).");
                     if (Bar(item).Visibility != Visibility.Visible) throw new InvalidOperationException($"{what}: bar hidden under {item.FocusState} focus.");
                     if (item.FocusVisualMargin.Left != -4) throw new InvalidOperationException($"{what}: ring margin {item.FocusVisualMargin.Left}, expected -4.");
                     away.Focus(FocusState.Programmatic);
-                    await Task.Delay(150);
+                    await UntilAsync(() => ((Border)item.Content).BorderThickness.Left == 2, 150);
                     if (((Border)item.Content).BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: stroke did not return after focus left.");
                 }
                 else Console.WriteLine($"selection ({what}): programmatic focus reported {item.FocusState}; ring check skipped");
                 item.Focus(FocusState.Pointer);
-                await Task.Delay(150);
+                await UntilAsync(() => ((Border)item.Content).BorderThickness.Left == 2, 150);
                 if (((Border)item.Content).BorderThickness.Left != 2) throw new InvalidOperationException($"{what}: pointer focus lost the selected stroke.");
                 item.Inner!.Focus(FocusState.Programmatic);
                 await Task.Delay(150);
                 Session.SelectTask(null);
-                await Task.Delay(400);
+                await UntilAsync(() => Bar(Find(task.Id)).Visibility == Visibility.Collapsed, 400);
                 if (Bar(Find(task.Id)).Visibility != Visibility.Collapsed) throw new InvalidOperationException($"{what}: bar still visible after deselect.");
                 if (Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(i => !i.IsCard) is { } header
                     && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(header).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem) is not null)
@@ -1488,7 +1519,7 @@ public sealed partial class MainWindow
             BoardFocusItem FindCard() => Descendants(RootFrame).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard && item.IsLoaded)
                 ?? throw new InvalidOperationException("No board card to check.");
             Session.SelectTask((TaskSummary)((Border)FindCard().Content).Tag);
-            await Task.Delay(500);
+            await UntilAsync(() => FindCard().IsSelectedItem, 500);
             var card = FindCard();
             var lane = Descendants(RootFrame).OfType<BoardFocusItem>().First(item => !item.IsCard);
             cases.Add(("board card", card, true, [cardSurface]));
@@ -1497,22 +1528,21 @@ public sealed partial class MainWindow
             // One ring: a keyboard-focused selected card drops its selected stroke; pointer focus keeps it.
             var cardBorder = (Border)card.Content;
             card.Focus(FocusState.Pointer);
-            await Task.Delay(150);
+            await UntilAsync(() => cardBorder.BorderThickness.Left == 2, 150);
             var selectedStroke = cardBorder.BorderBrush;
             var selectedThickness = cardBorder.BorderThickness.Left;
             if (selectedThickness != 2) throw new InvalidOperationException($"Selected card stroke is {selectedThickness}px, expected 2.");
             card.Focus(FocusState.Pointer);
-            await Task.Delay(150);
+            await UntilAsync(() => cardBorder.BorderThickness.Left == 2, 150);
             if (cardBorder.BorderThickness.Left != 2) throw new InvalidOperationException("Pointer-focused selected card lost its selected stroke.");
             card.Inner!.Focus(FocusState.Programmatic); // focus must move off the card for a keyboard focus change to register
             await Task.Delay(150);
-            page.FocusTaskForReturn(((TaskSummary)cardBorder.Tag).Id); // the page's own keyboard-focus path, as the board keyboard tests use
-            await Task.Delay(150);
+            await FocusOnAsync(page, ((TaskSummary)cardBorder.Tag).Id, 150, () => cardBorder.BorderThickness.Left == 1);
             if (page.KeyboardFocusedTask?.Id != ((TaskSummary)cardBorder.Tag).Id) throw new InvalidOperationException($"Card did not take keyboard focus (focus={card.FocusState}).");
             if (cardBorder.BorderThickness.Left != 1 || ReferenceEquals(cardBorder.BorderBrush, selectedStroke))
                 throw new InvalidOperationException($"Keyboard-focused selected card still draws its selected stroke ({cardBorder.BorderThickness.Left}px): two rings.");
             var moved = card.Inner is { } inner && inner.Focus(FocusState.Keyboard);
-            await Task.Delay(150);
+            await UntilAsync(() => cardBorder.BorderThickness.Left == 2, 150);
             if (cardBorder.BorderThickness.Left != 2) throw new InvalidOperationException($"Selected stroke did not return after focus left the card. cardFocus={card.FocusState} kbd={card.KeyboardFocused} moved={moved} inner={card.Inner?.FocusState}");
             Session.SelectTask(null);
             await Task.Delay(200);
@@ -1523,19 +1553,17 @@ public sealed partial class MainWindow
                 cases.Add(("sidebar nav button", navButton, false, sidebarStops.ToArray()));
 
             // The real command palette: its result rows (items) and the dialog's own Run button (control).
-            var opened = new TaskCompletionSource();
-            palette.Opened += (_, _) => opened.TrySetResult();
-            paletteShowing = ShellDialogs.ShowAsync(palette);
-            if (await Task.WhenAny(opened.Task, Task.Delay(5000)) != opened.Task) throw new InvalidOperationException("Palette did not open.");
-            await Task.Delay(700);
-            var popupTrees = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Select(popup => popup.Child).Where(child => child is not null).SelectMany(child => Descendants(child).Prepend(child)).ToList();
+            paletteShowing = await OpenDialogAsync(palette, "Palette");
+            List<DependencyObject> PopupTrees() => VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Select(popup => popup.Child).Where(child => child is not null).SelectMany(child => Descendants(child).Prepend(child)).ToList();
+            await UntilAsync(() => PopupTrees().OfType<ListViewItem>().Any(item => item.ActualHeight > 0));
+            var popupTrees = PopupTrees();
             var paletteRow = popupTrees.OfType<ListViewItem>().FirstOrDefault(item => item.ActualHeight > 0) ?? throw new InvalidOperationException("No palette row to check.");
             var runButton = popupTrees.OfType<Button>().FirstOrDefault(button => button.Name == "PrimaryButton") ?? throw new InvalidOperationException("No dialog button to check.");
             cases.Add(("palette row", paletteRow, true, [shell]));
             cases.Add(("dialog button", runButton, false, [shell]));
 
             Session.SetBoardListView(true);
-            await Task.Delay(500);
+            await UntilAsync(() => Descendants(RootFrame).OfType<StackPanel>().Any(h => h.Name == "ListHost" && Descendants(h).OfType<BoardFocusItem>().Any(i => i.IsCard)), 500);
             if (Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost") is { } listHost
                 && Descendants(listHost).OfType<BoardFocusItem>().FirstOrDefault(item => item.IsCard) is { } row)
                 cases.Add(("list row", row, true, [cardSurface]));
@@ -1724,7 +1752,7 @@ public sealed partial class MainWindow
             await CreateAsync(lane0, "B");
             await CreateAsync(lane1, "C");
             Session.SetBoard(board);
-            await Task.Delay(600);
+            await UntilAsync(() => created.All(id => Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => i.IsCard && i.IsLoaded && i.TaskId == id)), 600);
 
             var lanesHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
             List<BoardFocusItem> Items() => Descendants(lanesHost).OfType<BoardFocusItem>().ToList();
@@ -1763,7 +1791,7 @@ public sealed partial class MainWindow
 
             // Start on the first card, then Esc to its lane header.
             page.FocusTaskForReturn(aId);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Card(aId)), 60);
             Expect(() => Card(aId), "focus first card");
             ExpectTabStops(2, "card focused");
             await KeyAsync(VirtualKey.Escape);
@@ -1795,7 +1823,7 @@ public sealed partial class MainWindow
 
             // Tab order: the card's own Task actions button follows it, and leaves the board's cards afterwards.
             page.FocusTaskForReturn(aId);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Card(aId)), 60);
             var options = new FindNextElementOptions { SearchRoot = RootGrid.XamlRoot.Content };
             if (!ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), Card(aId).Inner))
                 throw new InvalidOperationException("Tab from a card did not reach its Task actions button.");
@@ -1809,16 +1837,16 @@ public sealed partial class MainWindow
 
             // Rebuilds keep keyboard focus on the same task: a store change, then a direct re-render.
             page.FocusTaskForReturn(bId);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Card(bId)), 60);
             var keepId = bId;
             await CreateAsync(lane1, "D");
             Session.SetBoard(board);
-            await Task.Delay(500);
+            await UntilAsync(() => { Expect(() => Card(keepId), ""); ExpectTabStops(2, ""); return Card(keepId).FocusState == FocusState.Keyboard; }, 500);
             Expect(() => Card(keepId), "after a board update");
             if (Card(keepId).FocusState != FocusState.Keyboard) throw new InvalidOperationException("Focus lost its Keyboard state after a board update.");
             ExpectTabStops(2, "after a board update");
             page.RerenderForTest();
-            await Task.Delay(300);
+            await UntilAsync(() => { Expect(() => Card(keepId), ""); ExpectTabStops(2, ""); return Card(keepId).FocusState == FocusState.Keyboard; }, 300);
             Expect(() => Card(keepId), "after a direct re-render");
             ExpectTabStops(2, "after a direct re-render");
 
@@ -1826,10 +1854,10 @@ public sealed partial class MainWindow
             Session.SelectTask(null);
             await Task.Delay(100);
             page.FocusTaskForReturn(aId);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Card(aId)), 60);
             await KeyAsync(VirtualKey.Enter);
             TextBox? title = null;
-            for (var attempt = 0; attempt < 40; attempt++)
+            for (var attempt = 0; attempt < 200; attempt++)
             {
                 await Task.Delay(100);
                 title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
@@ -1841,7 +1869,7 @@ public sealed partial class MainWindow
             Expect(() => title, "Enter on a card");
             if (Session.SelectedTask?.Id != aId) throw new InvalidOperationException("Enter did not select the card's task.");
             Session.SelectTask(null);
-            await Task.Delay(300);
+            await UntilAsync(() => ReferenceEquals(Focused(), Card(aId)), 300);
             Expect(() => Card(aId), "closing the panel");
 
             // Screen-reader Invoke opens the card too.
@@ -1849,7 +1877,7 @@ public sealed partial class MainWindow
             var invoke = peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("Card has no Invoke provider.");
             invoke.Invoke();
-            for (var attempt = 0; attempt < 30 && Session.SelectedTask?.Id != aId; attempt++) await Task.Delay(100);
+            for (var attempt = 0; attempt < 200 && Session.SelectedTask?.Id != aId; attempt++) await Task.Delay(100);
             if (Session.SelectedTask?.Id != aId) throw new InvalidOperationException("Invoking the card did not select its task.");
 
             // Commands act on the keyboard-focused card, not on a different selected task.
@@ -1858,19 +1886,18 @@ public sealed partial class MainWindow
             var ids = new Dictionary<string, string>();
             foreach (var name in new[] { "CA", "CB", "CC", "CD", "CE", "CF" }) ids[name] = await CreateAsync(lane0, name);
             Session.SetBoard(board);
-            await Task.Delay(600);
+            await UntilAsync(() => ids.Values.All(id => Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => i.IsCard && i.IsLoaded && i.TaskId == id)), 600);
             async Task<TaskSummary?> StoredAsync(string name) =>
                 (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.FirstOrDefault(t => t.Id == ids[name]);
             async Task SelectAsync(string name)
             {
                 ResetInspectorDirty();
                 page.SelectTask((await StoredAsync(name))!);
-                await Task.Delay(350);
+                await UntilAsync(() => Session.SelectedTask?.Id == ids[name] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
             }
             async Task FocusAsync(string name)
             {
-                page.FocusTaskForReturn(ids[name]);
-                await Task.Delay(100);
+                await FocusOnAsync(page, ids[name], 100);
                 if (page.KeyboardFocusedTask?.Id != ids[name]) throw new InvalidOperationException($"{name} did not get keyboard focus.");
             }
 
@@ -1891,7 +1918,7 @@ public sealed partial class MainWindow
 
             await FocusAsync("CD");
             await RenameKeyAsync();
-            for (var attempt = 0; attempt < 40; attempt++)
+            for (var attempt = 0; attempt < 200; attempt++)
             {
                 await Task.Delay(100);
                 title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } p2
@@ -1904,10 +1931,10 @@ public sealed partial class MainWindow
 
             // Dirty selected task (CD), focused other card (CE): Delete saves the edit and removes only CE.
             var cdTitle = (await StoredAsync("CD"))!.Title;
-            for (var attempt = 0; attempt < 40 && title!.Text != cdTitle; attempt++) await Task.Delay(50);
-            await Task.Delay(300);
+            await UntilAsync(() => title!.Text == cdTitle);
+            await UntilAsync(() => TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 300);
             title!.Text = $"Edited {cdTitle}";
-            for (var attempt = 0; attempt < 20 && !Session.InspectorHasUnsavedChanges; attempt++) await Task.Delay(25);
+            for (var attempt = 0; attempt < 60 && !Session.InspectorHasUnsavedChanges; attempt++) await Task.Delay(25);
             if (!Session.InspectorHasUnsavedChanges) throw new InvalidOperationException("Editing the title did not make the task panel dirty.");
             await FocusAsync("CE");
             await DeleteKeyAsync();
@@ -1919,7 +1946,7 @@ public sealed partial class MainWindow
             await SelectAsync("CA");
             await FocusAsync("CF");
             NudgeSelectedTaskLaneFromKeyboard(1);
-            for (var attempt = 0; attempt < 30 && (await StoredAsync("CF"))?.LaneId == lane0; attempt++) await Task.Delay(100);
+            for (var attempt = 0; attempt < 200 && (await StoredAsync("CF"))?.LaneId == lane0; attempt++) await Task.Delay(100);
             if ((await StoredAsync("CF"))?.LaneId == lane0 || (await StoredAsync("CA"))?.LaneId != lane0)
                 throw new InvalidOperationException("Lane nudge did not move only the focused card.");
             return "Board keyboard: roving focus, edges, Esc, tab stops, rebuild focus, Enter-to-open and return, Invoke, and Delete/Ctrl+Enter/F2/lane nudge on the focused card verified.";
@@ -1970,7 +1997,7 @@ public sealed partial class MainWindow
                 for (var k = 0; k <= i; k++) seeded.Add((laneIds[i], await CreateAsync(laneIds[i], $"{i}{k}")));
             Session.SetBoard(board);
             Session.SetBoardListView(true);
-            await Task.Delay(700);
+            await UntilAsync(() => seeded.All(s => Descendants(RootFrame).OfType<StackPanel>().Where(h => h.Name == "ListHost").SelectMany(Descendants).OfType<BoardFocusItem>().Any(i => i.TaskId == s.Id)), 700);
             if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
 
             var listHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "ListHost");
@@ -2034,7 +2061,7 @@ public sealed partial class MainWindow
             // One roving stop plus its "..." button, on a row and on a header (no inner).
             var a = firstRows[0].TaskId!;
             page.FocusTaskForReturn(a);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Row(a)), 60);
             Expect(() => Row(a), "focus first row");
             ExpectTabStops(2, "row focused");
             await KeyAsync(VirtualKey.Escape);
@@ -2071,7 +2098,7 @@ public sealed partial class MainWindow
 
             // Tab reaches the row's "..." button; Esc returns to the row.
             page.FocusTaskForReturn(a);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Row(a)), 60);
             var options = new FindNextElementOptions { SearchRoot = RootGrid.XamlRoot.Content };
             if (!ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), Row(a).Inner))
                 throw new InvalidOperationException("Tab from a list row did not reach its Task actions button.");
@@ -2083,19 +2110,19 @@ public sealed partial class MainWindow
             // Rebuild keeps focus on the same task.
             var keep = secondRows[0].TaskId!;
             page.FocusTaskForReturn(keep);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Row(keep)), 60);
             page.RerenderForTest();
-            await Task.Delay(300);
+            await UntilAsync(() => { Expect(() => Row(keep), ""); ExpectTabStops(2, ""); return Row(keep).FocusState == FocusState.Keyboard; }, 300);
             Expect(() => Row(keep), "after a direct re-render");
             ExpectTabStops(2, "after a direct re-render");
             if (Row(keep).FocusState != FocusState.Keyboard) throw new InvalidOperationException("Focus lost its Keyboard state after a re-render.");
 
             // Enter opens the task; closing returns focus to the row.
             page.FocusTaskForReturn(a);
-            await Task.Delay(60);
+            await UntilAsync(() => ReferenceEquals(Focused(), Row(a)), 60);
             await KeyAsync(VirtualKey.Enter);
             TextBox? title = null;
-            for (var attempt = 0; attempt < 40; attempt++)
+            for (var attempt = 0; attempt < 200; attempt++)
             {
                 await Task.Delay(100);
                 title = TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
@@ -2107,14 +2134,14 @@ public sealed partial class MainWindow
             Expect(() => title, "Enter on a list row");
             if (Session.SelectedTask?.Id != a) throw new InvalidOperationException("Enter did not select the row's task.");
             Session.SelectTask(null);
-            await Task.Delay(300);
+            await UntilAsync(() => ReferenceEquals(Focused(), Row(a)), 300);
             Expect(() => Row(a), "closing the panel");
 
             var invoke = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(Row(a))
                 .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
                 ?? throw new InvalidOperationException("List row has no Invoke provider.");
             invoke.Invoke();
-            for (var attempt = 0; attempt < 30 && Session.SelectedTask?.Id != a; attempt++) await Task.Delay(100);
+            for (var attempt = 0; attempt < 200 && Session.SelectedTask?.Id != a; attempt++) await Task.Delay(100);
             if (Session.SelectedTask?.Id != a) throw new InvalidOperationException("Invoking the row did not select its task.");
 
             // Delete acts on the focused row, not the selected task.
@@ -2123,14 +2150,13 @@ public sealed partial class MainWindow
             var keepSel = await CreateAsync(first, "KeepSel");
             var victim = await CreateAsync(first, "Victim");
             Session.SetBoard(board);
-            await Task.Delay(600);
+            await UntilAsync(() => Items().Any(i => i.TaskId == keepSel) && Items().Any(i => i.TaskId == victim), 600);
             async Task<bool> ExistsAsync(string id) =>
                 (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.Any(t => t.Id == id);
             ResetInspectorDirty();
             page.SelectTask(board.Tasks.First(t => t.Id == keepSel));
-            await Task.Delay(350);
-            page.FocusTaskForReturn(victim);
-            await Task.Delay(100);
+            await UntilAsync(() => Session.SelectedTask?.Id == keepSel && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
+            await FocusOnAsync(page, victim, 100);
             if (page.KeyboardFocusedTask?.Id != victim) throw new InvalidOperationException("Victim row did not get keyboard focus.");
             await DeleteKeyAsync();
             if (await ExistsAsync(victim) || !await ExistsAsync(keepSel))
@@ -2177,13 +2203,13 @@ public sealed partial class MainWindow
             string Describe(object? f) => $"{f?.GetType().Name} '{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(f as DependencyObject)}'";
             async Task ExpectCardAsync(string id, string what)
             {
-                for (var i = 0; i < 20 && !ReferenceEquals(Focused(), Card(id)); i++) await Task.Delay(50);
+                await UntilAsync(() => ReferenceEquals(Focused(), Card(id)));
                 if (!ReferenceEquals(Focused(), Card(id))) throw new InvalidOperationException($"{what}: focus is on {Describe(Focused())}.");
             }
             async Task<TextBox> PanelTitleAsync(string id)
             {
                 page.SelectTask((await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.First(t => t.Id == id));
-                for (var i = 0; i < 40; i++)
+                for (var i = 0; i < 200; i++)
                 {
                     await Task.Delay(100);
                     if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
@@ -2200,7 +2226,7 @@ public sealed partial class MainWindow
             var addedId = board.Tasks.First(t => t.Title == addTitle).Id;
             created.Add(addedId);
             Session.SelectTask(null);
-            await Task.Delay(300);
+            await UntilAsync(() => Focused() is BoardFocusItem f0 && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(f0).GetName().Contains(addTitle), 300);
             var addName = Focused() is BoardFocusItem fa
                 ? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(fa).GetName() : "";
             if (Focused() is MenuBarItem || !addName.Contains(addTitle))
@@ -2213,7 +2239,7 @@ public sealed partial class MainWindow
                 created.Add(board.Tasks.Single(t => t.Title == title).Id);
             }
             Session.SetBoard(board);
-            await Task.Delay(500);
+            await UntilAsync(() => created.TakeLast(3).All(id => Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => i.IsCard && i.IsLoaded && i.TaskId == id)), 500);
 
             // (b) Leave armed from the panel (focus in a text box), task removed: focus goes to its successor.
             // Only touch this check's own tasks: pick two adjacent created cards.
@@ -2243,10 +2269,12 @@ public sealed partial class MainWindow
             async Task<string> DialogRoundTripAsync(bool rerender, bool raw)
             {
                 page.FocusTaskForReturn(keeper);
-                await Task.Delay(100);
+                await UntilAsync(() => ReferenceEquals(Focused(), Card(keeper)), 100);
                 var dialog = new ContentDialog { Title = "Focus check", Content = "Focus check", CloseButtonText = "Close", XamlRoot = RootGrid.XamlRoot };
+                var opened = false;
+                dialog.Opened += (_, _) => opened = true;
                 var shown = raw ? dialog.ShowAsync().AsTask() : ShellDialogs.ShowAsync(dialog);
-                await Task.Delay(400);
+                await UntilAsync(() => opened, 400);
                 if (rerender) page.RerenderForTest();
                 await Task.Delay(100);
                 dialog.Hide();
@@ -2312,7 +2340,7 @@ public sealed partial class MainWindow
             }
 
             Session.SetBoard(board);
-            await Task.Delay(500);
+            await UntilAsync(() => Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => !i.IsCard && i.LaneId == L1) && Descendants(RootFrame).OfType<BoardFocusItem>().Any(i => !i.IsCard && i.LaneId == L2), 500);
             var lanesHost = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
             List<BoardFocusItem> Items() => Descendants(lanesHost).OfType<BoardFocusItem>().ToList();
             List<string> CardIds(string laneId) => Items().Where(i => i.IsCard && i.LaneId == laneId).Select(i => i.TaskId!).ToList();
@@ -2335,7 +2363,7 @@ public sealed partial class MainWindow
             async Task ExpectAsync(Func<BoardFocusItem, bool> match, string target, string what, bool innerOk = false)
             {
                 BoardFocusItem? Current() => Focused() as BoardFocusItem ?? (innerOk ? Items().FirstOrDefault(i => ReferenceEquals(i.Inner, Focused())) : null);
-                for (var i = 0; i < 40 && !(Current() is { } f0 && match(f0)); i++) await Task.Delay(50);
+                await UntilAsync(() => Current() is { } f0 && match(f0));
                 ExpectNotLost(what);
                 if (!(Current() is { } f && match(f)))
                     throw new InvalidOperationException($"{what}: expected {target}, focus is on {Describe(Focused())} (id {(Focused() as BoardFocusItem)?.TaskId}); board cards [{string.Join(", ", Items().Where(i => i.IsCard).Select(i => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(i)))}] expected [{Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Card(target.Replace("card ", "")))}].");
@@ -2359,7 +2387,7 @@ public sealed partial class MainWindow
                 }
 
                 Session.SetBoard(board);
-                await Task.Delay(400);
+                await UntilAsync(() => CardIds(laneId).Count == count, 400);
                 var ids = CardIds(laneId);
                 if (ids.Count != count) throw new InvalidOperationException($"Seeded {count} cards, board shows {ids.Count}.");
                 return ids;
@@ -2367,8 +2395,7 @@ public sealed partial class MainWindow
 
             async Task FocusAsync(string id)
             {
-                page.FocusTaskForReturn(id);
-                await Task.Delay(80);
+                await FocusOnAsync(page, id, 80);
                 if (page.KeyboardFocusedTask?.Id != id) throw new InvalidOperationException($"{id} did not get keyboard focus.");
             }
 
@@ -2389,7 +2416,7 @@ public sealed partial class MainWindow
                 }
 
                 Invoke(button);
-                await Task.Delay(300);
+                await UntilAsync(() => button.Flyout.IsOpen, 300);
                 return (MenuFlyout)button.Flyout;
             }
 
@@ -2397,7 +2424,7 @@ public sealed partial class MainWindow
             {
                 ResetInspectorDirty();
                 page.SelectTask(await StoredAsync(id));
-                for (var i = 0; i < 40; i++)
+                for (var i = 0; i < 200; i++)
                 {
                     await Task.Delay(100);
                     if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
@@ -2440,11 +2467,11 @@ public sealed partial class MainWindow
 
             // 4. Palette archive and delete act on the selected task; focus stays on the board's successor.
             ids = await SeedAsync(L1, 3);
-            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[0])); await Task.Delay(350);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[0])); await UntilAsync(() => Session.SelectedTask?.Id == ids[0] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
             await FocusAsync(ids[0]);
             await TryRunShellPaletteCommandAsync("task-archive");
             await ExpectCardAsync(ids[1], "Palette archive");
-            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await Task.Delay(350);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await UntilAsync(() => Session.SelectedTask?.Id == ids[1] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
             await FocusAsync(ids[1]);
             await TryRunShellPaletteCommandAsync("task-delete");
             await ExpectCardAsync(ids[2], "Palette delete");
@@ -2454,7 +2481,9 @@ public sealed partial class MainWindow
             AppPreferences.ConfirmDeletes = true;
             var order = CardIds(L1);
             var before = string.Join(", ", order.Select(x => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Card(x))));
-            Choose(await OpenCardMenuAsync(order[1]), "Delete task…");
+            var slowMenu = await OpenCardMenuAsync(order[1]);
+            await Task.Delay(2500); // a slow reader: where focus came from must outlast the open menu
+            Choose(slowMenu, "Delete task…");
             await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete");
             try { await ExpectCardAsync(order[2], "Card menu delete"); } catch (InvalidOperationException e) { throw new InvalidOperationException($"before [{before}] {e.Message}"); }
             AppPreferences.ConfirmDeletes = false;
@@ -2466,10 +2495,10 @@ public sealed partial class MainWindow
             await ExpectCardAsync(order[^2], "Card menu mark done on the last card");
             var picked = order[^2];
             Choose(await OpenCardMenuAsync(picked), "high", "Priority");
-            for (var i = 0; i < 40 && (await StoredAsync(picked)).Priority != "high"; i++) await Task.Delay(100);
+            for (var i = 0; i < 200 && (await StoredAsync(picked)).Priority != "high"; i++) await Task.Delay(100);
             await ExpectCardAsync(picked, "Card menu priority picker", innerOk: true);
             Choose(await OpenCardMenuAsync(picked), board.Lanes.First(l => l.Id == L2).Name, "Status");
-            for (var i = 0; i < 40 && (await StoredAsync(picked)).LaneId != L2; i++) await Task.Delay(100);
+            for (var i = 0; i < 200 && (await StoredAsync(picked)).LaneId != L2; i++) await Task.Delay(100);
             await ExpectCardAsync(picked, "Card menu status picker", L2, innerOk: true);
 
             // 6. Delete from the task panel: panel closes, successor card takes focus.
@@ -2479,7 +2508,7 @@ public sealed partial class MainWindow
             {
                 await FocusAsync(id);
                 if (!page.HandleBoardKey(VirtualKey.Enter, false, false, false)) throw new InvalidOperationException("Enter was not handled.");
-                for (var i = 0; i < 40 && !(Session.SelectedTask?.Id == id && Focused() is TextBox { Name: "InspectorTitleBox" }); i++) await Task.Delay(100);
+                await UntilAsync(() => Session.SelectedTask?.Id == id && Focused() is TextBox { Name: "InspectorTitleBox" });
                 if (Focused() is not TextBox { Name: "InspectorTitleBox" }) throw new InvalidOperationException("Enter did not put focus in the panel title.");
             }
 
@@ -2518,12 +2547,12 @@ public sealed partial class MainWindow
             await ExpectCardAsync(dialogId, "Add from the New task dialog");
 
             Invoke(Descendants(lanesHost).OfType<Button>().First(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Add lane"));
-            await Task.Delay(150);
+            await UntilAsync(() => Descendants(lanesHost).OfType<TextBox>().Any(b => b.PlaceholderText == "Name"), 150);
             var laneName = $"AF added {suffix}";
             Descendants(lanesHost).OfType<TextBox>().First(b => b.PlaceholderText == "Name").Text = laneName;
             Invoke(Descendants(lanesHost).OfType<Button>().First(b => b.Content as string == "Add lane"));
             string? addedLane = null;
-            for (var i = 0; i < 40 && addedLane is null; i++)
+            for (var i = 0; i < 200 && addedLane is null; i++)
             {
                 await Task.Delay(100);
                 addedLane = Items().FirstOrDefault(f => !f.IsCard && f.LaneId is not null
@@ -2539,30 +2568,30 @@ public sealed partial class MainWindow
             {
                 var header = Header(laneId);
                 await FocusAsync(CardIds(laneId)[0]);
-                var handled = page.HandleBoardKey(VirtualKey.Escape, false, false, false); await Task.Delay(80); header = Header(laneId);
+                var handled = page.HandleBoardKey(VirtualKey.Escape, false, false, false); await UntilAsync(() => ReferenceEquals(Focused(), Header(laneId)), 80); header = Header(laneId);
                 if (!ReferenceEquals(Focused(), header)) throw new InvalidOperationException($"Esc did not focus the lane header (handled={handled}): {Describe(Focused())}.");
                 await Task.Delay(80);
                 var menu = (MenuFlyout)header.ContextFlyout;
                 menu.ShowAt(header);
-                await Task.Delay(300);
+                await UntilAsync(() => menu.IsOpen, 300);
                 var items = sub is null ? menu.Items : menu.Items.OfType<MenuFlyoutSubItem>().First(s => s.Text == sub).Items;
                 Invoke(items.OfType<MenuFlyoutItem>().First(i => i.Text == text));
             }
 
             await LaneMenuAsync(L1, "Move right");
-            for (var i = 0; i < 40 && Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L1) < Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L2); i++)
+            for (var i = 0; i < 200 && Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L1) < Items().Where(f => !f.IsCard).ToList().FindIndex(f => f.LaneId == L2); i++)
                 await Task.Delay(100);
             await ExpectHeaderAsync(L1, "Lane Move right");
             await LaneMenuAsync(L1, "Rename…");
             var rename = await WaitDialogAsync<ContentDialog>();
             Descendants(rename).OfType<TextBox>().First().Text = $"AF renamed {suffix}";
             await PressDialogAsync("Save");
-            for (var i = 0; i < 40 && !Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Header(L1)).StartsWith($"AF renamed"); i++) await Task.Delay(100);
+            await UntilAsync(() => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(Header(L1)).StartsWith($"AF renamed"));
             await ExpectHeaderAsync(L1, "Lane Rename");
 
             // 10. A dialog that closes after the board rebuilt returns focus to the card.
             ids = await SeedAsync(L1, 2);
-            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await Task.Delay(500); ResetInspectorDirty();
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await UntilAsync(() => Session.SelectedTask?.Id == ids[1] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 500); ResetInspectorDirty();
             await FocusAsync(ids[1]);
             var editing = ShowTaskEditorAsync();
             var editor = await WaitDialogAsync<ContentDialog>($"selected={Session.SelectedTask?.Id} done={editing.IsCompleted} dirty={Session.InspectorHasUnsavedChanges}");
@@ -2605,7 +2634,7 @@ public sealed partial class MainWindow
             var archivedDialog = await WaitDialogAsync<ArchivedTasksDialog>();
             var archivedList = Descendants(archivedDialog).OfType<ListView>().First();
             var row = -1;
-            for (var i = 0; i < 40 && row < 0; i++)
+            for (var i = 0; i < 200 && row < 0; i++)
             {
                 await Task.Delay(100);
                 row = archivedList.Items.Select(item => item.ToString() ?? "").ToList().FindIndex(text => text.Contains(archivedTitle));
@@ -2619,7 +2648,7 @@ public sealed partial class MainWindow
 
             // 14. Counts as: the lane header keeps focus (reached with Esc from a card).
             await LaneMenuAsync(L1, "To do", "Counts as");
-            for (var i = 0; i < 40 && (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Lanes.First(l => l.Id == L1).Status != "todo"; i++) await Task.Delay(100);
+            for (var i = 0; i < 200 && (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Lanes.First(l => l.Id == L1).Status != "todo"; i++) await Task.Delay(100);
             await Task.Delay(400);
             await ExpectHeaderAsync(L1, "Lane Counts as");
 
@@ -2630,7 +2659,7 @@ public sealed partial class MainWindow
             var neighbour = headerOrder[Math.Min(at, headerOrder.Count - 1)];
             var deletingLane = LaneMenuAsync(L2, "Delete lane…");
             await WaitDialogAsync<ContentDialog>(); await PressDialogAsync("Delete"); await deletingLane;
-            for (var i = 0; i < 40 && Items().Any(f => !f.IsCard && f.LaneId == L2); i++) await Task.Delay(100);
+            await UntilAsync(() => !Items().Any(f => !f.IsCard && f.LaneId == L2));
             await ExpectHeaderAsync(neighbour, "Delete lane");
             return $"Board focus after commands: delete (key, confirmed, panel, palette, card menu), mark done, archive, pickers, lane nudge, add (composer, dialog, lane), lane header menu, archived restore, lane delete, counts as, dialog return, no stealing, and expired requests verified ({clock.Elapsed.TotalSeconds:0} s).";
         }
@@ -2713,7 +2742,7 @@ public sealed partial class MainWindow
             async Task ExpectAsync(Func<BoardFocusItem, bool> match, string target, string what, bool innerOk = false)
             {
                 BoardFocusItem? Current() => Focused() as BoardFocusItem ?? (innerOk ? Items().FirstOrDefault(i => ReferenceEquals(i.Inner, Focused())) : null);
-                for (var i = 0; i < 40 && !(Current() is { } f0 && match(f0)); i++) await Task.Delay(50);
+                await UntilAsync(() => Current() is { } f0 && match(f0));
                 ExpectNotLost(what);
                 if (!(Current() is { } f && match(f)))
                     throw new InvalidOperationException($"{what}: expected {target}, focus is on {Describe(Focused())}; items [{string.Join(", ", Items().Select(Name))}].");
@@ -2746,7 +2775,7 @@ public sealed partial class MainWindow
                 }
 
                 Session.SetBoard(board);
-                await Task.Delay(400);
+                await UntilAsync(() => RowIds(laneId).Count == count, 400);
                 var ids = RowIds(laneId);
                 if (ids.Count != count) throw new InvalidOperationException($"Seeded {count} rows, the list shows {ids.Count}.");
                 return ids;
@@ -2754,8 +2783,7 @@ public sealed partial class MainWindow
 
             async Task FocusAsync(string id)
             {
-                page.FocusTaskForReturn(id);
-                await Task.Delay(80);
+                await FocusOnAsync(page, id, 80);
                 if (page.KeyboardFocusedTask?.Id != id) throw new InvalidOperationException($"{id} did not get keyboard focus.");
             }
 
@@ -2774,7 +2802,7 @@ public sealed partial class MainWindow
                 }
 
                 Invoke(button);
-                await Task.Delay(300);
+                await UntilAsync(() => button.Flyout.IsOpen, 300);
                 return (MenuFlyout)button.Flyout;
             }
 
@@ -2782,7 +2810,7 @@ public sealed partial class MainWindow
             {
                 ResetInspectorDirty();
                 page.SelectTask(await StoredAsync(id));
-                for (var i = 0; i < 40; i++)
+                for (var i = 0; i < 200; i++)
                 {
                     await Task.Delay(100);
                     if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } panel
@@ -2822,11 +2850,11 @@ public sealed partial class MainWindow
             ids = await SeedAsync(L1, 4);
             await FocusAsync(ids[0]); await MarkDoneKeyAsync();
             await ExpectRowAsync(ids[1], "Mark done", L1);
-            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await Task.Delay(350);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[1])); await UntilAsync(() => Session.SelectedTask?.Id == ids[1] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
             await FocusAsync(ids[1]);
             await TryRunShellPaletteCommandAsync("task-archive");
             await ExpectRowAsync(ids[2], "Palette archive");
-            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[2])); await Task.Delay(350);
+            ResetInspectorDirty(); page.SelectTask(await StoredAsync(ids[2])); await UntilAsync(() => Session.SelectedTask?.Id == ids[2] && TaskPanelFrame.Content is TaskPanelPage { IsReady: true }, 350);
             await FocusAsync(ids[2]);
             await TryRunShellPaletteCommandAsync("task-delete");
             await ExpectRowAsync(ids[3], "Palette delete");
@@ -2843,10 +2871,10 @@ public sealed partial class MainWindow
             Choose(await OpenRowMenuAsync(ids[4]), "Mark done");
             await ExpectRowAsync(ids[3], "Row menu mark done on the last row", L1);
             Choose(await OpenRowMenuAsync(ids[3]), "high", "Priority");
-            for (var i = 0; i < 40 && (await StoredAsync(ids[3])).Priority != "high"; i++) await Task.Delay(100);
+            for (var i = 0; i < 200 && (await StoredAsync(ids[3])).Priority != "high"; i++) await Task.Delay(100);
             await ExpectRowAsync(ids[3], "Row menu priority picker", innerOk: true);
             Choose(await OpenRowMenuAsync(ids[3]), board.Lanes.First(l => l.Id == L2).Name, "Status");
-            for (var i = 0; i < 40 && (await StoredAsync(ids[3])).LaneId != L2; i++) await Task.Delay(100);
+            for (var i = 0; i < 200 && (await StoredAsync(ids[3])).LaneId != L2; i++) await Task.Delay(100);
             await ExpectRowAsync(ids[3], "Row menu status picker", L2, innerOk: true);
 
             // 5. Delete from the task panel, then Ctrl+] follows the task into its new group.
@@ -2854,7 +2882,7 @@ public sealed partial class MainWindow
             ids = await SeedAsync(L1, 3);
             await FocusAsync(ids[1]);
             if (!page.HandleBoardKey(VirtualKey.Enter, false, false, false)) throw new InvalidOperationException("Enter was not handled.");
-            for (var i = 0; i < 40 && !(Session.SelectedTask?.Id == ids[1] && Focused() is TextBox { Name: "InspectorTitleBox" }); i++) await Task.Delay(100);
+            await UntilAsync(() => Session.SelectedTask?.Id == ids[1] && Focused() is TextBox { Name: "InspectorTitleBox" });
             if (Focused() is not TextBox { Name: "InspectorTitleBox" }) throw new InvalidOperationException("Enter did not put focus in the panel title.");
             await DeleteSelectedTaskAsync();
             await ExpectRowAsync(ids[2], "Delete from the task panel");
@@ -2886,7 +2914,7 @@ public sealed partial class MainWindow
             Session.SetBoardListView(false);
             await ExpectRowAsync(ids[1], "List to Kanban again");
             page.HandleBoardKey(VirtualKey.Down, false, false, false);
-            await Task.Delay(80);
+            await UntilAsync(() => Name(Focused()) == "Add work item", 80);
             if (Name(Focused()) != "Add work item") throw new InvalidOperationException($"Down from the last card did not reach the Add row: {Describe(Focused())}.");
             Session.SetBoardListView(true);
             await ExpectHeaderAsync(L1, "Kanban Add row to list");
@@ -2902,10 +2930,10 @@ public sealed partial class MainWindow
             }
 
             await TryRunShellPaletteCommandAsync("layout-kanban");
-            await Task.Delay(400);
+            await UntilAsync(() => { ExpectStay(""); return true; }, 400);
             ExpectStay("Palette Kanban");
             await TryRunShellPaletteCommandAsync("layout-list");
-            await Task.Delay(400);
+            await UntilAsync(() => { ExpectStay(""); return true; }, 400);
             ExpectStay("Palette list");
             return $"Board list focus after commands: delete (key, confirmed, panel, palette, row menu; next/previous row, next and last group header), mark done, archive, pickers, lane nudge, New task dialog, layout switches (focus kept, Add row to header, palette leaves focus, roving follows) verified ({clock.Elapsed.TotalSeconds:0} s).";
         }
@@ -2975,7 +3003,9 @@ public sealed partial class MainWindow
                 {
                     AppPreferences.UpdateBoard(project.Id, display => display with { Compact = compact });
                     Session.SetBoardListView(list);
-                    await Task.Delay(500);
+                    await UntilAsync(() => Descendants(RootFrame).OfType<StackPanel>().First(i => i.Name == (list ? "ListHost" : "LanesHost")) is var h
+                        && Descendants(h).OfType<BoardFocusItem>().FirstOrDefault(i => i.IsCard && i.TaskId == blocked) is { } c
+                        && Name(c).EndsWith(", blocked by 1", StringComparison.Ordinal) && Descendants(c).OfType<TextBlock>().Any(t => t.Text == "Blocked" && t.ActualWidth > 0), 500);
                     var layout = $"{(list ? "list" : "Kanban")}{(compact ? " compact" : string.Empty)}";
                     var host = Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == (list ? "ListHost" : "LanesHost"));
                     BoardFocusItem Card(string id) => Descendants(host).OfType<BoardFocusItem>().FirstOrDefault(i => i.IsCard && i.TaskId == id)
@@ -3000,7 +3030,7 @@ public sealed partial class MainWindow
             ResetInspectorDirty();
             page.SelectTask(board.Tasks.First(t => t.Id == blocked));
             TaskPanelPage? panel = null;
-            for (var i = 0; i < 60 && panel is null; i++)
+            for (var i = 0; i < 200 && panel is null; i++)
             {
                 await Task.Delay(100);
                 if (TaskPanelFrame.Content is TaskPanelPage { IsLoaded: true } p && Session.SelectedTask?.Id == blocked
@@ -3025,7 +3055,7 @@ public sealed partial class MainWindow
             dialog.ReferenceBox.Text = "https://example.com/spec";
             await PressDialogAsync("Add link");
             await adding;
-            await Task.Delay(400);
+            await UntilAsync(() => Focused() is Button b && Name(b) == "Open https://example.com/spec", 400);
             if (Focused() is not Button { } added || Name(added) != "Open https://example.com/spec")
                 throw new InvalidOperationException($"After adding from the panel focus is on {Describe(Focused())}.");
 
@@ -3033,7 +3063,7 @@ public sealed partial class MainWindow
             board = await Task.Run(() => StoreClient.AddLink(_storePath, project.Id, blocked, LinkKind.Evidence, @"C:\openboard-links-test.txt"));
             Session.SetBoard(board);
             await panel.RefreshLinksAsync();
-            await Task.Delay(300); // new buttons count as loaded after the next layout pass
+            await UntilAsync(() => ByName(n => n == @"Show in Explorer: C:\openboard-links-test.txt") is not null, 300); // new buttons count as loaded after the next layout pass
             if (ByName(n => n == @"Show in Explorer: C:\openboard-links-test.txt") is null)
                 throw new InvalidOperationException("A path reference does not offer Show in Explorer.");
 
@@ -3042,7 +3072,7 @@ public sealed partial class MainWindow
             var keep = ByName(n => n == "Open https://example.com/spec") ?? throw new InvalidOperationException("The url evidence row is missing.");
             keep.Focus(FocusState.Programmatic);
             Session.SetBoard(await Task.Run(() => StoreClient.MarkDone(_storePath, project.Id, blocker)));
-            for (var i = 0; i < 40 && ByName(n => n.EndsWith($"LK blocker {suffix} (done)", StringComparison.Ordinal)) is null; i++) await Task.Delay(50);
+            await UntilAsync(() => ByName(n => n.EndsWith($"LK blocker {suffix} (done)", StringComparison.Ordinal)) is not null);
             if (ByName(n => n.EndsWith($"LK blocker {suffix} (done)", StringComparison.Ordinal)) is null)
                 throw new InvalidOperationException("The blocker row did not show (done) after the reload.");
             if (Name(Focused()) != "Open https://example.com/spec")
@@ -3059,7 +3089,7 @@ public sealed partial class MainWindow
             async Task RemoveAsync(string rowName, string expectFocus, string what)
             {
                 Button? button = null;
-                for (var i = 0; i < 40 && button is null; i++)
+                for (var i = 0; i < 200 && button is null; i++)
                 {
                     button = ByName(n => n == $"Remove link: {rowName}");
                     if (button is null) await Task.Delay(50); // a rebuilt row counts as loaded after the next layout pass
@@ -3068,7 +3098,7 @@ public sealed partial class MainWindow
                 if (button is null) throw new InvalidOperationException($"{what}: no remove button for {rowName}.");
                 button.Focus(FocusState.Programmatic);
                 Invoke(button);
-                for (var i = 0; i < 40 && Name(Focused()) != expectFocus; i++) await Task.Delay(50);
+                await UntilAsync(() => Name(Focused()) == expectFocus);
                 if (Name(Focused()) != expectFocus) throw new InvalidOperationException($"{what}: expected focus on '{expectFocus}', it is on {Describe(Focused())}.");
                 if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is DependencyObject f && f is MenuBarItem or TitleBar)
                     throw new InvalidOperationException($"{what}: focus fell to the chrome.");
@@ -3124,13 +3154,8 @@ public sealed partial class MainWindow
             // Only the Kanban host: the list host can still hold the rows of an earlier list-view step.
             List<BoardFocusItem> Items() => Descendants(Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost"))
                 .OfType<BoardFocusItem>().ToList();
-            async Task Until(Func<bool> done)
-            {
-                for (var i = 0; i < 30 && !done(); i++) await Task.Delay(100);
-            }
-
             AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Collapsed });
-            await Until(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
+            await UntilAsync(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
             var rail = Items().SingleOrDefault(item => item.IsRail) ?? throw new InvalidOperationException("Collapsed: no rail.");
             if (!Name(rail).StartsWith($"{done.Name}, ", StringComparison.Ordinal) || !Name(rail).Contains("collapsed", StringComparison.Ordinal))
                 throw new InvalidOperationException($"Collapsed: rail name is '{Name(rail)}'.");
@@ -3139,25 +3164,25 @@ public sealed partial class MainWindow
 
             // Keyboard: the rail takes focus as a tab stop, and Enter opens it.
             page.FocusLaneForTest(done.Id);
-            await Task.Delay(200);
+            await UntilAsync(() => FocusManager.GetFocusedElement(RootGrid.XamlRoot) is BoardFocusItem { IsRail: true, IsTabStop: true }, 200);
             if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not BoardFocusItem { IsRail: true, IsTabStop: true })
                 throw new InvalidOperationException($"Collapsed: the rail did not take keyboard focus (focused: {FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}).");
             if (!page.HandleBoardKey(global::Windows.System.VirtualKey.Enter, false, false, false))
                 throw new InvalidOperationException("Collapsed: Enter on the rail was not handled.");
-            await Until(() => !Items().Any(item => item.IsRail));
+            await UntilAsync(() => !Items().Any(item => item.IsRail));
             if (Items().Any(item => item.IsRail)) throw new InvalidOperationException("Collapsed: Enter did not open the lane.");
             AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Collapsed });
-            await Until(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
+            await UntilAsync(() => Items().Any(item => item.IsRail && item.ActualWidth > 20));
             rail = Items().Single(item => item.IsRail);
 
             Invoke(rail);
-            await Until(() => !Items().Any(item => item.IsRail) && Items().Any(item => item.TaskId == created));
+            await UntilAsync(() => !Items().Any(item => item.IsRail) && Items().Any(item => item.TaskId == created));
             if (Items().Any(item => item.IsRail) || !Items().Any(item => item.TaskId == created))
                 throw new InvalidOperationException("Invoking the rail did not open the lane.");
             if (AppPreferences.Board(project.Id).DoneLane != DoneLaneState.Expanded) throw new InvalidOperationException("Invoking the rail did not save Expanded.");
 
             AppPreferences.UpdateBoard(project.Id, display => display with { DoneLane = DoneLaneState.Hidden });
-            await Until(() => !Items().Any(item => item.IsRail || item.TaskId == created || item.LaneId == done.Id));
+            await UntilAsync(() => !Items().Any(item => item.IsRail || item.TaskId == created || item.LaneId == done.Id));
             if (Items().Any(item => item.IsRail || item.TaskId == created || item.LaneId == done.Id))
                 throw new InvalidOperationException("Hidden: the Done lane is still on the board.");
             if (AppPreferences.Board("no-such-project").DoneLane != DoneLaneState.Expanded)
@@ -3205,7 +3230,7 @@ public sealed partial class MainWindow
             AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Expanded });
             Session.SetBoard(board);
             Session.SetBoardListView(true);
-            await Task.Delay(500);
+            await UntilAsync(() => page.ListDropForTest(made[1], "header") == $"{made[1]}:0", 500);
             if (!page.UsesListLayout) throw new InvalidOperationException("List layout did not activate.");
             void Expect(string laneId, string part, string want)
             {
@@ -3217,8 +3242,8 @@ public sealed partial class MainWindow
             Expect(made[0], "header", $"{made[0]}:0");
             Expect(made[1], "row", $"{made[1]}:1");
             AppPreferences.UpdateBoard(project.Id, d => d with { DoneLane = DoneLaneState.Collapsed });
-            await Task.Delay(500);
             var done = board.Lanes.Where(l => l.Status.Equals("done", StringComparison.OrdinalIgnoreCase)).Select(l => l.Id).First(id => made.Contains(id));
+            await UntilAsync(() => page.ListDropForTest(done, "stack").StartsWith(done + ":", StringComparison.Ordinal), 500);
             if (!page.ListDropForTest(done, "stack").StartsWith(done + ":", StringComparison.Ordinal))
                 throw new InvalidOperationException("The collapsed Done row in List is not a drop target.");
             return "List drop targets: headers, rows and the collapsed Done row resolve to their lane.";
@@ -3261,11 +3286,6 @@ public sealed partial class MainWindow
             static string Name(object? o) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(o as DependencyObject);
             DependencyObject Host() => Descendants(RootFrame).OfType<StackPanel>().First(item => item.Name == "LanesHost");
             List<Button> RowHeaders() => Descendants(Host()).OfType<Button>().Where(b => Name(b).Contains(" work item") && (Name(b).EndsWith("expanded") || Name(b).EndsWith("collapsed"))).ToList();
-            async Task Until(Func<bool> done)
-            {
-                for (var i = 0; i < 40 && !done(); i++) await Task.Delay(100);
-            }
-
             // Off by default: choosing a grouping does nothing until Settings turns swimlanes on.
             AppPreferences.SwimlanesEnabled = false;
             AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Priority });
@@ -3273,7 +3293,7 @@ public sealed partial class MainWindow
             if (RowHeaders().Count != 0) throw new InvalidOperationException("Swimlane rows are shown while the setting is off.");
 
             AppPreferences.SwimlanesEnabled = true;
-            await Until(() => RowHeaders().Count == 5);
+            await UntilAsync(() => RowHeaders().Count == 5);
             if (RowHeaders().Count != 5) throw new InvalidOperationException($"Priority mode: {RowHeaders().Count} row headers, not 5.");
             if (!Name(RowHeaders()[0]).StartsWith("Urgent, ", StringComparison.Ordinal) || !Name(RowHeaders()[4]).StartsWith("No priority, ", StringComparison.Ordinal))
                 throw new InvalidOperationException($"Priority rows are in the wrong order: {Name(RowHeaders()[0])} … {Name(RowHeaders()[4])}.");
@@ -3286,14 +3306,14 @@ public sealed partial class MainWindow
 
             // Collapse and expand a row from the keyboard path (Invoke), with focus kept on its header.
             Invoke(RowHeaders().First(b => Name(b).StartsWith("High, ", StringComparison.Ordinal)));
-            await Until(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("collapsed")));
+            await UntilAsync(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("collapsed")));
             if (!RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("collapsed")))
                 throw new InvalidOperationException("The High row did not collapse.");
-            await Task.Delay(300);
+            await UntilAsync(() => FocusManager.GetFocusedElement(RootGrid.XamlRoot) is Button b && Name(b).StartsWith("High, ", StringComparison.Ordinal), 300);
             if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not Button focused || !Name(focused).StartsWith("High, ", StringComparison.Ordinal))
                 throw new InvalidOperationException($"Focus did not return to the High row header (focused: {FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}).");
             Invoke(RowHeaders().First(b => Name(b).StartsWith("High, ", StringComparison.Ordinal)));
-            await Until(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("expanded")));
+            await UntilAsync(() => RowHeaders().Any(b => Name(b).StartsWith("High, ", StringComparison.Ordinal) && Name(b).Contains("expanded")));
 
             // Label and Module: one row per label or module plus the "No ..." row, and a drop adds, moves or clears the value.
             var tag = Guid.NewGuid().ToString("N")[..6];
@@ -3305,19 +3325,19 @@ public sealed partial class MainWindow
             async Task<TaskSummary> StoredAsync() => (await Task.Run(() => StoreClient.LoadBoard(_storePath, project.Id))).Tasks.Single(t => t.Id == created);
 
             AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Label });
-            await Until(() => HasRow($"{labelName}, ") && HasRow("No label, "));
+            await UntilAsync(() => HasRow($"{labelName}, ") && HasRow("No label, "));
             if (!HasRow($"{labelName}, ") || !HasRow("No label, ")) throw new InvalidOperationException("Label mode: no row for the new label, or no 'No label' row.");
             await page.DropOnRowForTestAsync(created, lane.Id, $"label:{labelId}");
             await Task.Delay(300);
             if (!(await StoredAsync()).LabelIds.SequenceEqual([labelId])) throw new InvalidOperationException("Drop on a label row did not add the label.");
-            await Until(() => HasRow($"{labelName}, 1 work item, "));
+            await UntilAsync(() => HasRow($"{labelName}, 1 work item, "));
             if (!HasRow($"{labelName}, 1 work item, ")) throw new InvalidOperationException("The label row does not count the task.");
             await page.DropOnRowForTestAsync(created, lane.Id, "label:none");
             await Task.Delay(300);
             if ((await StoredAsync()).LabelIds.Count != 0) throw new InvalidOperationException("Drop on 'No label' did not clear the label.");
 
             AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.Module });
-            await Until(() => HasRow($"{moduleName}, ") && HasRow("No module, "));
+            await UntilAsync(() => HasRow($"{moduleName}, ") && HasRow("No module, "));
             if (!HasRow($"{moduleName}, ") || !HasRow("No module, ")) throw new InvalidOperationException("Module mode: no row for the new module, or no 'No module' row.");
             await page.DropOnRowForTestAsync(created, lane.Id, $"module:{moduleId}");
             await Task.Delay(300);
@@ -3328,7 +3348,7 @@ public sealed partial class MainWindow
 
             // Switching to None puts the plain lanes back.
             AppPreferences.UpdateBoard(project.Id, display => display with { Swimlanes = BoardSwimlanes.None });
-            await Until(() => RowHeaders().Count == 0);
+            await UntilAsync(() => RowHeaders().Count == 0);
             if (RowHeaders().Count != 0) throw new InvalidOperationException("None: swimlane rows are still shown.");
             return $"Swimlanes: off by default, priority, label and module rows, drop reassigns, collapse keeps focus verified ({clock.Elapsed.TotalSeconds:0} s).";
         }
@@ -3359,24 +3379,31 @@ public sealed partial class MainWindow
         else throw new InvalidOperationException($"{element.GetType().Name} cannot be invoked.");
     }
 
-    // Presses a button of the open modal (by its text) and returns the dialog it belonged to.
+    // Presses a button of the open modal (by its text) and waits for that modal to go: a closing one ignores clicks.
     private static async Task PressDialogAsync(string label)
     {
+        ContentDialog? dialog = null;
         Button? button = null;
-        for (var i = 0; i < 60 && button is null; i++)
+        for (var i = 0; i < 200 && button is null; i++)
         {
             await Task.Delay(100);
-            button = ShellDialogs.OpenDialog is { } d ? Descendants(d).OfType<Button>().FirstOrDefault(b => b.Content as string == label && b.IsLoaded) : null;
+            dialog = ShellDialogs.OpenDialog;
+            button = dialog is null ? null : Descendants(dialog).OfType<Button>().FirstOrDefault(b => b.Content as string == label && b.IsLoaded);
         }
 
         Invoke(button ?? throw new InvalidOperationException($"Dialog button '{label}' did not appear."));
+        await UntilAsync(() => !ReferenceEquals(ShellDialogs.OpenDialog, dialog));
     }
 
     private static async Task<T> WaitDialogAsync<T>(string detail = "") where T : ContentDialog
     {
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 200; i++)
         {
-            if (ShellDialogs.OpenDialog is T d && d.IsLoaded) { await Task.Delay(300); return d; }
+            if (ShellDialogs.OpenDialog is T d && d.IsLoaded && Descendants(d).OfType<Control>().Any(c => c.IsLoaded && c.ActualWidth > 0))
+            {
+                await Task.Delay(300);
+                return d;
+            }
             await Task.Delay(100);
         }
 

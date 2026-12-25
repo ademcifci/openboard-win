@@ -460,7 +460,7 @@ pub(crate) fn disable(conn: &Connection) -> Result<(), CoreError> {
             tx.execute_batch(&format!("DROP TRIGGER {name}"))?;
         }
         tx.execute_batch(
-            "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty; DROP TABLE IF EXISTS obsync_seen;
+            "DROP TABLE IF EXISTS obsync_cell; DROP TABLE IF EXISTS obsync_tombstone; DROP TABLE IF EXISTS obsync_dirty; DROP TABLE IF EXISTS obsync_seen; DROP TABLE IF EXISTS obsync_alias;
              DROP TABLE IF EXISTS obsync_relay_cell; DROP TABLE IF EXISTS obsync_relay_tomb; DROP TABLE IF EXISTS obsync_relay_clock; DROP TABLE IF EXISTS obsync_causal;
              DROP TABLE IF EXISTS obsync_self; DROP TABLE IF EXISTS obsync_device; DROP TABLE IF EXISTS obsync_peer;
              DROP TABLE IF EXISTS obsync_name; DROP TABLE IF EXISTS obsync_setting;
@@ -533,7 +533,7 @@ pub(crate) fn before_migrations(conn: &Connection, migration_count: usize) -> Re
 }
 
 /// The schema plus a capture-rule version; changing the version reinstalls triggers on existing stores.
-const SCHEMA_STAMP: &str = "(SELECT group_concat(type || name || sql, char(10)) || char(10) || 'claim-group-v1' FROM
+const SCHEMA_STAMP: &str = "(SELECT group_concat(type || name || sql, char(10)) || char(10) || 'cascade-tomb-v1' FROM
     (SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') ORDER BY name))";
 
 /// Reinstalls the triggers, drops leftovers, and gives rows written while the triggers were missing their cells.
@@ -641,6 +641,10 @@ fn missing_orders(conn: &Connection) -> Result<bool, CoreError> {
 }
 
 fn install(conn: &Connection) -> Result<(), CoreError> {
+    // Labels merged into another of the same name, so a late assignment of the old one still lands. Local, not synced.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS obsync_alias (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID",
+    )?;
     for t in existing(conn, &HISTORY) {
         if conn.prepare(&format!("SELECT sync_id FROM {t} LIMIT 0")).is_err() {
             conn.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN sync_id TEXT"))?;
@@ -888,12 +892,14 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
                 ),
             ));
         }
-        // A history row removed by a cascade is covered by its task's tombstone; only an explicit delete needs one.
-        let only_if = if t == "task_change" || t == "outside_link" {
-            " AND EXISTS (SELECT 1 FROM task WHERE id = OLD.task_id)"
-        } else {
-            ""
-        };
+        // A row a cascade removes while a remote change is applied gets a tombstone too, or a peer's later edit of it
+        // is refused on every retry. It is dated just after the row it removes, so a re-stamped (rescued) row beats it.
+        let cascaded = format!(
+            "UPDATE obsync_self SET counter = counter + 1 WHERE applying = 2; \
+             INSERT INTO obsync_tombstone SELECT '{t}', {row}, c.hlc + 1, s.dev, s.counter FROM obsync_self s, obsync_cell c \
+             WHERE s.applying = 2 AND c.tbl = '{t}' AND c.row_id = {row} AND c.col = 'present' ON CONFLICT (tbl, row_id) DO NOTHING;",
+            row = rid(t, "OLD")
+        );
         let orders = match t {
             "lane" => "DELETE FROM obsync_cell WHERE tbl = 'lane_tasks' AND row_id = OLD.id; ",
             "project" => "DELETE FROM obsync_cell WHERE tbl = 'project_lanes' AND row_id = OLD.id; ",
@@ -902,11 +908,12 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
         out.push((
             format!("obsync_{t}_d"),
             format!(
-                "CREATE TRIGGER obsync_{t}_d AFTER DELETE ON {t} BEGIN DELETE FROM obsync_cell WHERE tbl = '{t}' AND row_id = {}; {orders}{} \
-                 INSERT INTO obsync_tombstone SELECT '{t}', {}, hlc, dev, counter FROM obsync_self WHERE applying = 0{only_if} \
+                "CREATE TRIGGER obsync_{t}_d AFTER DELETE ON {t} BEGIN {cascaded} \
+                 DELETE FROM obsync_cell WHERE tbl = '{t}' AND row_id = {}; {orders}{} \
+                 INSERT INTO obsync_tombstone SELECT '{t}', {}, hlc, dev, counter FROM obsync_self WHERE applying = 0 \
                  ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter; END",
                 rid(t, "OLD"),
-                bump(1, only_if),
+                bump(1, ""),
                 rid(t, "OLD")
             ),
         ));

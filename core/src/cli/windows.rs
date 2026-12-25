@@ -34,6 +34,17 @@ pub(super) fn backup(source: &str, destination: &str) -> Result<(), crate::CoreE
     drop(options.open(&temporary.0)?);
     let path = temporary.0.to_str().ok_or_else(|| crate::CoreError::invalid("The backup path is not valid text."))?;
     connection.execute("VACUUM INTO ?1", [path])?;
+    // A restored copy must number its changes afresh, or peers skip them as already seen.
+    let copy = Connection::open(path)?;
+    let synced: bool = copy.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'obsync_relay_clock')",
+        [],
+        |row| row.get(0),
+    )?;
+    if synced {
+        copy.execute("UPDATE obsync_relay_clock SET epoch = lower(hex(randomblob(16)))", [])?;
+    }
+    drop(copy);
     std::fs::hard_link(&temporary.0, destination)?;
     std::fs::remove_file(&temporary.0).map_err(|error| crate::CoreError::Storage {
         message: format!("Backup was saved, but its temporary file could not be removed: {error}"),

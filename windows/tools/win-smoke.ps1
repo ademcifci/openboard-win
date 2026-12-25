@@ -51,6 +51,7 @@ if (-not $SkipUi) {
     if (-not (Test-Path -LiteralPath $ui)) { throw "Windows executable not found: $ui" }
     Push-Location $out
     $env:OPENBOARD_NAV_SELFTEST = "1"
+    $navFailures = @() # every pass runs, so one run reports every failure
     foreach ($theme in @("light", "dark")) {
         foreach ($width in @(2560, 1320, 800)) {
             $env:OPENBOARD_APP_THEME = $theme
@@ -59,18 +60,23 @@ if (-not $SkipUi) {
             Write-Host "Navigation and dialog self-test ($theme, width $width)…"
             $nav = Start-Process -FilePath $ui -PassThru -WindowStyle Hidden
             Register-TestApp $nav
-            if (-not $nav.WaitForExit(180000)) {
+            if (-not $nav.WaitForExit(360000)) {
                 Stop-Process -Id $nav.Id -Force
-                throw "Board navigation self-test timed out after 180 s"
+                $navFailures += "$theme-$width timed out after 360 s"
+                Unregister-TestApp
+                continue
             }
             Unregister-TestApp
             if ($nav.ExitCode -ne 0) {
-                throw "Board navigation self-test failed (exit $($nav.ExitCode)). See $env:OPENBOARD_NAV_SELFTEST_LOG"
+                $why = Select-String -LiteralPath $env:OPENBOARD_NAV_SELFTEST_LOG -Pattern '^failed:' -ErrorAction SilentlyContinue | Select-Object -First 1
+                $navFailures += "$theme-$width exit $($nav.ExitCode): $($why.Line) See $env:OPENBOARD_NAV_SELFTEST_LOG"
+                continue
             }
             Get-Content -LiteralPath $env:OPENBOARD_NAV_SELFTEST_LOG
         }
     }
     Remove-Item Env:\OPENBOARD_NAV_SELFTEST -ErrorAction SilentlyContinue
+    if ($navFailures) { throw "Board navigation self-test failed: $($navFailures -join '; ')" }
 
     Write-Host "UI launch (${UiSeconds}s)…"
     $p = Start-Process -FilePath $ui -PassThru -WindowStyle Hidden

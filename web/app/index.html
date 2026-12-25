@@ -96,6 +96,7 @@
       </div>
       <section id="tab-modules" class="tab tab-pane" hidden>
       <h2>Modules</h2><ul id="module-list" class="plain rows"></ul>
+      <details id="archived-modules" hidden><summary></summary><ul id="archived-module-list" class="plain rows"></ul></details>
       <form id="module-form"><label>Module name <input name="name" required></label>
         <label>Module description <input name="description"></label><button>Add module</button></form>
       </section>
@@ -112,6 +113,7 @@
 <div id="settings-parts" hidden>
   <section id="sync-section">
     <p id="sync-status" role="status" class="small">Not signed in</p>
+    <p id="sync-detail" class="muted small"></p>
     <form id="sync-form" class="stack">
       <label for="sync-name">Device name</label>
       <input id="sync-name" value="Web browser" required>

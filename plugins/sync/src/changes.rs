@@ -131,6 +131,15 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
                 created.insert((table.to_string(), order.1.clone()));
             }
         }
+        if tombs.iter().any(|(t, seq)| *seq <= top && t.t == "lane") {
+            created
+                .extend(found.iter().filter(|f| f.0 == "task" && f.2 == "lane_id").map(|f| (f.0.clone(), f.1.clone())));
+        }
+        let labels =
+            found.iter().any(|f| f.0 == "label" && (f.6 <= top || created.contains(&(f.0.clone(), f.1.clone()))));
+        if labels {
+            created.extend(found.iter().filter(|f| f.0 == "label").map(|f| (f.0.clone(), f.1.clone())));
+        }
         let mut pending: Vec<_> = created.iter().cloned().collect();
         while let Some((table, row)) = pending.pop() {
             let mut statement = tx.prepare(&format!("PRAGMA foreign_key_list({table})"))?;
@@ -164,7 +173,8 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
                 || created.contains(&(f.0.clone(), f.1.clone()))
                 || extra_orders.contains(&(f.0.clone(), f.1.clone()))
         });
-        set.tombstones = tombs.into_iter().filter(|(_, seq)| *seq <= top).map(|(t, _)| t).collect();
+        set.tombstones =
+            tombs.into_iter().filter(|(t, seq)| *seq <= top || (labels && t.t == "label")).map(|(t, _)| t).collect();
     } else {
         found.clear();
     }

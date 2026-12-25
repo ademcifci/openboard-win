@@ -238,6 +238,11 @@ struct Touched {
     winners: BTreeMap<(String, String), Vec<String>>,
     next_numbers: Vec<(String, i64)>,
     conflicts: Vec<(String, String, String)>,
+    /// Labels and blocking links that came in: each may break a rule the app keeps (one label per name, no loop).
+    labels: BTreeSet<String>,
+    links: BTreeSet<String>,
+    /// Assignments of a label since merged away: (task, the label that stayed).
+    relabel: Vec<(String, String)>,
 }
 
 fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
@@ -401,6 +406,8 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
     )?;
     fix_status(tx)?;
     renumber(tx, &own, &mut s)?;
+    merge_labels(tx, &touched, &mut s)?;
+    break_cycles(tx, &touched, &mut s)?;
     Ok(s)
 }
 
@@ -417,11 +424,26 @@ fn apply_row(
         let theirs = present.map(|c| (c.h, c.d.clone()));
         let alive = theirs.is_some_and(|p| p > ts) || cell_stamp(tx, t, r, "present")?.is_some_and(|p| p > ts);
         if !alive {
+            let text = |k: &str| cells.iter().find(|c| c.c == k).and_then(|c| c.v.as_str());
+            if t == "label"
+                && let (Some(name), Some(project)) = (text("name"), text("project_id"))
+            {
+                tx.execute("INSERT OR IGNORE INTO obsync_alias SELECT ?1, id FROM label WHERE project_id = ?2 AND lower(name) = lower(?3) AND id < ?1 ORDER BY id LIMIT 1", [r, project, name])?;
+            }
             s.skipped += 1;
             return Ok(());
         }
     }
     let parts: Vec<&str> = r.split('|').collect();
+    if t == "task_label"
+        && present.is_some()
+        && let Some(label) = alias(tx, parts[1])?
+    {
+        touched.relabel.push((parts[0].to_string(), label));
+        local_tombstone(tx, t, r)?;
+        s.skipped += 1;
+        return Ok(());
+    }
     let record = |c: &super::Cell| -> Result<(), CoreError> {
         put_cell(tx, t, r, &c.c, c.h, &c.d, c.n)?;
         tx.execute("DELETE FROM obsync_causal WHERE tbl = ?1 AND row_id = ?2 AND col = ?3", params![t, r, c.c])?;
@@ -476,6 +498,11 @@ fn apply_row(
                     Some(Value::Text(v)) => Some(v.clone()),
                     _ => None,
                 };
+                if t == "label" {
+                    touched.labels.insert(r.to_string());
+                } else if t == "item_link" && text("kind").as_deref() == Some("blocks") {
+                    touched.links.insert(r.to_string());
+                }
                 if t == "task" {
                     touched.arrived.insert(r.to_string());
                     touched.lanes.extend(text("lane_id"));
@@ -529,6 +556,9 @@ fn apply_row(
                 touched.conflicts.push((r.to_string(), c.c.clone(), local.clone()));
             }
         }
+        if t == "label" && c.c == "name" && old != new {
+            touched.labels.insert(r.to_string());
+        }
         if t == "task" && c.c == "lane_id" {
             touched.arrived.insert(r.to_string());
             touched.lanes.extend(new_text(&new));
@@ -543,6 +573,102 @@ fn apply_row(
                 s.cells_applied += 1;
             }
             Err(e) => s.failed.push(format!("update {t} {r}.{}: {e}", c.c)),
+        }
+    }
+    Ok(())
+}
+
+fn alias(tx: &Connection, label: &str) -> Result<Option<String>, CoreError> {
+    let mut at = label.to_string();
+    // Each step goes to a lower id, so this ends.
+    while let Some(next) = tx
+        .prepare_cached("SELECT new FROM obsync_alias WHERE old = ?1 AND new < old AND NOT EXISTS (SELECT 1 FROM label WHERE id = ?1)")?
+        .query_row([&at], |r| r.get::<_, String>(0))
+        .optional()?
+    {
+        at = next;
+    }
+    Ok((at != label).then_some(at))
+}
+
+/// Two labels of one name in a project become one, the lower id, as for pins and links: the app's agent commands
+/// find a label by name. Runs with capture on, so the moved assignments and the delete reach the peers.
+fn merge_labels(tx: &Connection, touched: &Touched, s: &mut Summary) -> Result<(), CoreError> {
+    let assign = "INSERT OR IGNORE INTO task_label (task_id, label_id)
+         SELECT t.id, l.id FROM task t, label l WHERE t.id = ?1 AND l.id = ?2 AND t.project_id = l.project_id";
+    for (task, label) in &touched.relabel {
+        tx.execute(assign, [task, label])?;
+    }
+    for id in &touched.labels {
+        // `lower` is ASCII only, as is the app's own duplicate check.
+        let same: Vec<String> = tx
+            .prepare_cached(
+                "SELECT o.id FROM label l JOIN label o ON o.project_id = l.project_id AND lower(o.name) = lower(l.name)
+                 WHERE l.id = ?1 ORDER BY o.id",
+            )?
+            .query_map([id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let Some((keep, rest)) = same.split_first() else { continue };
+        for other in rest {
+            let tasks: Vec<String> = tx
+                .prepare_cached("SELECT task_id FROM task_label WHERE label_id = ?1")?
+                .query_map([other], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            for task in tasks {
+                tx.execute(assign, [&task, keep])?;
+            }
+            tx.execute("INSERT OR REPLACE INTO obsync_alias VALUES (?1, ?2)", [other, keep])?;
+            tx.execute("DELETE FROM label WHERE id = ?1", [other])?;
+            s.clashes.push(format!("label {other}"));
+        }
+    }
+    Ok(())
+}
+
+/// The blocking links on a path from `from` to `to`, if there is one.
+fn blocking_path(tx: &Connection, from: &str, to: &str) -> Result<Option<Vec<String>>, CoreError> {
+    let mut next = tx.prepare_cached(
+        "SELECT id, target_item FROM item_link WHERE kind = 'blocks' AND source_item = ?1 AND target_item IS NOT NULL ORDER BY id",
+    )?;
+    let mut queue = vec![(from.to_string(), Vec::<String>::new())];
+    let mut seen = HashSet::new();
+    while let Some((at, path)) = queue.pop() {
+        if at == to {
+            return Ok(Some(path));
+        }
+        if !seen.insert(at.clone()) {
+            continue;
+        }
+        let links: Vec<(String, String)> =
+            next.query_map([&at], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        for (link, target) in links {
+            let mut path = path.clone();
+            path.push(link);
+            queue.push((target, path));
+        }
+    }
+    Ok(None)
+}
+
+/// Two devices can each add a blocking link that is fine alone and loops with the other. The highest id in the loop
+/// goes, so every device drops the same one. The rest are re-stamped: a peer that refused one gets it again.
+fn break_cycles(tx: &Connection, touched: &Touched, s: &mut Summary) -> Result<(), CoreError> {
+    for id in &touched.links {
+        loop {
+            let ends: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT source_item, target_item FROM item_link WHERE id = ?1 AND target_item IS NOT NULL",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((source, target)) = ends else { break };
+            let Some(mut cycle) = blocking_path(tx, &target, &source)? else { break };
+            cycle.push(id.clone());
+            cycle.sort();
+            let Some(drop) = cycle.pop() else { break };
+            tx.execute("DELETE FROM item_link WHERE id = ?1", [&drop])?;
+            s.clashes.push(format!("item_link {drop}"));
         }
     }
     Ok(())
@@ -583,11 +709,15 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
     // so does the project's Backlog lane, where the task goes. The kept rows are re-stamped so peers get them back.
     let mut rescued: BTreeSet<String> = BTreeSet::new();
     let mut keep: Vec<(String, String)> = vec![];
+    let mut moves: Vec<(String, String)> = vec![];
     for (project, ts) in of(&doomed, "project") {
         if edited_after(tx, "project_id", &project, &ts)?.is_empty() {
             continue;
         }
         let Some(backlog) = db::first_lane_with_status(tx, &project, TaskStatus::Backlog)? else { continue };
+        for task in edited_after(tx, "lane_id", &backlog.id, &ts)? {
+            moves.push((task, backlog.id.clone()));
+        }
         keep.push(("project".into(), project));
         keep.push(("lane".into(), backlog.id));
     }
@@ -596,7 +726,6 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
         doomed.remove(&(order, t.clone(), r.clone()));
         restamp(tx, t, r)?;
     }
-    let mut moves: Vec<(String, String)> = vec![];
     for (lane, ts) in of(&doomed, "lane") {
         if !doomed.contains_key(&(1, "lane".into(), lane.clone())) {
             continue; // kept with its project
@@ -673,6 +802,8 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
         }
     }
 
+    // 2: a delete carried out from here on is real, so the triggers give what it cascades to a tombstone as well.
+    tx.execute("UPDATE obsync_self SET applying = 2", [])?;
     for ((_, t, r), _) in doomed {
         if row_exists(tx, &t, &r)? {
             let parts: Vec<&str> = r.split('|').collect();

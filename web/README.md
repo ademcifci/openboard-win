@@ -14,10 +14,10 @@ checklists and quotes (an empty item ends the list). The details panel renders n
 (micromark; raw HTML is shown as text). Checklist boxes can be ticked; images show their alt text and only http(s)
 links are clickable, as on the desktop. Tasks can be filtered by type, priority and label (several at once: any of the ticked values) and by module, with done tasks hidden or only those due within a week shown. Search uses the shared core across projects
 and tasks (the sidebar box). `Ctrl+K` opens a command palette: about 30 commands (go Home, new project, views, filters, the open project's and the focused task's actions) and the search results in one list.
-A task's History has Restore this value on each entry (a new edit, as on the desktop; refused with "changed elsewhere" if the field has a newer entry than the History you are looking at), and its Links show read-only Outside links made by connectors (only http(s) addresses are links). A device that is not synced is reminded to download a backup after a week without one (Settings › Data shows the last). Display › Done lane is Expanded, Collapsed (a rail you can open or drop onto) or Hidden, per project, and each Kanban lane header has a Lane actions button (pointer only: keyboard users have Project › Lanes… and the palette).
+A task's details show when it was created and completed, and a linked Git commit's short hash and date with a Copy button (linking a commit stays on the desktop). Its History names who made each change and what sync did with it, and has Restore this value on each entry (a new edit, as on the desktop; refused with "changed elsewhere" if the field has a newer entry than the History you are looking at), and its Links show read-only Outside links made by connectors (only http(s) addresses are links). A device that is not synced is reminded to download a backup after a week without one (Settings › Data shows the last). Display › Done lane is Expanded, Collapsed (a rail you can open or drop onto) or Hidden, per project, and each Kanban lane header has a Lane actions button (pointer only: keyboard users have Project › Lanes… and the palette).
 A project theme set on the desktop (up to three colours, intensity, grain) tints the sidebar; Project › Edit theme… sets it here (the forced light or dark sidebar mode is kept as stored but not drawn; High Contrast turns the tint off). Display › Swimlanes groups the Kanban board into rows by Module, Priority or Label, per project: arrow keys move between rows, and dropping a card in another row changes its module, priority or label (in Label mode a task with several labels shows in several rows). Projects can be reordered, and their name, key and notes edited with conflict detection. Projects and tasks
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
-added or removed. Project lanes, labels and modules can be created, renamed and deleted. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
+added or removed. Project lanes, labels and modules can be created, renamed and deleted. A module can be archived and restored: archived ones sit in an Archived group on the Modules tab and leave the sidebar and pins, but stay in pickers, filters and search. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
 Tasks and modules can be pinned and reordered in the project's pinned list.
 The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
@@ -70,10 +70,20 @@ snapshot beside it and publishes the completed file without replacing an existin
 outside the web root: the snapshot includes
 board data and server authentication state. On Unix the new file is created with owner-only permissions; on Windows
 the destination directory must have private ACLs. Back up any separately stored desktop peer credentials as well.
-To restore, stop every process using the store, move the current database and its `-wal` and `-shm` sidecars aside
-together, and copy the snapshot to the original store path. Start the server and verify the data. An older snapshot
-can restore old device authorizations or an old sign-in key; review signed-in
-devices and rotate the key after recovery. Test restoration before relying on a backup schedule.
+Two different things are called a backup here:
+
+- **JSON export** (Settings › Data): board data only. Importing it merges; it does not roll anything back.
+- **Full server snapshot** (the `backup` command): the whole store, including signed-in devices and the sign-in key. Only
+  whoever runs the server can make one, so schedule it: see [Scheduled snapshots](shared-hosting/README.md#scheduled-snapshots),
+  or on a Windows server run the same `backup` command daily from Task Scheduler. Copy snapshots off that machine, encrypted.
+
+To restore, run the same command in reverse. Practise on a copy first: restore into a new path, run
+`openboard --store <copy> projects` and compare. For the real thing, stop every process using the store (on shared
+hosting, take `sync.php` offline), move the database and its `-wal` and `-shm` sidecars aside together, run
+`openboard --store <snapshot> backup <store-path>`, and start the server. Then check that each device says **Synced** and
+"All changes on this device have reached the server": devices send back what the snapshot had lost. Review signed-in
+devices and rotate the key, since an older snapshot can bring back old sign-ins or an old key. Devices added after the
+snapshot must sign in again. Always restore with `backup` rather than copying the file: it makes devices compare afresh.
 
 For desktop peers, build with `--features serve-iroh` and add `--iroh` to `serve`. The server prints a single-use
 desktop pairing code to the terminal on startup; it expires after ten minutes. Restart the server to obtain another
