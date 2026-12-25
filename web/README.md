@@ -31,7 +31,7 @@ Blocked chip.
 Lane status, label color and
 module description can also be edited; other management controls are still in progress. Deleting a lane moves its tasks
 to a lane chosen by the user.
-Kanban cards can be dragged between lanes or moved to the top or bottom of a lane from their details. With a task
+Kanban cards can be dragged between lanes, or moved without dragging: a card's Task actions menu has Move up, Move down, Move to top, Move to bottom (among the cards shown) and the lane choices, and the lane menu moves whole lanes. Touch screens get 44 px targets for these menus. With a task
 focused, arrow keys move between cards, F2 opens its editor and Ctrl+[ or Ctrl+] moves it between lanes. The list and
 Kanban views can be filtered by task type and priority.
 Export JSON downloads the whole store, and Export project (in the Project menu) downloads one project. Import JSON merges a

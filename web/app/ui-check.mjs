@@ -1684,6 +1684,57 @@ try {
   await v.keyboard.press("Control+,"); await vSettings.getByRole("tab", { name: "Data" }).click();
   assert((await exportData()).projects.find((project) => project.name === currentName).theme_mode === "dark", "Saving colours should keep the sidebar mode");
 
+  // Touch at phone width: cards and lanes move without dragging, on 44 px targets. Firefox has no mobile emulation.
+  if (target !== "firefox") {
+    const t = await (await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true })).newPage();
+    t.on("pageerror", (e) => { throw e; });
+    await t.goto(origin); await t.locator("#status").getByText(/projects?/).waitFor({ timeout: 60000 });
+    assert(await t.evaluate(() => matchMedia("(pointer: coarse)").matches), "The touch checks need a coarse pointer");
+    await t.getByRole("button", { name: "New project…" }).tap();
+    await t.getByLabel("Project name").fill("Touch");
+    await t.getByRole("button", { name: "Create project" }).tap();
+    await t.getByRole("heading", { name: "Touch", level: 1 }).waitFor();
+    for (const name of ["One", "Two", "Three"]) await addTask(t, name);
+    await t.getByRole("button", { name: "Kanban", exact: true }).tap();
+    const menu = t.locator("#task-menu");
+    const order = () => t.locator("#board section").first().locator("button[data-task-id] .card-title").allTextContents();
+    const ordered = (want) => t.waitForFunction((w) => [...document.querySelector("#board section").querySelectorAll("button[data-task-id] .card-title")].map((c) => c.textContent).join() === w, want, { timeout: 10000 }).catch(async () => { throw new Error(`Cards should read ${want}: ${await order()}`); });
+    const dots = (name) => t.locator("#board li", { hasText: name }).locator(".task-menu-button");
+    const big = async (locator, what) => { const box = await locator.boundingBox(); assert(box.width >= 44 && box.height >= 44, `${what} should be at least 44 px: ${box.width} x ${box.height}`); };
+    const choose = async (card, item) => { await dots(card).tap(); await menu.getByRole("menuitem", { name: item, exact: true }).tap(); };
+    const said = (text) => t.locator("#board-status").getByText(text).waitFor({ timeout: 10000 });
+    assert(await t.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page should not scroll sideways at 320px");
+    await big(dots("One"), "The card menu button"); await big(t.locator(".board-lane-menu").first(), "The lane menu button");
+    await dots("One").tap();
+    await big(menu.getByRole("menuitem", { name: "Open details" }), "A menu item");
+    assert(await menu.getByRole("menuitem", { name: "Move up" }).count() === 0, "The first card should not offer Move up");
+    await t.keyboard.press("Escape");
+    await dots("Three").tap();
+    assert(await menu.getByRole("menuitem", { name: "Move down" }).count() === 0, "The last card should not offer Move down");
+    await menu.getByRole("menuitem", { name: "Move up", exact: true }).tap();
+    await said("Three moved to position 2 of 3.");
+    await ordered("One,Three,Two");
+    await t.waitForFunction(() => document.activeElement?.classList.contains("task-menu-button") && document.activeElement.closest("li").textContent.includes("Three")).catch(() => { throw new Error("Focus should stay on the moved card's menu button"); });
+    await t.reload(); await t.locator("#status").getByText(/projects?, \d+ tasks?/).waitFor({ timeout: 20000 });
+    await t.locator("#board").waitFor();
+    await ordered("One,Three,Two"); // the new order survived the reload
+    await choose("One", "Move to bottom"); await said("One moved to position 3 of 3.");
+    await ordered("Three,Two,One");
+    await dots("One").tap(); await menu.getByRole("menuitemradio", { name: "To Do", exact: true }).tap(); await said("One moved to To Do.");
+    await t.getByRole("button", { name: "Lane actions for To Do" }).tap(); await menu.getByRole("menuitem", { name: "Move right" }).tap();
+    await t.waitForFunction(() => document.querySelectorAll("#board section h2")[2]?.textContent.includes("To Do")).catch(() => { throw new Error("The lane should move by tap"); });
+    // Compact cards: the title stays clear of the menu button.
+    await t.getByRole("button", { name: /^Display/ }).tap(); await t.getByRole("menuitemcheckbox", { name: /Compact/ }).tap(); await t.keyboard.press("Escape");
+    await t.locator("#board.compact").waitFor();
+    assert(await t.locator("#board li", { hasText: "Three" }).evaluate((li) => { const card = li.querySelector("button[data-task-id]"); return card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight) <= li.querySelector(".task-menu-button").getBoundingClientRect().left + 0.5; }), "A compact card's title should not run under its menu button");
+    // Priority swimlanes: Move up stays in the row and leaves the priority alone.
+    await t.getByRole("button", { name: /^Display/ }).tap(); await t.getByRole("menuitemradio", { name: "Priority", exact: true }).tap(); await t.keyboard.press("Escape");
+    const none = t.getByRole("group", { name: "No priority, 3 tasks" });
+    await none.waitFor();
+    await choose("Two", "Move up"); await said("Two moved to position 1 of 2.");
+    await none.waitFor();
+  }
+
   console.log(`PASS ${target}: ui preferences`);
 } catch (error) {
   console.error(error, errors);
