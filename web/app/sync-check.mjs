@@ -607,6 +607,26 @@ const target = process.env.OPENBOARD_TEST_BROWSER || "chrome";
   await secondTab.goto(appUrl);
   await secondTab.locator("#status").getByText("The local store is in use", { exact: false }).waitFor({ timeout: 20000 });
   await secondTab.close();
+  // An agent's hold: shown, and a release made from a menu that saw an older claim is refused.
+  const heldCard = b.locator("#tasks").getByRole("button", { name: /Changed elsewhere/ });
+  const heldId = (await heldCard.locator(".card-key").textContent()).trim();
+  cli("--store", store, "claim", heldId, "--agent", "claude");
+  await b.locator("#tasks").getByRole("button", { name: /Held: claude/ }).waitFor({ timeout: 30000 });
+  await b.getByRole("button", { name: `Task actions for ${heldId}` }).click();
+  cli("--store", store, "claim", heldId, "--agent", "claude", "--force"); // same name, new claim
+  cli("--store", store, "edit", heldId, "--title", "Changed elsewhere again");
+  await b.evaluate(() => window.dispatchEvent(new Event("online"))); // syncs without a click that would close the menu
+  await b.locator("#tasks").getByRole("button", { name: /Changed elsewhere again/ }).waitFor({ timeout: 30000 });
+  await b.getByRole("menuitem", { name: "Release from agent" }).click();
+  await b.locator("#board-status").filter({ hasText: "The hold changed elsewhere" }).waitFor();
+  await heldCard.filter({ hasText: "Held: claude" }).waitFor();
+  await heldCard.click();
+  await b.locator("#task-detail").getByRole("button", { name: "Release task from agent" }).click();
+  await b.locator("#task-detail .autosave-status").filter({ hasText: `Released ${heldId} from claude.` }).waitFor();
+  await b.waitForFunction(() => document.activeElement?.id === "task-heading");
+  await closePanel(b);
+  await a.locator("#tasks").getByRole("button", { name: /Changed elsewhere again/ }).waitFor({ timeout: 30000 });
+  await a.locator("#tasks").getByRole("button", { name: /Held: claude/ }).waitFor({ state: "detached", timeout: 30000 });
   await b.context().setOffline(true);
   await b.reload();
   await b.getByText("Changed elsewhere", { exact: false }).waitFor({ timeout: 30000 });

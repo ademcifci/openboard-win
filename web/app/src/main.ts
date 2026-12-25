@@ -51,11 +51,17 @@ try {
 // Card display options, per browser like the desktop's per-PC ones (BoardDisplayMenu); the defaults are the desktop's.
 let doneWindow: "week" | "month" | "all" = "month"; // "Done lane shows", the desktop's DoneWindow; its default is 30 days
 const display: Record<string, boolean> = { id: true, priority: true, due: true, labels: true, module: false, compact: false, backlog: true };
-try {
-  const saved = JSON.parse(ui("display") ?? "{}") ?? {};
-  for (const key of Object.keys(display)) if (typeof saved[key] === "boolean") display[key] = saved[key];
+// Kept per project; the older browser-wide value ("display") is what a project starts from.
+const displayDefaults = { ...display };
+let displayBase: Record<string, unknown> = {};
+let displays: Record<string, Record<string, unknown>> = {};
+try { displayBase = JSON.parse(ui("display") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+try { displays = JSON.parse(ui("displays") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+function loadDisplay(id: string) {
+  const saved = displays[id] ?? displayBase;
+  for (const key of Object.keys(display)) display[key] = typeof saved[key] === "boolean" ? saved[key] as boolean : displayDefaults[key];
   doneWindow = pick(saved.doneWindow, ["week", "month", "all"], "month");
-} catch { /* a damaged value is the same as none */ }
+}
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 // Mirrored by the inline script in index.html.
 const applyTheme = () => { document.documentElement.dataset.theme = settings.theme === "system" ? (systemDark.matches ? "dark" : "light") : settings.theme; };
@@ -119,6 +125,19 @@ const priorityFilter = new Set<string>();
 const labelFilter = new Set<string>();
 let moduleFilter = "";
 let hideDone = false, dueSoon = false;
+// Filters are remembered per project.
+let filters: Record<string, any> = {};
+try { filters = JSON.parse(ui("filters") ?? "{}") ?? {}; } catch { /* a damaged value is the same as none */ }
+function loadFilters(id: string) {
+  const saved = filters[id] ?? {};
+  for (const [set, values] of [[kindFilter, saved.kinds], [priorityFilter, saved.priorities], [labelFilter, saved.labels]] as const) {
+    set.clear();
+    if (Array.isArray(values)) for (const value of values) set.add(String(value));
+  }
+  moduleFilter = typeof saved.module === "string" ? saved.module : "";
+  hideDone = saved.hideDone === true;
+  dueSoon = saved.dueSoon === true;
+}
 type Project = { id: string; name: string; key: string; notes: string; archived: boolean; color?: string; icon?: string; theme_colors?: string[]; theme_intensity?: number; theme_grain?: number };
 // The desktop's icon picker (IconPickerDialog) stores these emoji; older projects hold Mac symbol names, shown here as their emoji.
 const iconPresets = ["📁", "🚀", "🎯", "💡", "🛠", "📱", "🌐", "✨", "📊", "🧪", "📝", "🎨", "🏠", "⭐", "🔥", "📦", "🧭", "💼", "🎮", "📌", "🚩", "🔖", "❤️", "⚡", "🔔", "📅", "✉️", "📄", "📚", "📷", "🏷️", "🔑", "🔒"];
@@ -149,7 +168,7 @@ const dueText = (date: string) => {
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { created_at: number; completed_at?: number | null; commit_id?: string | null; commit_date?: string | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string };
+type Task = { created_at: number; completed_at?: number | null; commit_id?: string | null; commit_date?: string | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; agent?: string; agent_session?: string; claim_tag?: string };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string; archived: boolean };
@@ -521,7 +540,7 @@ async function refresh() {
   if (version !== refreshVersion) return;
   if (!projects.some((p) => p.id === projectId)) projectId = projects[0]?.id ?? "";
   if (projectId) setUi("project", projectId);
-  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); tab = tabFor(projectId); applyTab(); $("project-setup-status").textContent = ""; }
+  if (projectId !== viewProject) { viewProject = projectId; view = layoutFor(projectId); tab = tabFor(projectId); loadFilters(projectId); loadDisplay(projectId); applyTab(); $("project-setup-status").textContent = ""; }
   applyHome();
   const current = projects.find((p) => p.id === projectId);
   const args = { project_id: projectId };
@@ -540,6 +559,11 @@ async function refresh() {
     && (!labelFilter.size || task.label_ids.some((id) => labelFilter.has(id))) && (!moduleFilter || task.module_id === moduleFilter)
     && !(hideDone && doneLanes.has(task.lane_id)) && !(doneLanes.has(task.lane_id) && !!task.completed_at && task.completed_at < doneCutoff) && (!dueSoon || (!!task.due_date && task.due_date >= today && task.due_date <= weekOut)));
   const filtered = !!(kindFilter.size || priorityFilter.size || labelFilter.size || moduleFilter || hideDone || dueSoon);
+  if (viewProject) { // not projectId: it can change while this refresh is still awaiting
+    if (filtered) filters[viewProject] = { kinds: [...kindFilter], priorities: [...priorityFilter], labels: [...labelFilter], module: moduleFilter, hideDone, dueSoon };
+    else delete filters[viewProject];
+    setUi("filters", JSON.stringify(filters));
+  }
   const setItems = (set: Set<string>, options: [string, string][]) => () => options.length ? options.map(([value, text]) => checkItem(text, set.has(value), () => { if (!set.delete(value)) set.add(value); }))
     : html`<span class="menu-heading" role="none">None in this project.</span>`;
   const pairs = (values: string[]): [string, string][] => values.map((value) => [value, capital(value)]);
@@ -590,6 +614,30 @@ async function refresh() {
       $("board-status").textContent = `${task.title} marked done.`;
       await refresh(); void syncNow();
     } catch (error) { $("board-status").textContent = `Could not mark done: ${(error as Error).message}`; await refresh(); }
+  };
+  const held = (task: Task) => task.agent_session === "working" || task.agent_session === "blocked";
+  // <main> is inert behind the open panel, so a message there would not be announced.
+  const tell = (item: Task, text: string, error = "") => {
+    if (selectedTask === item.id && !$("task-detail").hidden) panelNote = { id: item.id, text, error };
+    else $("board-status").textContent = error || text;
+  };
+  const releaseTask = async (item: Task) => {
+    if (!current || editing || !held(item)) return;
+    try {
+      await call("release_task", { project_id: current.id, id: item.id, expected: item.claim_tag });
+      tell(item, `Released ${current.key}-${item.number} from ${item.agent}.`);
+      await refresh(); void syncNow();
+    } catch (error) { tell(item, "", `Could not release: ${(error as Error).message}`); await refresh(); }
+  };
+  const changeTask = async (task: Task, changes: Record<string, unknown>, done: string) => {
+    if (!current || editing) return;
+    const arm = expectFocus("keep", task.id);
+    try {
+      arm();
+      await call("agent_update_task", { project_id: current.id, task_uuid: task.id, expected: task, changes: { id: `${current.key}-${task.number}`, ...changes } });
+      tell(task, `${task.title}: ${done}.`);
+      await refresh(); void syncNow();
+    } catch (error) { tell(task, "", `Could not update task: ${(error as Error).message}`); await refresh(); }
   };
   const copyId = async (task: Task) => {
     const id = `${current?.key}-${task.number}`;
@@ -705,6 +753,7 @@ async function refresh() {
           for (let at = cells.indexOf(section) + step; cells[at] && !candidates.length; at += step) candidates = Array.from(cells[at].querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
           target = step > 0 ? candidates[0] : candidates[candidates.length - 1];
         }
+        if (!target && step < 0) target = section?.querySelector<HTMLButtonElement>(".board-lane-menu") ?? undefined; // Up from the first card: the lane's header menu
       } else if (section) {
         const sections = Array.from($("board").querySelectorAll<HTMLElement>("section")).filter((item) => item.dataset.row === section.dataset.row); // left and right stay in the row
         const step = event.key === "ArrowRight" ? 1 : -1; // skips lanes with no cards
@@ -725,10 +774,20 @@ async function refresh() {
     event.preventDefault();
     await moveTask(task, next);
   };
+  // The lane header's menu button, reached by Up from the first card: Left and Right step between lanes, Down returns to the tasks.
+  const laneKey = (event: KeyboardEvent) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || !["ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    const button = event.currentTarget as HTMLButtonElement, section = button.closest<HTMLElement>("section")!;
+    if (event.key === "ArrowDown") { section.querySelector<HTMLElement>("button[data-task-id]")?.focus(); return; }
+    const menus = Array.from($("board").querySelectorAll<HTMLElement>("section")).filter((item) => item.dataset.row === section.dataset.row)
+      .flatMap((item) => Array.from(item.querySelectorAll<HTMLElement>(".board-lane-menu")));
+    menus[menus.indexOf(button) + (event.key === "ArrowRight" ? 1 : -1)]?.focus();
+  };
   // Priority, type (when not a plain task), labels and due date, like the desktop card.
   const cardMeta = (task: Task) => {
     const module = display.module ? modules.find((item) => item.id === task.module_id) : undefined;
-    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${display.priority && task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${module ? html`<span class="chip">${module.name}</span>` : null}${
+    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${held(task) ? html`<span class="chip">Held: ${task.agent}</span>` : null}${display.priority && task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${module ? html`<span class="chip">${module.name}</span>` : null}${
       display.labels ? labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`) : null}${
       display.due && task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
@@ -746,22 +805,14 @@ async function refresh() {
     if (wasOpen || !current) return;
     const project = current;
     const id = `${project.key}-${task.number}`;
-    const change = async (changes: Record<string, unknown>, done: string) => {
-      if (editing) return;
-      const arm = expectFocus("keep", task.id);
-      try {
-        arm();
-        await call("agent_update_task", { project_id: project.id, task_uuid: task.id, expected: task, changes: { id, ...changes } });
-        $("board-status").textContent = `${task.title}: ${done}.`;
-        await refresh(); void syncNow();
-      } catch (error) { $("board-status").textContent = `Could not update task: ${(error as Error).message}`; }
-    };
+    const change = (changes: Record<string, unknown>, done: string) => changeTask(task, changes, done);
     const item = menuItem;
     const names = labels.filter((label) => task.label_ids.includes(label.id)).map((label) => label.name);
     render(html`${item("Open details", () => openTask(task))}
       ${item("Edit", () => renameTask(task, project))}
       ${item("Rename…", () => renameTask(task, project))}
       ${isDone(task) ? null : item("Mark done", () => markDone(task))}
+      ${held(task) ? item("Release from agent", () => releaseTask(task)) : null}
       ${item(pinned("task", task.id) ? "Unpin" : "Pin", () => togglePin("task", task.id))}
       ${item("Copy ID", () => copyId(task))}
       ${item("Add link…", () => addLinkTo(task.id))}
@@ -960,7 +1011,7 @@ async function refresh() {
     <div class="detail-actions"><button class="primary">Save project</button><button type="button" @click=${() => editDialog.close()}>Cancel</button></div>
   </form>`, $("project-editor"));
   const manage = async (kind: "lane" | "label" | "module", item: Named, remove: boolean) => {
-    const note = $(kind === "lane" ? "lane-status" : "project-setup-status");
+    const note = $(kind === "lane" ? laneNoteId() : "project-setup-status");
     const args: Record<string, string> = { project_id: projectId, id: item.id, expected_name: item.name };
     const done = async (text: string) => { note.textContent = text; await refresh(); void syncNow(); };
     if (!remove) {
@@ -973,7 +1024,7 @@ async function refresh() {
       const alternatives = lanes.filter((lane) => lane.id !== item.id);
       if (!alternatives.length) { note.textContent = "There is no other lane to move the tasks to."; return; }
       ask({ heading: `Delete lane “${item.name}”`, label: "Move its tasks to", submit: "Delete lane", options: alternatives.map((lane): [string, string] => [lane.id, lane.name]),
-        fallback: () => $("lane-list").querySelector("button") ?? $("lane-form").querySelector("input"),
+        fallback: () => laneNoteId() === "lane-status" ? $("lane-list").querySelector("button") ?? $("lane-form").querySelector("input") : $("board").querySelector<HTMLElement>(".board-lane-menu"),
         run: async (moveTo) => { await call("delete_lane", { ...args, move_to: moveTo }); propertyDrafts.delete(item.id); propertyBaselines.delete(item.id); await done("Deleted."); } });
       return;
     }
@@ -1009,13 +1060,13 @@ async function refresh() {
   };
   const colors = ["gray", "pink", "indigo", "blue", "green", "orange", "red"];
   const boardLanes = lanes.filter((lane) => lane.status !== "backlog");
-  const laneNote = (text: string) => { $("lane-status").textContent = text; };
-  const moveLane = async (lane: Lane, index: number) => {
+  const laneNote = (text: string) => { $(laneNoteId()).textContent = text; };
+  const moveLane = async (lane: Lane, index: number, opener: HTMLElement) => {
     try {
       await call("move_lane", { project_id: projectId, id: lane.id, index, expected: lanes.map((item) => item.id) });
       laneNote(`${lane.name} moved.`);
       await refresh(); void syncNow();
-      $("lane-list").querySelector<HTMLElement>(`[data-lane-id="${CSS.escape(lane.id)}"] .lane-menu`)?.focus(); // the row was moved in the DOM
+      opener.focus(); // its row or column was moved in the DOM
     } catch (error) { laneNote((error as Error).message); }
   };
   const laneStatuses: [string, string][] = [["todo", "To do"], ["doing", "In progress"], ["done", "Done"]];
@@ -1025,6 +1076,7 @@ async function refresh() {
       await call("set_lane_status", { project_id: projectId, id: lane.id, expected: lane.status, status });
       laneNote(`${lane.name} is now ${laneStatuses.find(([value]) => value === status)?.[1]}.`);
       await refresh(); void syncNow();
+      focusIfLost(() => $("board").querySelector<HTMLElement>(".board-lane-menu")); // a lane set to Done can collapse or hide
     } catch (error) { laneNote((error as Error).message); }
   };
   // The per-lane "…" menu, in the card menu's popup; the Backlog lane can only be renamed.
@@ -1035,8 +1087,8 @@ async function refresh() {
     const at = boardLanes.indexOf(lane), board = at >= 0;
     render(html`${menuItem("Rename…", () => manage("lane", lane, false))}
       ${document.querySelector("dialog[open]") ? null : menuItem("Add lane…", () => openSheet("lanes-dialog"))}
-      ${at > 0 ? menuItem("Move left", () => moveLane(lane, at - 1)) : null}
-      ${board && at < boardLanes.length - 1 ? menuItem("Move right", () => moveLane(lane, at + 1)) : null}
+      ${at > 0 ? menuItem("Move left", () => moveLane(lane, at - 1, button)) : null}
+      ${board && at < boardLanes.length - 1 ? menuItem("Move right", () => moveLane(lane, at + 1, button)) : null}
       ${board ? menuGroup("Status", laneStatuses.map(([value, text]) => menuItem(text, () => setLaneStatus(lane, value), lane.status === value))) : null}
       ${board ? menuItem("Delete lane…", () => manage("lane", lane, true)) : null}`, taskMenu);
     placeMenu(button, `Lane actions for ${lane.name}`, false);
@@ -1079,7 +1131,7 @@ async function refresh() {
     @drop=${(event: DragEvent) => { const task = draggedTask; draggedTask = undefined; if (task && tasks.some((item) => item.id === task.id)) { event.preventDefault(); void (row ? dropToCell(task, lane, row.key) : moveTask(task, lane)); } }}>${rail(lane) ? html`<button type="button" class="rail-button" aria-expanded="false" @click=${async () => { setDoneState("expanded"); await refresh(); document.querySelector<HTMLElement>(`#board section[data-lane-id="${CSS.escape(lane.id)}"] h2`)?.focus(); }}>${lane.name}, ${cellTasks.length} ${cellTasks.length === 1 ? "task" : "tasks"}</button>` : html`<h2 tabindex="-1" aria-label=${ifDefined(row ? `${lane.name}, ${row.title}, ${cellTasks.length} ${cellTasks.length === 1 ? "task" : "tasks"}` : undefined)}>${lane.name} <span class="muted" aria-hidden="true">${cellTasks.length}</span></h2>
     <button type="button" class="lane-menu board-lane-menu" tabindex="-1" aria-label=${`Lane actions for ${lane.name}${row ? `, ${row.title}` : ""}`} aria-haspopup="menu" aria-controls="task-menu" aria-expanded="false"
       @click=${(event: Event) => openLaneMenu(lane, event.currentTarget as HTMLButtonElement)}
-      @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openLaneMenu(lane, event.currentTarget as HTMLButtonElement); } }}><span aria-hidden="true">…</span></button><ul>
+      @keydown=${laneKey}><span aria-hidden="true">…</span></button><ul>
     ${repeat(cellTasks, (task) => task.id, (task) => html`<li>${taskButton(task)}${menuButton(task)}</li>`)}</ul>`}</section>`;
   };
   $("board").classList.toggle("swimlanes", swimRows.length > 0);
@@ -1225,19 +1277,25 @@ async function refresh() {
   const here = current;
   palette.project = here ? [
     { name: "Edit project…", run: () => editProject(here) }, { name: "Edit theme…", run: () => openThemeEditor(here) }, { name: "Lanes…", run: () => openSheet("lanes-dialog") }, { name: "Archived tasks…", run: () => openSheet("archived-dialog") },
-    { name: "Export project", run: () => exportProject(here) }, { name: "Archive project", run: () => setProjectArchived(here, true) }] : [];
+    { name: "Export project", run: () => exportProject(here) }, { name: "Archive project", run: () => setProjectArchived(here, true) },
+    // Refresh before focusing: it lifts inert from <main> when the panel was open.
+    { name: "New module…", run: async () => { selectedTask = ""; $("task-detail").hidden = true; setTab("modules"); await refresh(); $("module-form").querySelector("input")?.focus(); } }] : [];
   palette.task = (id) => {
     const item = tasks.find((candidate) => candidate.id === id);
     if (!item || !here) return [];
     const at = lanes.findIndex((lane) => lane.id === item.lane_id);
     return [
       ...(isDone(item) ? [] : [{ name: "Mark done", keys: "Ctrl+Enter", run: () => markDone(item) }]),
+      ...(held(item) ? [{ name: "Release task from agent", run: () => releaseTask(item) }] : []),
       { name: "Edit task", keys: "F2", run: () => renameTask(item, here) },
       { name: pinned("task", item.id) ? "Unpin task" : "Pin task", run: () => togglePin("task", item.id) },
       { name: "Add link…", keys: "Ctrl+Shift+L", run: () => addLinkTo(item.id) },
       ...(lanes[at + 1] ? [{ name: "Move to next lane", keys: "Ctrl+]", run: () => moveTask(item, lanes[at + 1]) }] : []),
       ...(lanes[at - 1] ? [{ name: "Move to previous lane", keys: "Ctrl+[", run: () => moveTask(item, lanes[at - 1]) }] : []),
-      { name: "Copy ID", run: () => copyId(item) }, { name: "Archive task", run: () => setArchive(item, false) }, { name: "Delete task…", keys: "Delete", run: () => deleteTask(item) }];
+      { name: "Copy ID", run: () => copyId(item) }, { name: "Archive task", run: () => setArchive(item, false) }, { name: "Delete task…", keys: "Delete", run: () => deleteTask(item) },
+      // Last, so Enter on a short query still picks the commands above.
+      ...lanes.filter((lane) => lane.id !== item.lane_id).map((lane) => ({ name: `Move task to ${lane.name}`, run: () => moveTask(item, lane) })),
+      ...priorities.filter((value) => value !== item.priority).map((value) => ({ name: `Set task priority to ${capital(value)}`, run: () => changeTask(item, { priority: value }, `priority ${value}`) }))];
   };
   if (!editing) $("task-detail").hidden = !task;
   if (!editing) render(task ? html`<div class="detail-head">
@@ -1261,6 +1319,7 @@ async function refresh() {
         : html`<span class="muted">No labels in this project.</span>`}</dd>
     <dt><label for="pick-module">Module</label></dt><dd><select id="pick-module" @change=${(event: Event) => { const module = modules.find((item) => item.id === (event.target as HTMLSelectElement).value); pick(task, { module: module?.name ?? "" }, module ? `Module set to ${module.name}` : "Module cleared"); }}>
       <option value="">None</option>${modules.map((module) => html`<option value=${module.id} .selected=${live(module.id === task.module_id)}>${module.name}</option>`)}</select></dd>
+    ${held(task) ? html`<dt>Agent</dt><dd>Held by ${task.agent} (${task.agent_session}) <button type="button" class="small" aria-label="Release task from agent" @click=${() => { void releaseTask(task); }}>Release</button></dd>` : null}
     <dt>Created</dt><dd>${timeText(task.created_at)}</dd>
     ${task.completed_at != null ? html`<dt>Completed</dt><dd>${timeText(task.completed_at)}</dd>` : null}
     ${task.commit_id ? html`<dt>Commit</dt><dd><code>${task.commit_id.slice(0, 7)}</code>${task.commit_date ? `, ${dueText(task.commit_date.slice(0, 10))}` : ""}
@@ -1637,7 +1696,10 @@ function syncRoving() {
     card.tabIndex = card === stop ? 0 : -1;
     card.closest("li")?.querySelector<HTMLElement>(".task-menu-button")?.setAttribute("tabindex", card === stop ? "0" : "-1");
   }
-  container.querySelectorAll<HTMLElement>("h2").forEach((header, index) => { header.tabIndex = stop || index ? -1 : 0; });
+  // With no cards, the Kanban board's Tab stop is the first lane menu (arrow keys work there); the List's is its first header.
+  const menus = container.querySelectorAll<HTMLElement>(".board-lane-menu");
+  menus.forEach((button, index) => { button.tabIndex = stop || index ? -1 : 0; });
+  container.querySelectorAll<HTMLElement>("h2").forEach((header, index) => { header.tabIndex = stop || index || menus.length ? -1 : 0; });
 }
 document.addEventListener("focusin", (event) => {
   const card = (event.target as HTMLElement).closest?.<HTMLElement>("#board button[data-task-id], #tasks button[data-task-id]");
@@ -1682,7 +1744,7 @@ const toolbarMenu = (name: string, count: number, label: string, build: () => un
   @keydown=${(event: KeyboardEvent) => { if (event.key === "ArrowDown") { event.preventDefault(); openToolbarMenu(event.currentTarget as HTMLButtonElement, label, build); } }}>${name}${count ? ` (${count})` : ""} <span aria-hidden="true">▾</span></button>`;
 const kinds = ["task", "bug", "feature", "improvement"], priorities = ["none", "low", "medium", "high", "urgent"];
 const displayOptions: [string, string][] = [["id", "Task ID"], ["priority", "Priority"], ["due", "Due date"], ["labels", "Labels"], ["module", "Module"], ["compact", "Compact cards"], ["backlog", "Backlog column"]];
-const saveDisplay = () => setUi("display", JSON.stringify({ ...display, doneWindow }));
+const saveDisplay = () => { if (!projectId) return; displays[projectId] = { ...display, doneWindow }; setUi("displays", JSON.stringify(displays)); };
 const displayMenu = () => html`${displayOptions.map(([key, text]) => checkItem(text, display[key], () => { display[key] = !display[key]; saveDisplay(); }))}
   ${menuGroup("Swimlanes", ([["none", "None"], ["module", "Module"], ["priority", "Priority"], ["label", "Label"]] as const).map(([value, text]) => checkItem(text, swimlaneOf(projectId) === value, () => { if (projectId) { swimlanes[projectId] = value; setUi("swimlanes", JSON.stringify(swimlanes)); $("board-status").textContent = `Swimlanes: ${text}.`; } }, true)))}
   ${menuGroup("Done lane", ([["expanded", "Expanded"], ["collapsed", "Collapsed"], ["hidden", "Hidden"]] as const).map(([value, text]) => checkItem(text, doneStateOf(projectId) === value, () => setDoneState(value), true)))}
@@ -2057,6 +2119,8 @@ const shortcuts: [string, string][] = [["Ctrl+K", "Commands and search"], ["Alt+
   ["Ctrl+,", "Settings"], ["F1", "Keyboard shortcuts"], ["Alt+1 to Alt+9", "Open the Nth project"], ["Ctrl+Alt+Left / Right", "Previous or next project"], ["F2", "Edit the focused task"],
   ["Ctrl+[ / Ctrl+]", "Move the focused task between lanes"], ["Delete", "Delete the focused task"], ["Ctrl+Enter", "Mark the focused task done"], ["Ctrl+B / Ctrl+I", "Bold or italic in notes"]];
 const shortcutList = html`<dl class="shortcuts">${shortcuts.map(([keys, text]) => html`<dt><kbd>${keys}</kbd></dt><dd>${text}</dd>`)}</dl>`;
+// Lane messages go to the Lanes dialog when it is open, else to the board (the lane menu is also on the Kanban board).
+const laneNoteId = () => $<HTMLDialogElement>("lanes-dialog").open ? "lane-status" : "board-status";
 const shortcutsDialog = $<HTMLDialogElement>("shortcuts-dialog");
 const openShortcuts = () => {
   if (document.querySelector("dialog[open]")) return;
@@ -2065,6 +2129,7 @@ const openShortcuts = () => {
     <ul class="help">
       <li>Tab enters the board or list as one stop, and Tab again reaches the card's actions button.</li>
       <li>Arrow keys, Home and End move between tasks.</li>
+      <li>On the Kanban board, Up from a lane's first task reaches its Lane actions button; Left and Right move between lanes, Down goes back to the tasks.</li>
       <li>In the List, tasks sit under a header for each lane: Page Down and Page Up move between headers, Enter on a header goes to its first task, and Esc on a task goes back to its header.</li>
       <li>F2 edits the focused task, Ctrl+Enter marks it done and Delete deletes it.</li>
       <li>Ctrl+[ and Ctrl+] move the focused task between lanes.</li>
