@@ -1,0 +1,41 @@
+# Builds the pinned upstream `openboard` command on all three systems and runs the upstream sync
+# connector's fixtures against it.
+name: Upstream sync
+
+on:
+  pull_request:
+    paths:
+      - "connectors/upstream-sync/**"
+      - ".github/workflows/upstream-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: igorsyrbu/openboard
+          ref: 02d10afa3a9b5ac0af4683f3002d7e167facbb81
+          path: upstream
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream/core
+      - name: Build the upstream command
+        run: cargo build --locked --release --bin openboard
+        working-directory: upstream/core
+      - name: Fixtures
+        shell: bash
+        run: python connectors/upstream-sync/fixtures.py upstream/core/target/release/openboard fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixtures-${{ matrix.os }}
+          path: fixtures
