@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import bridge
@@ -28,6 +29,55 @@ def package(folder):
     return folder
 
 
+def join(folder, exes, server, url, claimed, check):
+    """A second computer, with a board of its own, meets the server that holds the first one's."""
+    server_exe, upstream_exe = exes
+    other = bridge.Upstream(upstream_exe, folder / "other" / "upstream.sqlite")
+    fork = bridge.Upstream(server_exe, folder / "server.sqlite")
+    Path(other.store).parent.mkdir()
+    Path(other.store).touch()
+    other.run("project-add", "Mine", "--key", "MINE")
+    other.run("add", "MINE", "Only on the second computer")
+    first = os.environ["OPENBOARD_CONNECTORS"]
+    os.environ["OPENBOARD_CONNECTORS"] = str(folder / "other" / "connectors")
+
+    def host(*args):
+        done = subprocess.run([upstream_exe, "--store", other.store, "connector", *args],
+                              capture_output=True, encoding="utf-8")
+        return done.returncode, done.stdout + done.stderr
+
+    def titles(side):
+        return sorted(t["title"] for t in json.loads(side.run("export"))["tasks"])
+
+    host("add", str(folder / "package"), "--yes")
+    host("set", "server-sync", "server", url)
+    time.sleep(30 - time.time() % 30 + 0.5)  # the server takes each code once
+    host("set", "server-sync", "code", code(claimed["totp"]))
+    done, out = host("run", "server-sync", "--check")
+    check("the second computer signs in", done == 0, out)
+
+    mine, theirs = titles(other), titles(fork)
+    done, out = host("run", "server-sync")
+    check("two boards with data: it asks", "Merge the two boards?" in out, out)
+    done, out = host("run", "server-sync")
+    check("and asks again until answered", "Merge the two boards?" in out, out)
+    check("with nothing moved", (titles(other), titles(fork)) == (mine, theirs), [titles(other), titles(fork)])
+    done, out = host("run", "server-sync", "--action", "not-now")
+    done, out = host("run", "server-sync")
+    check("Not Now stops the asking", "Merge the two boards?" not in out and "Not syncing" in out, out)
+    check("and still moves nothing", (titles(other), titles(fork)) == (mine, theirs), titles(fork))
+    done, out = host("run", "server-sync", "--action", "merge")
+    host("run", "server-sync")
+    both = sorted(mine + theirs)
+    check("Merge puts both on both", titles(other) == both and titles(fork) == both,
+          [out, titles(other), titles(fork)])
+    copies = list((folder / "home").rglob("*.before-merge.json"))
+    check("after saving a copy of the board", len(copies) == 1 and "Only on the second computer"
+          in copies[0].read_text(encoding="utf-8"), copies)
+    done, out = host("remove", "server-sync", "--yes")
+    os.environ["OPENBOARD_CONNECTORS"] = first
+
+
 def main(server_exe, upstream_exe):
     failures = []
 
@@ -36,6 +86,7 @@ def main(server_exe, upstream_exe):
         if not ok:
             failures.append(name)
 
+    exes = (server_exe, upstream_exe)
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         os.environ.update(OPENBOARD_CONNECTORS=str(folder / "connectors"), OPENBOARD_SECRETS="file",
@@ -92,6 +143,8 @@ def main(server_exe, upstream_exe):
             token = next((folder / "home").rglob("*.token")).read_text()
             done, log = host("log", "server-sync")
             check("nor in the log", token not in log, "token found")
+
+            join(folder, exes, server, url, claimed, check)
 
             done, out = host("remove", "server-sync", "--yes")
             check("removing signs out", done == 0 and not list((folder / "home").rglob("*.token")), out)

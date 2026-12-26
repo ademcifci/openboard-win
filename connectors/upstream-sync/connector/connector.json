@@ -9,6 +9,10 @@
   "permissions": ["read", "apply", "network"],
   "check": true,
   "on_remove": true,
+  "actions": [
+    { "id": "merge", "label": "Merge Boards" },
+    { "id": "not-now", "label": "Not Now", "hidden": true }
+  ],
   "settings": [
     { "key": "server", "label": "Server address", "type": "url", "required": true,
       "placeholder": "https://example.com/openboard",

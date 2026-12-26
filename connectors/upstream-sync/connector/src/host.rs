@@ -1,10 +1,12 @@
-//! Run by upstream's connector host: `run`, `check` and `remove`, with the settings as JSON on stdin.
+//! Run by upstream's connector host: `run`, `check`, `remove` and the `merge` and `not-now` actions, with
+//! the settings as JSON on stdin.
 
 use crate::changes::hex16;
 use crate::io::{now_ms, Server, Upstream};
-use crate::state::{int, text, State};
+use crate::state::{int, text, State, PROTOCOL};
 use crate::sync::sync;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -175,7 +177,84 @@ fn check(server: &Server, home: &Home, code: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn run(upstream: &Upstream, server: &Server, home: &Home) -> Result<(), Failure> {
+/// The ids of the projects the server holds, read without sending or keeping anything.
+fn server_projects(server: &Server, device: &str, token: &str) -> Result<BTreeSet<String>, String> {
+    let (mut projects, mut vector) = (BTreeSet::new(), serde_json::Map::new());
+    loop {
+        let body = json!({ "protocol": PROTOCOL, "device": device, "vector": vector,
+            "changes": { "vector": {}, "cells": [], "orders": [], "tombstones": [] } });
+        let (status, reply) = server.post("/v1/sync", &body, token)?;
+        if status != 200 {
+            return Err(format!("server {status}: {reply}"));
+        }
+        let changes = &reply["changes"];
+        for cell in changes["cells"].as_array().into_iter().flatten() {
+            if cell["t"] == "project" {
+                projects.insert(text(&cell["r"]).to_string());
+            }
+        }
+        vector.extend(changes["through"].as_object().cloned().unwrap_or_default());
+        if reply["more"] != true {
+            return Ok(projects);
+        }
+    }
+}
+
+fn question(mine: usize, theirs: usize) {
+    let count = |n: usize| if n == 1 { "1 project".to_string() } else { format!("{n} projects") };
+    say(json!({ "status": "Waiting for you: merge the boards?" }));
+    say(json!({ "question": {
+        "title": "Merge the two boards?",
+        "message": format!(
+            "This computer has {} and your server has {}. Merge puts them all together on both, and saves a copy of \
+             this computer's board first. Projects with the same name stay separate. Not Now leaves both as they are.",
+            count(mine), count(theirs)),
+        "choices": [{ "action": "merge", "label": "Merge" }, { "action": "not-now", "label": "Not Now" }],
+    } }));
+}
+
+/// Whether this first contact may go ahead. Boards that both hold projects, and not the same ones, are
+/// merged only when the person says so.
+fn may_join(
+    upstream: &Upstream,
+    server: &Server,
+    home: &Home,
+    token: &str,
+    merge: bool,
+) -> Result<bool, Failure> {
+    let export = upstream.export()?;
+    if merge {
+        let copy = home.path("before-merge.json");
+        std::fs::write(&copy, export.to_string()).map_err(|e| format!("{}: {e}", copy.display()))?;
+        eprintln!("This computer's board before merging: {}", copy.display());
+        return Ok(true);
+    }
+    let waiting = "Not syncing until you choose Merge Boards";
+    match home.read("ask").as_deref() {
+        Some("not-now") => say(json!({ "status": waiting })),
+        // Asked already: ask again without reading the whole server every minute.
+        Some(counts) => {
+            let (mine, theirs) = counts.split_once(' ').unwrap_or_default();
+            question(mine.parse().unwrap_or(0), theirs.parse().unwrap_or(0));
+        }
+        None => {
+            let mine: BTreeSet<String> =
+                export["projects"].as_array().into_iter().flatten().map(|p| text(&p["id"]).into()).collect();
+            if mine.is_empty() {
+                return Ok(true);
+            }
+            let theirs = server_projects(server, &device(home)?, token)?;
+            if theirs.is_empty() || theirs == mine {
+                return Ok(true);
+            }
+            home.write("ask", &format!("{} {}", mine.len(), theirs.len()))?;
+            question(mine.len(), theirs.len());
+        }
+    }
+    Ok(false)
+}
+
+fn run(upstream: &Upstream, server: &Server, home: &Home, merge: bool) -> Result<(), Failure> {
     let lock = std::fs::File::create(home.path("lock")).map_err(|e| format!("Cannot lock: {e}"))?;
     if lock.try_lock().is_err() {
         say(json!({ "status": "Another sync is running" }));
@@ -187,6 +266,10 @@ fn run(upstream: &Upstream, server: &Server, home: &Home) -> Result<(), Failure>
         return Err(Failure::from("This version of OpenBoard is newer or older than Server Sync knows. Update both.".to_string()));
     }
     let path = home.path("json").to_string_lossy().into_owned();
+    // With no state, this computer has never synced with this server.
+    if !home.path("json").exists() && !may_join(upstream, server, home, &token, merge)? {
+        return Ok(());
+    }
     let mut state: State = match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -248,8 +331,17 @@ fn answer(command: &str) -> Result<(), Failure> {
     let home = Home::new(&var("OPENBOARD_STORE")?, url)?;
     match command {
         "check" => check(&server, &home, text(&settings["code"])),
-        "run" => run(&upstream, &server, &home),
-        _ => remove(&server, &home),
+        "run" => run(&upstream, &server, &home, false),
+        "merge" => run(&upstream, &server, &home, true),
+        "not-now" => {
+            if !home.path("json").exists() {
+                home.write("ask", "not-now")?;
+            }
+            say(json!({ "status": "Not syncing until you choose Merge Boards" }));
+            Ok(())
+        }
+        "remove" => remove(&server, &home),
+        other => Err(Failure::from(format!("Server Sync doesn't know '{other}'."))),
     }
 }
 

@@ -9,8 +9,8 @@ macOS, Windows and Linux sync with a self-hosted OpenBoard HTTP sync server.
 temporary stores. Set `BRIDGE_BIN` to the Rust binary, built with `--features test-hooks`, to run them
 against it. `test_host.py` installs it into upstream's connector host.
 
-**Not safe for a real board yet:** where both this computer and the server already hold data, it merges
-them without asking first.
+**Two boards that both hold data** are merged only when you say so: on first contact it asks **Merge**
+or **Not Now**, and Merge saves a copy of this computer's board first. A **Merge Boards** button stays.
 
 To try it: `cargo build --release` in `connector/`, put `connector.json` and `bin/openboard-http-sync`
 in a folder, then `openboard connector add FOLDER`. Set the server address and a code from your

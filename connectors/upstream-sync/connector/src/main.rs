@@ -19,8 +19,13 @@ fn run() -> Result<(), String> {
     match args.next().as_deref() {
         Some("sync") => {}
         // Says why on stdout, as the host expects.
-        Some(command @ ("run" | "check" | "remove")) if !host::call(command) => return Err(String::new()),
-        Some("run" | "check" | "remove") => return Ok(()),
+        Some("action") => {
+            let id = args.next().ok_or(USAGE)?;
+            return if host::call(&id) { Ok(()) } else { Err(String::new()) };
+        }
+        Some(command @ ("run" | "check" | "remove")) => {
+            return if host::call(command) { Ok(()) } else { Err(String::new()) };
+        }
         _ => return Err(USAGE.into()),
     }
     let mut flags = HashMap::new();
