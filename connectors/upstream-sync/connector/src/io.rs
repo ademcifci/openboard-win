@@ -152,3 +152,9 @@ pub fn save(path: &str, state: &State) -> Result<(), String> {
         std::fs::rename(&temporary, path).map_err(failed)
     })
 }
+
+pub fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut data = vec![0; bytes];
+    getrandom::fill(&mut data).map_err(|e| format!("No random numbers: {e}"))?;
+    Ok(data.iter().map(|b| format!("{b:02x}")).collect())
+}
