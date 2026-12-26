@@ -406,6 +406,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
     )?;
     fix_status(tx)?;
     renumber(tx, &own, &mut s)?;
+    rename_keys(tx)?;
     merge_labels(tx, &touched, &mut s)?;
     break_cycles(tx, &touched, &mut s)?;
     Ok(s)
@@ -589,6 +590,29 @@ fn alias(tx: &Connection, label: &str) -> Result<Option<String>, CoreError> {
         at = next;
     }
     Ok((at != label).then_some(at))
+}
+
+/// Two projects with one key: the one created later (creation stamp, then id) gets the next free key, as upstream's
+/// `apply` does, or `WEB-12` would name two tasks. Any device does it, since a project's creator may be a connector
+/// that never applies a change set; two doing it at once choose the same key from the same projects. Runs with capture
+/// on, so the new key reaches the peers.
+fn rename_keys(tx: &Connection) -> Result<(), CoreError> {
+    let shared: Vec<(String, String)> = tx
+        .prepare("SELECT id, key FROM project WHERE key IN (SELECT key FROM project GROUP BY key HAVING count(*) > 1)")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut groups: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    for (id, key) in shared {
+        let hlc = cell_stamp(tx, "project", &id, "present")?.map_or(i64::MAX, |(hlc, _)| hlc);
+        groups.entry(key).or_default().push((hlc, id));
+    }
+    for (key, mut projects) in groups {
+        projects.sort();
+        for (_, id) in projects.into_iter().skip(1) {
+            tx.execute("UPDATE project SET key = ?2 WHERE id = ?1", [&id, &db::unique_key(tx, &key, &id)?])?;
+        }
+    }
+    Ok(())
 }
 
 /// Two labels of one name in a project become one, the lower id, as for pins and links: the app's agent commands

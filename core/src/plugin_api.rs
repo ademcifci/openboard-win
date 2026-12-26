@@ -39,6 +39,11 @@ pub fn project(conn: &Connection, id: &str) -> Result<Project, CoreError> {
     db::project(conn, id)
 }
 
+/// `base`, or `base` with the first number that makes it a key no other project has.
+pub fn unique_key(conn: &Connection, base: &str, project_id: &str) -> Result<String, CoreError> {
+    db::unique_key(conn, base, project_id)
+}
+
 pub fn take_task_number(conn: &Connection, project_id: &str) -> Result<i64, CoreError> {
     db::take_task_number(conn, project_id)
 }
