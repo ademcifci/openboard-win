@@ -11,6 +11,8 @@ against it. `test_host.py` installs it into upstream's connector host.
 
 **Two boards that both hold data** are merged only when you say so: on first contact it asks **Merge**
 or **Not Now**, and Merge saves a copy of this computer's board first. A **Merge Boards** button stays.
+Two projects with the same key end up with different keys on the two sides; the status says which, until
+one is renamed.
 
 To try it: `cargo build --release` in `connector/`, put `connector.json` and `bin/openboard-http-sync`
 in a folder, then `openboard connector add FOLDER`. Set the server address and a code from your

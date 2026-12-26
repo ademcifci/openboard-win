@@ -177,6 +177,20 @@ fn check(server: &Server, home: &Home, code: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Projects whose key here is not the one the server holds, as (here, there). Upstream renames a second
+/// project with the same key without telling anyone, so `WEB-12` can mean different tasks on each side.
+fn renamed_keys<'a>(state: &'a State, export: &'a Value) -> Vec<(&'a str, &'a str)> {
+    export["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let held = state.stamps.get(&format!("project|{}|key", text(&p["id"])))?;
+            (held.v != p["key"]).then(|| (text(&p["key"]), text(&held.v)))
+        })
+        .collect()
+}
+
 /// The ids of the projects the server holds, read without sending or keeping anything.
 fn server_projects(server: &Server, device: &str, token: &str) -> Result<BTreeSet<String>, String> {
     let (mut projects, mut vector) = (BTreeSet::new(), serde_json::Map::new());
@@ -294,6 +308,9 @@ fn run(upstream: &Upstream, server: &Server, home: &Home, merge: bool) -> Result
     }
     if counts.applied > 0 {
         parts.push(format!("received {}", counts.applied));
+    }
+    for (here, there) in renamed_keys(&state, &upstream.export()?) {
+        parts.push(format!("{here} here is {there} on your server: two projects share a key, so rename one"));
     }
     if counts.held > 0 {
         parts.push(format!("{} not applied yet (see the log)", counts.held));

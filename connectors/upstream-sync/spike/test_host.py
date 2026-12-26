@@ -38,6 +38,7 @@ def join(folder, exes, server, url, claimed, check):
     Path(other.store).touch()
     other.run("project-add", "Mine", "--key", "MINE")
     other.run("add", "MINE", "Only on the second computer")
+    other.run("project-add", "Also shared", "--key", "SHR")  # the same key as the first computer's
     first = os.environ["OPENBOARD_CONNECTORS"]
     os.environ["OPENBOARD_CONNECTORS"] = str(folder / "other" / "connectors")
 
@@ -74,8 +75,48 @@ def join(folder, exes, server, url, claimed, check):
     copies = list((folder / "home").rglob("*.before-merge.json"))
     check("after saving a copy of the board", len(copies) == 1 and "Only on the second computer"
           in copies[0].read_text(encoding="utf-8"), copies)
+
+    done, out = host("run", "server-sync")
+    check("two projects with one key are pointed out", "two projects share a key" in out, out)
+    renamed = next(p for p in json.loads(other.run("export"))["projects"] if p["name"] == "Shared")
+    wall = int(time.time() * 1000)
+    line = {"id": "0123456789abcdef:9", "clock": f"{wall:013}-0000-0123456789abcdef", "at": wall,
+            "device": "0123456789abcdef", "actor": "test", "entity": "project", "entity_id": renamed["id"],
+            "project_id": renamed["id"], "op": "set", "field": "key", "old": renamed["key"], "new": "OLD"}
+    other.run("apply", stdin=json.dumps(line) + "\n")
+    host("run", "server-sync")
+    done, out = host("run", "server-sync")
+    check("and no longer once one is renamed", done == 0 and "share a key" not in out, out)
+
     done, out = host("remove", "server-sync", "--yes")
+    empty(folder, exes, url, claimed, fork, check)
     os.environ["OPENBOARD_CONNECTORS"] = first
+
+
+def empty(folder, exes, url, claimed, fork, check):
+    """A third computer with nothing on it: nothing to merge, so nothing to ask."""
+    upstream_exe = exes[1]
+    store = folder / "third" / "upstream.sqlite"
+    store.parent.mkdir()
+    store.touch()
+    third = bridge.Upstream(upstream_exe, store)
+    os.environ["OPENBOARD_CONNECTORS"] = str(folder / "third" / "connectors")
+
+    def host(*args):
+        done = subprocess.run([upstream_exe, "--store", str(store), "connector", *args],
+                              capture_output=True, encoding="utf-8")
+        return done.returncode, done.stdout + done.stderr
+
+    host("add", str(folder / "package"), "--yes")
+    host("set", "server-sync", "server", url)
+    time.sleep(30 - time.time() % 30 + 0.5)
+    host("set", "server-sync", "code", code(claimed["totp"]))
+    host("run", "server-sync", "--check")
+    done, out = host("run", "server-sync")
+    titles = lambda side: sorted(t["title"] for t in json.loads(side.run("export"))["tasks"])
+    check("an empty computer is not asked", done == 0 and "Merge the two boards?" not in out, out)
+    check("and gets the whole board", titles(third) == titles(fork) and titles(third), [titles(third), titles(fork)])
+    host("remove", "server-sync", "--yes")
 
 
 def main(server_exe, upstream_exe):
