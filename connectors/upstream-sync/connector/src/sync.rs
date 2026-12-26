@@ -6,7 +6,7 @@ use crate::lines::{refs, tasks_of, to_lines};
 use crate::state::*;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Bytes of changes in one request; the server refuses a body over 8 MiB.
 const MAX_PUSH: usize = 4 << 20;
@@ -23,6 +23,7 @@ pub struct Counts {
     older: i64,
     refused: i64,
     refusals: Vec<Value>,
+    held: usize,
 }
 
 fn max_push() -> usize {
@@ -192,22 +193,122 @@ fn lane_orders(lines: &[Value], export: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// What the first round sends besides `lines`; drops from `lines` the edits to rows that are gone.
+///
+/// Rows with no `create` in the feed go up as `create` lines at the oldest clock. An edit to such a row
+/// that has since gone would reach the server with no row to land on, and it would refuse the page.
+fn older_than_feed(feed: &[Value], lines: &mut Vec<Value>, export: &Value) -> Vec<Value> {
+    let rows = |entity: &str| export[export_key(entity)].as_array().into_iter().flatten();
+    let made: HashSet<&str> =
+        feed.iter().filter(|x| x["op"] == "create").map(|x| text(&x["entity_id"])).collect();
+    let here: HashSet<&str> = ENTITIES.iter().flat_map(|t| rows(t)).map(|row| text(&row["id"])).collect();
+    lines.retain(|x| {
+        let id = text(&x["entity_id"]);
+        x["op"] == "delete" || id.is_empty() || made.contains(id) || here.contains(id)
+    });
+    let tasks: HashMap<&str, &Value> = rows("task").map(|t| (text(&t["id"]), &t["project_id"])).collect();
+    let old: Vec<(&str, &Value)> = ENTITIES
+        .iter()
+        .flat_map(|t| rows(t).map(|row| (*t, row)))
+        .filter(|(_, row)| !made.contains(text(&row["id"])))
+        .collect();
+
+    let line = |entity: &str, id: &Value, project: &Value, op: &str, counter: u8, rest: Value| {
+        let mut line = json!({ "clock": format!("{:013}-{counter:04x}-base", 1), "entity": entity,
+            "entity_id": id, "project_id": project, "op": op });
+        if let (Some(line), Value::Object(rest)) = (line.as_object_mut(), rest) {
+            line.extend(rest);
+        }
+        line
+    };
+    let mut base = vec![];
+    for (entity, row) in &old {
+        let id = &row["id"];
+        let project = if *entity == "project" {
+            id.clone()
+        } else if truthy(&row["project_id"]) {
+            row["project_id"].clone()
+        } else {
+            let task = if truthy(&row["source_item"]) { &row["source_item"] } else { &row["task_id"] };
+            tasks.get(text(task)).map_or_else(|| json!(""), |p| (*p).clone())
+        };
+        let at = if truthy(&row["created_at"]) { row["created_at"].clone() } else { json!(0) };
+        let rest = json!({ "new": row, "base": true, "id": format!("base:{}", text(id)), "at": at });
+        base.push(line(entity, id, &project, "create", 0, rest));
+        if *entity == "task" && truthy(&row["label_ids"]) {
+            let labels: BTreeSet<&str> = row["label_ids"].as_array().into_iter().flatten().map(text).collect();
+            let rest = json!({ "field": "label_ids", "old": [], "new": labels, "at": 0 });
+            base.push(line(entity, id, &project, "set", 1, rest));
+        }
+    }
+    let ordered = |entity: &str, key: &str, owner: &str| {
+        let mut listed: Vec<&Value> = rows(entity).filter(|x| x[key] == owner).collect();
+        listed.sort_by(|a, b| order(&a["sort_order"], &b["sort_order"]));
+        listed.iter().map(|x| x["id"].clone()).collect::<Vec<_>>()
+    };
+    let owners = |entity: &str, key: &str| -> BTreeSet<&str> {
+        old.iter().filter(|(t, _)| *t == entity).map(|(_, row)| text(&row[key])).collect()
+    };
+    for project in owners("lane", "project_id") {
+        let rest = json!({ "field": "lanes", "new": ordered("lane", "project_id", project) });
+        base.push(line("project", &json!(project), &json!(project), "order", 0, rest));
+    }
+    let covered: HashSet<&str> = lines
+        .iter()
+        .filter(|x| x["entity"] == "task" && x["op"] == "create")
+        .map(|x| text(&x["new"]["lane_id"]))
+        .collect();
+    for lane in owners("task", "lane_id") {
+        if !covered.contains(lane) {
+            let rest = json!({ "field": "tasks", "new": ordered("task", "lane_id", lane) });
+            base.push(line("lane", &json!(lane), &json!(""), "order", 0, rest));
+        }
+    }
+    base
+}
+
+/// What a line writes: a newer one that writes the same makes a held one pointless.
+fn replaces(line: &Value) -> (String, String, bool, String) {
+    let op = text(&line["op"]);
+    let what = match op {
+        "archive" | "restore" => "archived",
+        _ if truthy(&line["field"]) => text(&line["field"]),
+        _ => op,
+    };
+    (text(&line["entity"]).into(), text(&line["entity_id"]).into(), op == "order", what.into())
+}
+
 /// Step 1: what upstream changed is stamped and saved before any request, so a retry sends the same stamps.
 fn journal(upstream: &Upstream, state: &mut State, path: &str) -> Result<(), String> {
-    let lines = upstream
-        .run(&["changes", "--since", &state.seq.to_string()], None)?
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("openboard changes: {e}"))?;
-    let Some(last) = lines.last() else { return Ok(()) };
-    state.seq = int(&last["seq"]);
+    let read = |since: i64| {
+        upstream
+            .run(&["changes", "--since", &since.to_string()], None)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("openboard changes: {e}"))
+    };
+    let (first, since) = (!state.based, state.seq);
+    let lines = read(since)?;
+    if lines.is_empty() && !first {
+        return Ok(());
+    }
+    if let Some(last) = lines.last() {
+        state.seq = int(&last["seq"]);
+    }
     let mut theirs: Vec<Value> =
-        lines.into_iter().filter(|x| !state.ours.iter().any(|d| x["device"] == d.as_str())).collect();
+        lines.iter().filter(|x| !state.ours.iter().any(|d| x["device"] == d.as_str())).cloned().collect();
     let export = upstream.export()?;
+    let mut all = vec![];
+    if first {
+        let whole = if since == 0 { lines } else { read(0)? };
+        all = older_than_feed(&whole, &mut theirs, &export);
+        state.based = true;
+    }
     archive_times(&mut theirs, &export);
     theirs.extend(lane_orders(&theirs, &export));
-    state.pending = Some(to_changes(state, &theirs, &export)?);
+    all.append(&mut theirs);
+    state.pending = Some(to_changes(state, &all, &export)?);
     save(path, state)
 }
 
@@ -257,19 +358,39 @@ pub fn sync(upstream: &Upstream, server: &Server, state: &mut State, path: &str)
             .flat_map(|r| &r.orders)
             .map(|o| format!("{}|{}", text(&o["t"]), text(&o["r"])))
             .collect();
-        let export = upstream.export()?;
-        let mut lines = to_lines(state, &inbox, &export, &unsent);
-        for gone in inbox.tombstones.values() {
-            if gone["t"] == "item_link" {
-                state.held.shift_remove(text(&gone["r"]));
+        let mut export = upstream.export()?;
+        for entry in state.held.values() {
+            // A row whose create was refused still takes the server's edits.
+            let line = &entry["line"];
+            if line["op"] == "create" {
+                if let Some(rows) = export[export_key(text(&line["entity"]))].as_array_mut() {
+                    if rows.iter().all(|x| x["id"] != line["entity_id"]) {
+                        rows.push(line["new"].clone());
+                    }
+                }
             }
         }
+        let lines = to_lines(state, &inbox, &export, &unsent);
+        let gone: HashSet<&str> = inbox.tombstones.values().map(|x| text(&x["r"])).collect();
+        let coming: HashSet<_> = lines.iter().map(replaces).collect();
+        state.held.retain(|_, entry| {
+            let line = &entry["line"];
+            !gone.contains(text(&line["entity_id"])) && !coming.contains(&replaces(line))
+        });
         // Pages already held stay in the state until the cursors move: their own cursor has moved past them.
         state.inbox = held_pages.then_some(inbox);
-        let coming: HashSet<String> = lines.iter().map(|x| text(&x["entity_id"]).into()).collect();
-        // Last: after what may break the loop.
-        lines.extend(state.held.iter().filter(|(link, _)| !coming.contains(*link)).map(|(_, x)| x.clone()));
-        let mut looped: HashSet<String> = HashSet::new();
+        let now = now_ms();
+        // A link refused as a loop goes last, after what may break the loop; a refused create goes first.
+        let (last, mut ordered): (Vec<Value>, Vec<Value>) = state
+            .held
+            .values()
+            .filter(|entry| int(&entry["due"]) <= now)
+            .map(|entry| entry["line"].clone())
+            .partition(|line| line["entity"] == "link");
+        ordered.extend(lines);
+        ordered.extend(last);
+        let lines = ordered;
+        let mut reasons: HashMap<String, String> = HashMap::new();
         if !lines.is_empty() {
             save(path, state)?; // the made-up device ids must survive a crash, or their lines echo back
             crash("before-apply");
@@ -280,18 +401,25 @@ pub fn sync(upstream: &Upstream, server: &Server, state: &mut State, path: &str)
             counts.older += int(&summary["older"]);
             counts.refused += int(&summary["refused"]);
             for refusal in summary["refusals"].as_array().into_iter().flatten() {
-                if text(&refusal["reason"]).contains("blocking cycle") {
-                    looped.insert(text(&refusal["id"]).into());
-                }
+                reasons.insert(text(&refusal["id"]).into(), text(&refusal["reason"]).into());
                 counts.refusals.push(refusal.clone());
             }
         }
         crash("after-apply");
-        state.held = lines
-            .into_iter()
-            .filter(|x| x["entity"] == "link" && looped.contains(text(&x["id"])))
-            .map(|x| (text(&x["entity_id"]).to_string(), x))
-            .collect();
+        for line in lines {
+            let id = text(&line["id"]).to_string();
+            let entry = state.held.shift_remove(&id);
+            let Some(reason) = reasons.get(&id) else { continue };
+            let tries = entry.map_or(0, |e| int(&e["tries"]) + 1);
+            // Again next round, then ever less often: upstream writes a History row for each refusal.
+            let wait = if tries == 0 || reason.contains("blocking cycle") {
+                0
+            } else {
+                (60_000_i64 << (tries - 1).min(20)).min(86_400_000)
+            };
+            state.held.insert(id, json!({ "line": line, "tries": tries, "due": now + wait }));
+        }
+        counts.held = state.held.len();
 
         // Step 2: only now move the cursors. Revivals are queued in the same save.
         let queued = if state.deleted.is_empty() {

@@ -100,7 +100,10 @@ pub struct State {
     pub label_h: IndexMap<String, i64>,
     #[serde(default)]
     pub names: IndexMap<String, Value>,
-    /// Link id -> the line upstream refused as a loop.
+    /// Whether rows older than the feed have gone up.
+    #[serde(default)]
+    pub based: bool,
+    /// Line id -> {line, tries, due}: refused by upstream, to offer again.
     #[serde(default)]
     pub held: IndexMap<String, Value>,
 }

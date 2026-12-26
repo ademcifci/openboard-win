@@ -6,6 +6,10 @@ A server delete wins over a later server edit. A task the server deleted is sent
 is still live upstream after the delete was applied there: it was restored, or edited after the delete
 and before upstream heard of it. Editing the archived copy does not revive it.
 
+The first round also sends every row the feed has no `create` for (it is older than the feed), at the
+oldest clock, so that any real edit wins over it. A server change upstream refuses is kept and offered
+again, less and less often, until it goes through or something newer replaces it.
+
 Upstream changes a task's label list as one field; the server holds one row per task and label. The
 bridge sends what was added and removed, and builds the list again on the way down.
 
@@ -115,6 +119,8 @@ def new_state(token, device):
     return {"instance": secrets.token_hex(4), "token": token, "device": device, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
             "split": False, "order_h": {},  # an upload in parts, and the newest order sent per list
             "deleted": {},  # server tombstones: id -> HLC
+            "based": False,  # whether rows older than the feed have gone up
+            "held": {},  # line id -> {line, tries, due}: refused by upstream, to offer again
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
 
 
@@ -243,7 +249,7 @@ def to_changes(state, lines, export):
                 row.update({f"{k}_id": item if k == kind else None for k in PIN_KINDS})
             for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
                 cell(t, r, c, v, line)
-            if t == "task":
+            if t == "task" and not line.get("base"):  # old rows are not news for History
                 if line.get("revive"):
                     history(line, "restored")
                 else:
@@ -592,20 +598,68 @@ def _binary_sync(exe, upstream, server, state, save, crash):
     return json.loads(done.stdout)
 
 
+def older_than_feed(feed, lines, export):
+    """What the first round sends besides `lines`, and `lines` without edits to rows that are gone.
+
+    Rows with no `create` in the feed go up as `create` lines at the oldest clock. An edit to such a row
+    that has since gone would reach the server with no row to land on, and it would refuse the page.
+    """
+    made = {x["entity_id"] for x in feed if x["op"] == "create"}
+    here = {row["id"] for entity in ENTITIES for row in export_rows(export, entity)}
+    lines = [x for x in lines if x["op"] == "delete" or not x["entity_id"] or x["entity_id"] in made | here]
+    tasks = {t["id"]: t["project_id"] for t in export["tasks"]}
+    base = []
+
+    def line(entity, entity_id, project_id, op, counter=0, **rest):
+        base.append({"clock": f"{1:013}-{counter:04x}-base", "entity": entity, "entity_id": entity_id,
+                     "project_id": project_id, "op": op, **rest})
+
+    old = [(entity, row) for entity in ENTITIES for row in export_rows(export, entity) if row["id"] not in made]
+    for entity, row in old:
+        project = row["id"] if entity == "project" else row.get("project_id") or tasks.get(
+            row.get("source_item") or row.get("task_id"), "")
+        line(entity, row["id"], project, "create", new=row, base=True, id=f"base:{row['id']}",
+             at=row.get("created_at") or 0)
+        if entity == "task" and row["label_ids"]:
+            line(entity, row["id"], project, "set", 1, field="label_ids", old=[], new=sorted(row["label_ids"]), at=0)
+    ordered = lambda rows: [x["id"] for x in sorted(rows, key=lambda x: x["sort_order"])]
+    for project in sorted({row["project_id"] for entity, row in old if entity == "lane"}):
+        line("project", project, project, "order", field="lanes",
+             new=ordered(x for x in export["lanes"] if x["project_id"] == project))
+    covered = {x["new"]["lane_id"] for x in lines if x["entity"] == "task" and x["op"] == "create"}
+    for lane in sorted({row["lane_id"] for entity, row in old if entity == "task"} - covered):
+        line("lane", lane, "", "order", field="tasks", new=ordered(x for x in export["tasks"] if x["lane_id"] == lane))
+    return base, lines
+
+
+def replaces(line):
+    """What a line writes: a newer one that writes the same makes a held one pointless."""
+    what = "archived" if line["op"] in ("archive", "restore") else line.get("field") or line["op"]
+    return line["entity"], line["entity_id"], line["op"] == "order", what
+
+
 def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
     if os.environ.get("BRIDGE_BIN"):
         return _binary_sync(os.environ["BRIDGE_BIN"], upstream, server, state, save, crash)
-    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
+    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": [], "held": 0}
 
     # 1. Journal what upstream changed before any request, so a retry sends the same stamps.
     if state["pending"] is None:
-        lines = [json.loads(x) for x in upstream.run("changes", "--since", str(state["seq"])).splitlines()]
-        if lines:
-            state["seq"] = lines[-1]["seq"]
+        read = lambda since: [json.loads(x) for x in upstream.run("changes", "--since", str(since)).splitlines()]
+        first, since = not state.get("based"), state["seq"]
+        lines = read(since)
+        if lines or first:
+            if lines:
+                state["seq"] = lines[-1]["seq"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
             export = json.loads(upstream.run("export"))
-            state["pending"] = to_changes(state, archive_times(theirs, export) + lane_orders(theirs, export), export)
+            base = []
+            if first:
+                base, theirs = older_than_feed(read(0) if since else lines, theirs, export)
+                state["based"] = True
+            state["pending"] = to_changes(
+                state, base + archive_times(theirs, export) + lane_orders(theirs, export), export)
             save(state)
 
     while True:
@@ -636,15 +690,26 @@ def sync(upstream, server, state, save, crash=None):
             save(state)
             continue
 
-        lines = to_lines(state, {key: list(held.values()) for key, held in inbox.items()},
-                         json.loads(upstream.run("export")),
+        held = state.setdefault("held", {})
+        export = json.loads(upstream.run("export"))
+        for entry in held.values():  # a row whose create was refused still takes the server's edits
+            line = entry["line"]
+            if line["op"] == "create":
+                rows = export_rows(export, line["entity"])
+                if all(x["id"] != line["entity_id"] for x in rows):
+                    rows.append(dict(line["new"]))
+        lines = to_lines(state, {key: list(pages.values()) for key, pages in inbox.items()}, export,
                          {f"{o['t']}|{o['r']}" for o in (rest or nothing())["orders"]})
-        held = state.setdefault("held", {})  # link id -> the line upstream refused as a loop
-        for gone in inbox["tombstones"].values():
-            if gone["t"] == "item_link":
-                held.pop(gone["r"], None)
-        coming = {x["entity_id"] for x in lines}
-        lines += [x for link, x in held.items() if link not in coming]  # last: after what may break the loop
+        gone = {x["r"] for x in inbox["tombstones"].values()}
+        coming = {replaces(x) for x in lines}
+        for key, entry in list(held.items()):
+            if entry["line"]["entity_id"] in gone or replaces(entry["line"]) in coming:
+                del held[key]
+        now = int(time.time() * 1000)
+        again = [entry["line"] for entry in held.values() if entry["due"] <= now]
+        # A link refused as a loop goes last, after what may break the loop; a refused create goes first.
+        loop = lambda x: x["entity"] == "link"
+        lines = [x for x in again if not loop(x)] + lines + [x for x in again if loop(x)]
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
@@ -656,8 +721,16 @@ def sync(upstream, server, state, save, crash=None):
             counts["refusals"] += summary["refusals"]
         if crash == "after-apply":
             raise SystemExit(3)
-        looped = {x["id"] for x in summary["refusals"] if "blocking cycle" in x["reason"]}
-        state["held"] = {x["entity_id"]: x for x in lines if x["entity"] == "link" and x["id"] in looped}
+        reasons = {x["id"]: x["reason"] for x in summary["refusals"]}
+        for line in lines:
+            entry = held.pop(line["id"], None)
+            if line["id"] not in reasons:
+                continue
+            tries = entry["tries"] + 1 if entry else 0
+            # Again next round, then ever less often: upstream writes a History row for each refusal.
+            wait = 0 if not tries or "blocking cycle" in reasons[line["id"]] else min(60_000 << tries - 1, 86_400_000)
+            held[line["id"]] = {"line": line, "tries": tries, "due": now + wait}
+        counts["held"] = len(held)
 
         # 2. Only now move the cursors. Revivals are queued in the same save.
         queued = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None

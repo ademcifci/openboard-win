@@ -209,7 +209,8 @@ impl Builder<'_> {
                 for (c, v) in &full {
                     self.cell(t, r, c, v, line)?;
                 }
-                if t == "task" {
+                // Old rows are not news for History.
+                if t == "task" && !truthy(&line["base"]) {
                     if truthy(&line["revive"]) {
                         self.history(line, "restored", json!(""), json!(""), "", "")?;
                     } else {
