@@ -3,9 +3,16 @@
 Unofficial. Will let the unchanged [OpenBoard](https://github.com/igorsyrbu/openboard) apps for
 macOS, Windows and Linux sync with a self-hosted OpenBoard HTTP sync server.
 
-**There is no connector yet.** This folder holds the baseline it is built against, and in
-[`spike/`](spike/) a throwaway bridge that tries out the design. Each `spike/test_*.py` takes a sync
-server's `openboard` command and the upstream one, and uses only new temporary stores.
+**There is no installable connector yet.** This folder holds the baseline it is built against, and in
+[`spike/`](spike/) a throwaway Python bridge that tries out the design. Each `spike/test_*.py` takes a
+sync server's `openboard` command and the upstream one, and uses only new temporary stores.
+
+[`connector/`](connector/) is the Rust version, so far one sync round with no sign-in or packaging.
+Set `BRIDGE_BIN` to its binary, built with `--features test-hooks`, to run the same suites against it.
+
+It trusts the system's certificates. For a self-signed server certificate (`--ca`), the certificate
+must not be marked as a certificate authority: with `openssl req -x509`, add
+`-addext basicConstraints=critical,CA:FALSE`.
 
 ## Pinned baseline
 

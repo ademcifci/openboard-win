@@ -1,11 +1,13 @@
 """`python test_kill.py OPENBOARD-WITH-SYNC [UPSTREAM-OPENBOARD]`, on temporary stores only.
 
 The bridge runs as its own process and dies without any cleanup, then runs again until a run finishes.
+With BRIDGE_BIN set that process is the Rust connector, built with its `test-hooks` feature.
 
 Every step: it exits just before or just after the Nth state save, `openboard` call or server request,
 for every N. Random kills: the process, or its whole tree, is terminated at moments that get later.
 """
 
+import contextlib
 import json
 import os
 import random
@@ -17,6 +19,7 @@ from pathlib import Path
 
 import bridge
 from test_deletes import Case
+from test_https import Serve
 from test_links import pin, step, view
 from test_paging import decorated, full
 
@@ -55,7 +58,23 @@ def run_bridge(state_file, server_exe, server_store, upstream_exe, upstream_stor
     bridge.sync(upstream, stepping(server), state, stepping(lambda s: bridge.save_file(state_file, s)))
 
 
+@contextlib.contextmanager
+def board(exes):
+    """A fresh case; the Rust connector also needs the server listening."""
+    with tempfile.TemporaryDirectory() as folder:
+        c = Case(folder, exes)
+        c.serve = Serve(c.fork.exe, c.fork.store) if os.environ.get("BRIDGE_BIN") else None
+        try:
+            yield c
+        finally:
+            if c.serve:
+                c.serve.stop()  # before its store is removed
+
+
 def command(c):
+    if c.serve:
+        return [os.environ["BRIDGE_BIN"], "sync", "--openboard", c.upstream.exe, "--store", c.upstream.store,
+                "--state", str(c.state_file), "--server", f"http://127.0.0.1:{c.serve.port}"]
     return [sys.executable, __file__, "--run", str(c.state_file), c.fork.exe, c.fork.store, c.upstream.exe,
             c.upstream.store]
 
@@ -122,8 +141,7 @@ def every_step(exes, name, check):
     for when in ("before", "after"):
         n, points = 0, 0
         while True:
-            with tempfile.TemporaryDirectory() as folder:
-                c = Case(folder, exes)
+            with board(exes) as c:
                 build(c)
                 if reference is None:
                     finish(c, **env)
@@ -161,8 +179,7 @@ def kill(process, tree):
 
 
 def random_kills(exes, check, count, notes, side, label):
-    with tempfile.TemporaryDirectory() as folder:
-        c = Case(folder, exes)
+    with board(exes) as c:
         decorated(c, getattr(c, side), count, notes)
         expected = full(c, getattr(c, side))
         began, kills, errors, delay, mid = time.time(), 0, [], 0.3, 0

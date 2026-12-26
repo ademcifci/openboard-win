@@ -1,0 +1,24 @@
+[package]
+name = "openboard-http-sync"
+version = "0.1.0"
+edition = "2021"
+license-file = "../LICENSE"
+publish = false
+
+[features]
+# Lets the tests stop a run part-way. Never in a release.
+test-hooks = []
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[profile.release]
+strip = true
+lto = true
+
+# Its own workspace, so it builds wherever this folder is copied.
+[workspace]

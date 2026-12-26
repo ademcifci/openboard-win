@@ -29,10 +29,13 @@ revokes the first one's token.
 """
 
 import hashlib
+import http.server
 import json
 import os
 import secrets
 import subprocess
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -93,6 +96,7 @@ def http_server(base, context=None, timeout=60):
             except ValueError:  # a proxy's own page, or a redirect
                 return error.code, {"error": text[:200]}
 
+    server.base, server.context = base, context  # for the Rust connector
     return server
 
 
@@ -133,18 +137,19 @@ def tasks_of(entity, row):
     return {i for kind, i in refs(entity, row) if kind == "task"}
 
 
-def clashes(entity, a, b):
+def clash_keys(entity, row):
+    """Two pins or links that share any of these keys clash."""
     if entity == "outside":
-        return a["connector"] == b["connector"] and (a["outside_id"] == b["outside_id"] or a["task_id"] == b["task_id"])
+        return [(row["connector"], k, row[k]) for k in ("outside_id", "task_id")]
     same = ("kind", "item_id") if entity == "pin" else ("source_item", "kind", "target_item", "target_ref")
-    return all(a.get(k) == b.get(k) for k in same)
+    return [tuple(row.get(k) for k in same)]
 
 
 def save_file(path, state):
     """Replaces the state file as a whole: a kill leaves the old state or the new one, never part of one."""
     temporary = f"{path}.tmp"
     with open(temporary, "w", encoding="utf-8") as out:
-        json.dump(state, out)
+        out.write(json.dumps(state))  # json.dump would use the much slower pure Python encoder
         out.flush()
         os.fsync(out.fileno())
     os.replace(temporary, path)
@@ -280,6 +285,12 @@ def to_lines(state, changes, export, unsent=frozenset()):
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
     lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
     born = {}  # task created by these lines -> its clock, which its labels must follow
+    taken = {}  # pin or link entity -> clash key -> ids, so each new one is not compared with all of them
+    for t in ATTACHED:
+        taken[t] = {}
+        for x in here[t].values():
+            for key in clash_keys(t, x):
+                taken[t].setdefault(key, set()).add(x["id"])
     changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
                              for key in ("cells", "tombstones")}}
 
@@ -345,13 +356,17 @@ def to_lines(state, changes, export, unsent=frozenset()):
                 # Its target was deleted upstream meanwhile.
                 if any(i not in here[kind] for kind, i in refs(t, row)):
                     continue
-                twins = [x for x in here[t].values() if clashes(t, x, row)]
-                if any(x["id"] < r for x in twins):
+                twins = set().union(*(taken[t].get(key, set()) for key in clash_keys(t, row)))
+                if any(i < r for i in twins):
                     continue  # the server keeps ours and will drop this one
-                for x in twins:
+                for x in [here[t][i] for i in sorted(twins) if i in here[t]]:
                     now = {"h": max(newest["h"], int(time.time() * 1000) * 65536), "d": "clash", "n": newest["n"]}
                     line(now, t, x["id"], project_of(t, x, x["id"]), "delete")
                     del here[t][x["id"]]
+                    for key in clash_keys(t, x):
+                        taken[t][key].discard(x["id"])
+                for key in clash_keys(t, row):
+                    taken[t].setdefault(key, set()).add(r)
             here[t][r] = row
             if t == "task":
                 born[r] = newest["h"]
@@ -489,7 +504,8 @@ def split(changes):
     units += [("tombstones", [x]) for x in changes["tombstones"] if x["t"] not in early]
     head, rest, size = nothing(), nothing(), 0
     for kind, items in units:
-        size += len(json.dumps(items))
+        if size <= MAX_PUSH:  # once over, the size only grows: no need to measure the others
+            size += len(json.dumps(items))
         target = head if size <= MAX_PUSH or not any(head[k] for k in ("cells", "orders", "tombstones")) else rest
         target[kind] += items
     return head, rest if any(rest[k] for k in ("cells", "orders", "tombstones")) else None
@@ -524,8 +540,62 @@ def lane_orders(lines, export):
             for lane in sorted(lanes)]
 
 
+def _binary_sync(exe, upstream, server, state, save, crash):
+    """The same round run by the Rust connector, so the suites judge both.
+
+    A `server` that is a function is put behind HTTP on this computer; `http_server`'s is passed by address.
+    """
+    class Front(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            status, reply = server("POST", self.path, body, bearer)
+            data = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as folder:
+        front, base, extra = None, getattr(server, "base", None), []
+        if base is None:
+            front = http.server.HTTPServer(("127.0.0.1", 0), Front)
+            threading.Thread(target=front.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{front.server_port}"
+        elif getattr(server.context, "cafile", None):
+            extra = ["--ca", server.context.cafile]
+        path = os.path.join(folder, "state.json")
+        save_file(path, state)
+        with open(path, "rb") as before:
+            given = before.read()
+        env = {**os.environ, "BRIDGE_PUSH": str(MAX_PUSH), "BRIDGE_CRASH": crash or ""}
+        try:
+            done = subprocess.run([exe, "sync", "--openboard", upstream.exe, "--store", upstream.store, "--state", path,
+                                   "--server", base, *extra], capture_output=True, encoding="utf-8", env=env)
+        finally:
+            if front:
+                front.shutdown()
+                front.server_close()
+        with open(path, "rb") as after:
+            kept = after.read()
+        if kept != given:  # only what the connector itself saved
+            state.clear()
+            state.update(json.loads(kept))
+            save(state)
+    if done.returncode == 3:
+        raise SystemExit(3)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip())
+    return json.loads(done.stdout)
+
+
 def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
+    if os.environ.get("BRIDGE_BIN"):
+        return _binary_sync(os.environ["BRIDGE_BIN"], upstream, server, state, save, crash)
     counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
 
     # 1. Journal what upstream changed before any request, so a retry sends the same stamps.
@@ -578,6 +648,8 @@ def sync(upstream, server, state, save, crash=None):
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
+            if crash == "before-apply":
+                raise SystemExit(3)
             summary = json.loads(upstream.run("apply", stdin="".join(json.dumps(x) + "\n" for x in lines)))
             for key in ("applied", "older", "refused"):
                 counts[key] += summary[key]

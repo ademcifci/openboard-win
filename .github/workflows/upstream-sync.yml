@@ -1,5 +1,5 @@
 # Builds the pinned upstream `openboard` command on all three systems and runs the upstream sync
-# connector's fixtures and bridge spike against it.
+# connector's fixtures against it, then the bridge suites twice: the Python spike and the Rust connector.
 name: Upstream sync
 
 on:
@@ -32,6 +32,7 @@ jobs:
           workspaces: |
             upstream/core
             full
+            connectors/upstream-sync/connector
       - name: Build the upstream command
         run: cargo build --locked --release --bin openboard
         working-directory: upstream/core
@@ -41,6 +42,9 @@ jobs:
       - name: Build the sync server command
         run: cargo build --locked --release --bin openboard --features serve
         working-directory: full
+      - name: Build the connector
+        run: cargo build --locked --release --features test-hooks
+        working-directory: connectors/upstream-sync/connector
       # Each line shows as it happens, and is kept in the artifact.
       - name: Bridge spike
         shell: bash
@@ -54,6 +58,23 @@ jobs:
             echo "== $suite"
             python -u "connectors/upstream-sync/spike/test_$suite.py" full/target/release/openboard \
               upstream/core/target/release/openboard 2>&1 | tee "logs/$suite.log" || failed="$failed $suite"
+          done
+          echo "failed suites:${failed:- none}"
+          test -z "$failed"
+      - name: Bridge suites against the Rust connector
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          export BRIDGE_BIN="$PWD/connectors/upstream-sync/connector/target/release/openboard-http-sync"
+          failed=""
+          for suite in spike deletes labels planning links order fields paging peers https kill; do
+            echo "== $suite"
+            python -u "connectors/upstream-sync/spike/test_$suite.py" full/target/release/openboard \
+              upstream/core/target/release/openboard 2>&1 | tee "logs/rust-$suite.log" || failed="$failed $suite"
           done
           echo "failed suites:${failed:- none}"
           test -z "$failed"
