@@ -78,9 +78,11 @@ pub struct Inbox {
     pub tombstones: IndexMap<String, Value>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 pub struct State {
     pub instance: String,
+    /// Only the tests' `sync` keeps it here; under the host it is in the password store.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
     pub device: String,
     pub vector: Map<String, Value>,

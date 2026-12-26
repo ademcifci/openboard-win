@@ -3,12 +3,19 @@
 Unofficial. Will let the unchanged [OpenBoard](https://github.com/igorsyrbu/openboard) apps for
 macOS, Windows and Linux sync with a self-hosted OpenBoard HTTP sync server.
 
-**There is no installable connector yet.** This folder holds the baseline it is built against, and in
-[`spike/`](spike/) a throwaway Python bridge that tries out the design. Each `spike/test_*.py` takes a
-sync server's `openboard` command and the upstream one, and uses only new temporary stores.
+**There is no packaged release yet.** [`connector/`](connector/) is the connector, in Rust;
+[`spike/`](spike/) is the earlier Python bridge it follows, and the tests for both. Each
+`spike/test_*.py` takes a sync server's `openboard` command and the upstream one, and uses only new
+temporary stores. Set `BRIDGE_BIN` to the Rust binary, built with `--features test-hooks`, to run them
+against it. `test_host.py` installs it into upstream's connector host.
 
-[`connector/`](connector/) is the Rust version, so far one sync round with no sign-in or packaging.
-Set `BRIDGE_BIN` to its binary, built with `--features test-hooks`, to run the same suites against it.
+**Not safe for a real board yet:** where both this computer and the server already hold data, it merges
+them without asking first.
+
+To try it: `cargo build --release` in `connector/`, put `connector.json` and `bin/openboard-http-sync`
+in a folder, then `openboard connector add FOLDER`. Set the server address and a code from your
+authenticator, then Validate (`openboard connector run server-sync --check`). The sign-in is kept in the
+Windows or macOS password store, or in a file only you can read on Linux, and lasts 90 days.
 
 It trusts the system's certificates, or the one given with `--ca`. A server certificate that is itself
 marked as a certificate authority (what plain `openssl req -x509` makes) is refused: use a certificate

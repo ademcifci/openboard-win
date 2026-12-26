@@ -1,6 +1,8 @@
-//! `openboard-http-sync sync`: one round between an `openboard` store and a sync server.
+//! Syncs an `openboard` store with a sync server. Upstream's connector host calls `run`, `check` and
+//! `remove`; `sync` does one round with everything given on the command line, for the tests.
 
 mod changes;
+mod host;
 mod io;
 mod lines;
 mod state;
@@ -14,8 +16,12 @@ const USAGE: &str =
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("sync") {
-        return Err(USAGE.into());
+    match args.next().as_deref() {
+        Some("sync") => {}
+        // Says why on stdout, as the host expects.
+        Some(command @ ("run" | "check" | "remove")) if !host::call(command) => return Err(String::new()),
+        Some("run" | "check" | "remove") => return Ok(()),
+        _ => return Err(USAGE.into()),
     }
     let mut flags = HashMap::new();
     while let Some(flag) = args.next() {
@@ -28,8 +34,9 @@ fn run() -> Result<(), String> {
     let server = io::Server::new(&flag("--server")?, flags.get("--ca").map(String::as_str))?;
     let path = flag("--state")?;
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-    let mut state = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
-    let counts = sync::sync(&upstream, &server, &mut state, &path)?;
+    let mut state: state::State = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let token = state.token.clone();
+    let counts = sync::sync(&upstream, &server, &mut state, &token, &path)?;
     println!("{}", serde_json::to_string(&counts).map_err(|e| e.to_string())?);
     Ok(())
 }
@@ -38,7 +45,9 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            if !error.is_empty() {
+                eprintln!("{error}");
+            }
             ExitCode::FAILURE
         }
     }

@@ -18,12 +18,12 @@ const RANK: [&str; 11] = [
 
 #[derive(Serialize, Default)]
 pub struct Counts {
-    pushed: usize,
-    applied: i64,
+    pub pushed: usize,
+    pub applied: i64,
     older: i64,
     refused: i64,
-    refusals: Vec<Value>,
-    held: usize,
+    pub refusals: Vec<Value>,
+    pub held: usize,
 }
 
 fn max_push() -> usize {
@@ -312,7 +312,13 @@ fn journal(upstream: &Upstream, state: &mut State, path: &str) -> Result<(), Str
     save(path, state)
 }
 
-pub fn sync(upstream: &Upstream, server: &Server, state: &mut State, path: &str) -> Result<Counts, String> {
+pub fn sync(
+    upstream: &Upstream,
+    server: &Server,
+    state: &mut State,
+    token: &str,
+    path: &str,
+) -> Result<Counts, String> {
     let mut counts = Counts::default();
     if state.pending.is_none() {
         journal(upstream, state, path)?;
@@ -334,7 +340,7 @@ pub fn sync(upstream: &Upstream, server: &Server, state: &mut State, path: &str)
         let sent = changes.len();
         let body = json!({ "protocol": PROTOCOL, "device": state.device, "vector": state.vector,
             "changes": changes });
-        let (status, reply) = server.post("/v1/sync", &body, &state.token)?;
+        let (status, reply) = server.post("/v1/sync", &body, token)?;
         if status != 200 {
             return Err(format!("server {status}: {reply}"));
         }

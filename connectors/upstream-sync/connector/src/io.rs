@@ -113,19 +113,23 @@ impl Server {
     }
 
     pub fn post(&self, path: &str, body: &Value, token: &str) -> Result<(u16, Value), String> {
-        step(|| self.send(path, body, token))
+        step(|| self.request("POST", path, Some(body), token))
     }
 
-    fn send(&self, path: &str, body: &Value, token: &str) -> Result<(u16, Value), String> {
+    pub fn request(&self, method: &str, path: &str, body: Option<&Value>, token: &str) -> Result<(u16, Value), String> {
         let failed = |e: ureq::Error| format!("server: {e}");
-        let mut reply = self
-            .agent
-            .post(format!("{}{path}", self.base))
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.base))
             .header("Content-Type", "application/json")
-            .header("User-Agent", "openboard-http-sync")
-            .header("Authorization", format!("Bearer {token}"))
-            .send(body.to_string())
-            .map_err(failed)?;
+            .header("User-Agent", "openboard-http-sync");
+        if !token.is_empty() {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let request = request
+            .body(body.map_or_else(String::new, Value::to_string))
+            .map_err(|e| format!("server: {e}"))?;
+        let mut reply = self.agent.run(request).map_err(failed)?;
         let status = reply.status().as_u16();
         let text = reply.body_mut().with_config().limit(128 << 20).read_to_string().map_err(failed)?;
         match serde_json::from_str(&text) {

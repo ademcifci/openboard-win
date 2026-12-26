@@ -10,11 +10,16 @@ publish = false
 test-hooks = []
 
 [dependencies]
+getrandom = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+# The system's password store. Elsewhere the token is a file only its owner can read.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+keyring = "4.2"
 
 [profile.release]
 strip = true
