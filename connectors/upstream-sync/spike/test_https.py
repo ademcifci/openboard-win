@@ -40,15 +40,29 @@ class Serve:
         self.process.wait()
 
 
+def make_certificate(folder):
+    """A private authority and a server certificate it signs, which every TLS library accepts. The
+    returned certificate is the authority's: the one to trust."""
+    path = lambda name: str(folder / name)
+    (folder / "leaf.ext").write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
+                                     "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
+    openssl = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True)
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", path("ca.key"),
+            "-out", path("ca.pem"), "-subj", "/CN=Test authority",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", path("key.pem"), "-out", path("leaf.csr"),
+            "-subj", "/CN=localhost")
+    openssl("x509", "-req", "-in", path("leaf.csr"), "-CA", path("ca.pem"), "-CAkey", path("ca.key"),
+            "-CAcreateserial", "-days", "1", "-extfile", path("leaf.ext"), "-out", path("leaf.pem"))
+    (folder / "cert.pem").write_text((folder / "leaf.pem").read_text() + (folder / "ca.pem").read_text())
+    return path("ca.pem"), path("key.pem")
+
+
 class Proxy:
     """TLS in front of the server. `redirect` answers 307 to that address instead; `seen` records what arrived."""
 
     def __init__(self, folder, target):
-        certificate, key = str(folder / "cert.pem"), str(folder / "key.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", key,
-                        "-out", certificate, "-subj", "/CN=localhost",
-                        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
-                        "-addext", "basicConstraints=critical,CA:FALSE"], check=True, capture_output=True)
+        certificate, key = make_certificate(folder)
         self.certificate, self.target, self.redirect, self.seen = certificate, target, None, []
         proxy = self
 
@@ -80,7 +94,7 @@ class Proxy:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.handle_error = lambda *args: None  # a client that refuses the certificate
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(certificate, key)
+        context.load_cert_chain(str(folder / "cert.pem"), key)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.url = f"https://localhost:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()

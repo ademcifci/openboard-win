@@ -10,9 +10,9 @@ sync server's `openboard` command and the upstream one, and uses only new tempor
 [`connector/`](connector/) is the Rust version, so far one sync round with no sign-in or packaging.
 Set `BRIDGE_BIN` to its binary, built with `--features test-hooks`, to run the same suites against it.
 
-It trusts the system's certificates. For a self-signed server certificate (`--ca`), the certificate
-must not be marked as a certificate authority: with `openssl req -x509`, add
-`-addext basicConstraints=critical,CA:FALSE`.
+It trusts the system's certificates, or the one given with `--ca`. A server certificate that is itself
+marked as a certificate authority (what plain `openssl req -x509` makes) is refused: use a certificate
+signed by an authority, such as one from Let's Encrypt.
 
 ## Pinned baseline
 
