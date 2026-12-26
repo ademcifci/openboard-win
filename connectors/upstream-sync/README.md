@@ -9,6 +9,9 @@ macOS, Windows and Linux sync with a self-hosted OpenBoard HTTP sync server.
 temporary stores. Set `BRIDGE_BIN` to the Rust binary, built with `--features test-hooks`, to run them
 against it. `test_host.py` installs it into upstream's connector host.
 
+Before pushing, run what CI runs: `ci-suites.sh rust` from the repo root (`ci-suites.sh python` for the
+spike). `UPSTREAM` points it at your upstream command and `LOGS` at a log folder.
+
 **Two boards that both hold data** are merged only when you say so: on first contact it asks **Merge**
 or **Not Now**, and Merge saves a copy of this computer's board first. A **Merge Boards** button stays.
 Two projects with the same key: the server gives the later one the next free key. Against a server that

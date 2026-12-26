@@ -25,6 +25,8 @@ def package(folder):
     (folder / "bin").mkdir(parents=True)
     shutil.copy(HERE.parent / "connector" / "connector.json", folder)
     binary = Path(os.environ["BRIDGE_BIN"])
+    if os.name == "nt":
+        binary = binary.with_suffix(".exe")  # CI passes the path without it
     shutil.copy(binary, folder / "bin" / ("openboard-http-sync" + (".exe" if os.name == "nt" else "")))
     return folder
 
