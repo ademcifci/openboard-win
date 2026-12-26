@@ -143,7 +143,20 @@ def starting_over(c, check):
     same(c, check, "and nothing is doubled")
 
 
-CASES = {"a board reaches the second peer": arrives, "edits both ways": edits_both_ways,
+def one_key(c, check):
+    c.settle()
+    c.upstream.run("project-add", "Website", "--key", "WEB")
+    time.sleep(0.05)
+    c.other.run("project-add", "Webshop", "--key", "WEB")
+    c.settle()
+    c.settle()
+    keys = [{p["name"]: p["key"] for p in c.export(s)["projects"]} for s in (c.upstream, c.other, c.fork)]
+    check("two projects with one key get the same two keys everywhere", keys[0] == keys[1] == keys[2]
+          and (keys[0]["Website"], keys[0]["Webshop"]) == ("WEB", "WEB2"), keys)
+    quiet(c, check)
+
+
+CASES = {"one key": one_key, "a board reaches the second peer": arrives, "edits both ways": edits_both_ways,
          "offline duplicates": offline_duplicates, "deletes": deletes, "bridges reset": starting_over}
 
 

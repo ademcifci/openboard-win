@@ -338,6 +338,7 @@ pub fn sync(
             *newest = int(&change["h"]).max(*newest);
         }
         let sent = changes.len();
+        let new_project = changes.cells.iter().any(|c| c["t"] == "project" && c["c"] == "present");
         let body = json!({ "protocol": PROTOCOL, "device": state.device, "vector": state.vector,
             "changes": changes });
         let (status, reply) = server.post("/v1/sync", &body, token)?;
@@ -351,7 +352,9 @@ pub fn sync(
         let mut inbox = state.inbox.take().unwrap_or_default();
         collect(&mut inbox, &reply["changes"]);
         let through = reply["changes"]["through"].as_object().cloned().unwrap_or_default();
-        if truthy(&reply["more"]) {
+        // The reply is from before these changes: what the server does about a new project (a taken key is
+        // changed) is only in the next one, and applying the two apart would rename the wrong project.
+        if truthy(&reply["more"]) || new_project {
             // Held, not applied, until the last page. Saved with the cursor that asks for the next one.
             (state.inbox, state.pending) = (Some(inbox), rest);
             state.vector.extend(through);
@@ -395,6 +398,8 @@ pub fn sync(
             .partition(|line| line["entity"] == "link");
         ordered.extend(lines);
         ordered.extend(last);
+        // A key is given up before another project arrives with it, so upstream renames nothing itself.
+        ordered.sort_by_key(|x| !(x["entity"] == "project" && x["op"] == "set" && x["field"] == "key"));
         let lines = ordered;
         let mut reasons: HashMap<String, String> = HashMap::new();
         if !lines.is_empty() {

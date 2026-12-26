@@ -77,16 +77,10 @@ def join(folder, exes, server, url, claimed, check):
           in copies[0].read_text(encoding="utf-8"), copies)
 
     done, out = host("run", "server-sync")
-    check("two projects with one key are pointed out", "two projects share a key" in out, out)
-    renamed = next(p for p in json.loads(other.run("export"))["projects"] if p["name"] == "Shared")
-    wall = int(time.time() * 1000)
-    line = {"id": "0123456789abcdef:9", "clock": f"{wall:013}-0000-0123456789abcdef", "at": wall,
-            "device": "0123456789abcdef", "actor": "test", "entity": "project", "entity_id": renamed["id"],
-            "project_id": renamed["id"], "op": "set", "field": "key", "old": renamed["key"], "new": "OLD"}
-    other.run("apply", stdin=json.dumps(line) + "\n")
-    host("run", "server-sync")
-    done, out = host("run", "server-sync")
-    check("and no longer once one is renamed", done == 0 and "share a key" not in out, out)
+    keys = [{p["id"]: p["key"] for p in json.loads(s.run("export"))["projects"]} for s in (other, fork)]
+    check("two projects with one key get the same two keys on both sides",
+          keys[0] == keys[1] and len(set(keys[0].values())) == len(keys[0]), keys)
+    check("with nothing left to rename by hand", "share a key" not in out, out)
 
     done, out = host("remove", "server-sync", "--yes")
     empty(folder, exes, url, claimed, fork, check)

@@ -683,7 +683,9 @@ def sync(upstream, server, state, save, crash=None):
 
         inbox = collect(state["inbox"], reply["changes"])
         through = reply["changes"].get("through") or {}
-        if reply["more"]:
+        # The reply is from before these changes: what the server does about a new project (a taken key is
+        # changed) is only in the next one, and applying the two apart would rename the wrong project.
+        if reply["more"] or any(c["t"] == "project" and c["c"] == "present" for c in changes["cells"]):
             # Held, not applied, until the last page. Saved with the cursor that asks for the next one.
             state["inbox"], state["pending"] = inbox, rest
             state["vector"].update(through)
@@ -710,6 +712,8 @@ def sync(upstream, server, state, save, crash=None):
         # A link refused as a loop goes last, after what may break the loop; a refused create goes first.
         loop = lambda x: x["entity"] == "link"
         lines = [x for x in again if not loop(x)] + lines + [x for x in again if loop(x)]
+        # A key is given up before another project arrives with it, so upstream renames nothing itself.
+        lines.sort(key=lambda x: not (x["entity"] == "project" and x["op"] == "set" and x["field"] == "key"))
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
