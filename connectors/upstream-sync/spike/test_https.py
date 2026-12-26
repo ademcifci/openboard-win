@@ -45,7 +45,8 @@ def make_certificate(folder):
     returned certificate is the authority's: the one to trust."""
     path = lambda name: str(folder / name)
     (folder / "leaf.ext").write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
-                                     "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
+                                     "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+                                     "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
     openssl = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", path("ca.key"),
             "-out", path("ca.pem"), "-subj", "/CN=Test authority",
