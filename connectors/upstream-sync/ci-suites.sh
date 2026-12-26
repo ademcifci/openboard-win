@@ -4,7 +4,7 @@
 # UPSTREAM and LOGS override where the upstream command is and where the logs go.
 set -o pipefail
 export PYTHONDONTWRITEBYTECODE=1
-suites="spike deletes labels planning links order fields loss paging peers https kill"
+suites="spike deletes labels planning links order fields loss restore paging peers https kill"
 logs=${LOGS:-logs}
 case "$1" in
   python) unset BRIDGE_BIN ;;

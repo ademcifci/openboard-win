@@ -50,6 +50,10 @@ leaves out. In short:
 - A task's `status` follows its lane. `sort_order` of projects, lanes, tasks and pins travels as
   `order` lines.
 
+**A restored backup**, on either side, is noticed: everything is compared again and the status says so.
+What a connected computer had is sent to a restored server again, as the apps do, so restoring the server
+alone does not undo a change that computer holds.
+
 ## Fixtures
 
 `python fixtures.py PATH-TO-OPENBOARD OUT-DIR` drives an `openboard` command on a new temporary
