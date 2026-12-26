@@ -68,6 +68,9 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 13. A change set that closes a loop of blocking links loses the loop's highest link id. Nothing is sent
     again: a client that refuses a loop itself must hold on to the refused link until the loop is broken.
 
+14. Two projects with one key: the later-created one gets the next free key (`WEB`, then `WEB2`), by whichever
+    device applies the change set that brings them together.
+
 Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenBoard on this PC.", a change set naming
 a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol
 number: a test (`synced_schema_is_pinned_to_the_protocol`) fails when they change, as a reminder to bump `PROTOCOL`.

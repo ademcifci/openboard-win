@@ -570,6 +570,24 @@ fn rule8_the_later_task_with_a_taken_number_is_renumbered_by_its_own_store() {
 }
 
 #[test]
+fn rule14_two_projects_with_one_key_end_up_with_two_keys() {
+    let p = pair();
+    p.a.create_project("Website".into()).unwrap();
+    tick();
+    p.b.create_project("Webshop".into()).unwrap();
+    converge(&p.a, &p.b, "rule 14");
+    for s in [&p.a, &p.b] {
+        let keys: Vec<String> = s.projects(true).unwrap().into_iter().map(|x| x.key).collect();
+        let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
+        assert_eq!(distinct.len(), keys.len(), "{keys:?}");
+        // The earlier project keeps its key.
+        let key = |name: &str| s.projects(true).unwrap().into_iter().find(|x| x.name == name).unwrap().key;
+        assert_eq!(key("Website"), "WEB");
+        assert_eq!(key("Webshop"), "WEB2");
+    }
+}
+
+#[test]
 fn rule9_status_follows_the_lane() {
     let p = pair();
     let lanes = lane_ids(&p.a);

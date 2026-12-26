@@ -1,0 +1,24 @@
+{
+  "id": "server-sync",
+  "name": "Server Sync",
+  "version": "0.1.0",
+  "author": "openboard-http-sync contributors",
+  "run": { "macos": "bin/openboard-http-sync", "linux": "bin/openboard-http-sync", "windows": "bin/openboard-http-sync.exe" },
+  "mode": "schedule",
+  "every": "1m",
+  "permissions": ["read", "apply", "network"],
+  "check": true,
+  "on_remove": true,
+  "actions": [
+    { "id": "merge", "label": "Merge Boards" },
+    { "id": "not-now", "label": "Not Now", "hidden": true }
+  ],
+  "settings": [
+    { "key": "server", "label": "Server address", "type": "url", "required": true,
+      "placeholder": "https://example.com/openboard",
+      "help": "Your own OpenBoard sync server." },
+    { "key": "code", "label": "Sign-in code", "type": "text",
+      "help": "The six digits from your authenticator app. Then Validate. Needed again every 90 days." }
+  ],
+  "contract": 1
+}

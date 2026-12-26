@@ -40,14 +40,30 @@ class Serve:
         self.process.wait()
 
 
+def make_certificate(folder):
+    """A private authority and a server certificate it signs, which every TLS library accepts. The
+    returned certificate is the authority's: the one to trust."""
+    path = lambda name: str(folder / name)
+    (folder / "leaf.ext").write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
+                                     "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+                                     "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
+    openssl = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True)
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", path("ca.key"),
+            "-out", path("ca.pem"), "-subj", "/CN=Test authority",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", path("key.pem"), "-out", path("leaf.csr"),
+            "-subj", "/CN=localhost")
+    openssl("x509", "-req", "-in", path("leaf.csr"), "-CA", path("ca.pem"), "-CAkey", path("ca.key"),
+            "-CAcreateserial", "-days", "1", "-extfile", path("leaf.ext"), "-out", path("leaf.pem"))
+    (folder / "cert.pem").write_text((folder / "leaf.pem").read_text() + (folder / "ca.pem").read_text())
+    return path("ca.pem"), path("key.pem")
+
+
 class Proxy:
     """TLS in front of the server. `redirect` answers 307 to that address instead; `seen` records what arrived."""
 
     def __init__(self, folder, target):
-        certificate, key = str(folder / "cert.pem"), str(folder / "key.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", key,
-                        "-out", certificate, "-subj", "/CN=localhost",
-                        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], check=True, capture_output=True)
+        certificate, key = make_certificate(folder)
         self.certificate, self.target, self.redirect, self.seen = certificate, target, None, []
         proxy = self
 
@@ -79,7 +95,7 @@ class Proxy:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.handle_error = lambda *args: None  # a client that refuses the certificate
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(certificate, key)
+        context.load_cert_chain(str(folder / "cert.pem"), key)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.url = f"https://localhost:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -91,6 +107,7 @@ class World:
         self.serve = Serve(server_exe, server_store)
         self.proxy = Proxy(folder, self.serve.port)
         self.trust = ssl.create_default_context(cafile=self.proxy.certificate)
+        self.trust.cafile = str(self.proxy.certificate)  # for BRIDGE_BIN
         self.server = bridge.http_server(self.proxy.url, self.trust)
         device = bridge.new_device()
         status, reply = self.server("POST", "/v1/claim", {"secret": SECRET, "name": "bridge", "device": device})
@@ -142,7 +159,7 @@ def untrusted_certificate(w, check):
     w.upstream.run("add", "SHR", "Held back")
     before = len(w.proxy.seen)
     error = raises(lambda: w.sync(bridge.http_server(w.proxy.url)))  # the system's own trust
-    check("an untrusted certificate is refused", "CERTIFICATE_VERIFY_FAILED" in error, error)
+    check("an untrusted certificate is refused", "CERTIFICATE_VERIFY_FAILED" in error or "invalid peer certificate" in error, error)
     check("and nothing was sent", len(w.proxy.seen) == before, w.proxy.seen[before:])
     w.settle()
     check("the change goes once it can", w.titles(w.fork).count("Held back") == 1, w.titles(w.fork))
@@ -156,7 +173,9 @@ def plain_http(w, check):
 
 
 def redirect(w, check):
-    elsewhere = Proxy(Path(w.state_file).parent, w.serve.port)
+    folder = Path(w.state_file).parent / "elsewhere"  # its certificate must not replace the first
+    folder.mkdir()
+    elsewhere = Proxy(folder, w.serve.port)
     w.proxy.redirect = elsewhere.url
     error = raises(lambda: w.sync())
     w.proxy.redirect = None

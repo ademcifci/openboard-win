@@ -1,5 +1,6 @@
 # Builds the pinned upstream `openboard` command on all three systems and runs the upstream sync
-# connector's fixtures and bridge spike against it.
+# connector's fixtures against it, then the bridge suites against the Rust connector (and, on Linux,
+# against the Python spike).
 name: Upstream sync
 
 on:
@@ -12,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# A new push replaces the run it makes out of date.
+concurrency:
+  group: upstream-sync-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   upstream-cli:
     strategy:
@@ -19,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -32,6 +38,7 @@ jobs:
           workspaces: |
             upstream/core
             full
+            connectors/upstream-sync/connector
       - name: Build the upstream command
         run: cargo build --locked --release --bin openboard
         working-directory: upstream/core
@@ -41,22 +48,19 @@ jobs:
       - name: Build the sync server command
         run: cargo build --locked --release --bin openboard --features serve
         working-directory: full
-      # Each line shows as it happens, and is kept in the artifact.
+      - name: Build the connector
+        run: cargo build --locked --release --features test-hooks
+        working-directory: connectors/upstream-sync/connector
+      # The same script is run before a push, so both use the same paths.
+      # The Python spike is the reference, not what ships, and the slow runners skip it.
       - name: Bridge spike
+        if: runner.os == 'Linux'
         shell: bash
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: |
-          set -o pipefail
-          mkdir -p logs
-          failed=""
-          for suite in spike deletes labels planning links order fields paging peers https kill; do
-            echo "== $suite"
-            python -u "connectors/upstream-sync/spike/test_$suite.py" full/target/release/openboard \
-              upstream/core/target/release/openboard 2>&1 | tee "logs/$suite.log" || failed="$failed $suite"
-          done
-          echo "failed suites:${failed:- none}"
-          test -z "$failed"
+        run: bash connectors/upstream-sync/ci-suites.sh python
+      - name: Bridge suites against the Rust connector
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash connectors/upstream-sync/ci-suites.sh rust
       - uses: actions/upload-artifact@v4
         if: always()
         with:

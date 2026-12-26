@@ -109,14 +109,8 @@ def crash_while_reviving(c, check):
 
 def crash_before_a_delete_is_applied(c, check):
     c.fork.run("delete", "SHR-1", "--yes")
-    state = json.loads(c.state_file.read_text())
-
-    def die_on_first_save(s):  # the save that precedes `apply`
-        c.state_file.write_text(json.dumps(s))
-        raise SystemExit(3)
-
     try:
-        bridge.sync(c.upstream, c.server, state, die_on_first_save)
+        c.round(crash="before-apply")
     except SystemExit:
         pass
     assert state_of(c.task(c.upstream, "Doomed")) == "live", "the crash came too late"

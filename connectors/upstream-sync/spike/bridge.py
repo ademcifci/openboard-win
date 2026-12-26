@@ -6,6 +6,10 @@ A server delete wins over a later server edit. A task the server deleted is sent
 is still live upstream after the delete was applied there: it was restored, or edited after the delete
 and before upstream heard of it. Editing the archived copy does not revive it.
 
+The first round also sends every row the feed has no `create` for (it is older than the feed), at the
+oldest clock, so that any real edit wins over it. A server change upstream refuses is kept and offered
+again, less and less often, until it goes through or something newer replaces it.
+
 Upstream changes a task's label list as one field; the server holds one row per task and label. The
 bridge sends what was added and removed, and builds the list again on the way down.
 
@@ -29,10 +33,13 @@ revokes the first one's token.
 """
 
 import hashlib
+import http.server
 import json
 import os
 import secrets
 import subprocess
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -93,6 +100,7 @@ def http_server(base, context=None, timeout=60):
             except ValueError:  # a proxy's own page, or a redirect
                 return error.code, {"error": text[:200]}
 
+    server.base, server.context = base, context  # for the Rust connector
     return server
 
 
@@ -111,6 +119,8 @@ def new_state(token, device):
     return {"instance": secrets.token_hex(4), "token": token, "device": device, "vector": {}, "seq": 0, "counters": {}, "stamps": {}, "pending": None, "ours": [], "inbox": None,
             "split": False, "order_h": {},  # an upload in parts, and the newest order sent per list
             "deleted": {},  # server tombstones: id -> HLC
+            "based": False,  # whether rows older than the feed have gone up
+            "held": {},  # line id -> {line, tries, due}: refused by upstream, to offer again
             "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
 
 
@@ -133,18 +143,19 @@ def tasks_of(entity, row):
     return {i for kind, i in refs(entity, row) if kind == "task"}
 
 
-def clashes(entity, a, b):
+def clash_keys(entity, row):
+    """Two pins or links that share any of these keys clash."""
     if entity == "outside":
-        return a["connector"] == b["connector"] and (a["outside_id"] == b["outside_id"] or a["task_id"] == b["task_id"])
+        return [(row["connector"], k, row[k]) for k in ("outside_id", "task_id")]
     same = ("kind", "item_id") if entity == "pin" else ("source_item", "kind", "target_item", "target_ref")
-    return all(a.get(k) == b.get(k) for k in same)
+    return [tuple(row.get(k) for k in same)]
 
 
 def save_file(path, state):
     """Replaces the state file as a whole: a kill leaves the old state or the new one, never part of one."""
     temporary = f"{path}.tmp"
     with open(temporary, "w", encoding="utf-8") as out:
-        json.dump(state, out)
+        out.write(json.dumps(state))  # json.dump would use the much slower pure Python encoder
         out.flush()
         os.fsync(out.fileno())
     os.replace(temporary, path)
@@ -238,7 +249,7 @@ def to_changes(state, lines, export):
                 row.update({f"{k}_id": item if k == kind else None for k in PIN_KINDS})
             for c, v in {"present": None, **row, **LOCAL.get(t, {})}.items():
                 cell(t, r, c, v, line)
-            if t == "task":
+            if t == "task" and not line.get("base"):  # old rows are not news for History
                 if line.get("revive"):
                     history(line, "restored")
                 else:
@@ -280,6 +291,12 @@ def to_lines(state, changes, export, unsent=frozenset()):
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
     lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
     born = {}  # task created by these lines -> its clock, which its labels must follow
+    taken = {}  # pin or link entity -> clash key -> ids, so each new one is not compared with all of them
+    for t in ATTACHED:
+        taken[t] = {}
+        for x in here[t].values():
+            for key in clash_keys(t, x):
+                taken[t].setdefault(key, set()).add(x["id"])
     changes = {**changes, **{key: [{**x, "t": NAME.get(x["t"], x["t"])} for x in changes[key]]
                              for key in ("cells", "tombstones")}}
 
@@ -345,13 +362,17 @@ def to_lines(state, changes, export, unsent=frozenset()):
                 # Its target was deleted upstream meanwhile.
                 if any(i not in here[kind] for kind, i in refs(t, row)):
                     continue
-                twins = [x for x in here[t].values() if clashes(t, x, row)]
-                if any(x["id"] < r for x in twins):
+                twins = set().union(*(taken[t].get(key, set()) for key in clash_keys(t, row)))
+                if any(i < r for i in twins):
                     continue  # the server keeps ours and will drop this one
-                for x in twins:
+                for x in [here[t][i] for i in sorted(twins) if i in here[t]]:
                     now = {"h": max(newest["h"], int(time.time() * 1000) * 65536), "d": "clash", "n": newest["n"]}
                     line(now, t, x["id"], project_of(t, x, x["id"]), "delete")
                     del here[t][x["id"]]
+                    for key in clash_keys(t, x):
+                        taken[t][key].discard(x["id"])
+                for key in clash_keys(t, row):
+                    taken[t].setdefault(key, set()).add(r)
             here[t][r] = row
             if t == "task":
                 born[r] = newest["h"]
@@ -489,7 +510,8 @@ def split(changes):
     units += [("tombstones", [x]) for x in changes["tombstones"] if x["t"] not in early]
     head, rest, size = nothing(), nothing(), 0
     for kind, items in units:
-        size += len(json.dumps(items))
+        if size <= MAX_PUSH:  # once over, the size only grows: no need to measure the others
+            size += len(json.dumps(items))
         target = head if size <= MAX_PUSH or not any(head[k] for k in ("cells", "orders", "tombstones")) else rest
         target[kind] += items
     return head, rest if any(rest[k] for k in ("cells", "orders", "tombstones")) else None
@@ -524,18 +546,120 @@ def lane_orders(lines, export):
             for lane in sorted(lanes)]
 
 
+def _binary_sync(exe, upstream, server, state, save, crash):
+    """The same round run by the Rust connector, so the suites judge both.
+
+    A `server` that is a function is put behind HTTP on this computer; `http_server`'s is passed by address.
+    """
+    class Front(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            status, reply = server("POST", self.path, body, bearer)
+            data = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as folder:
+        front, base, extra = None, getattr(server, "base", None), []
+        if base is None:
+            front = http.server.HTTPServer(("127.0.0.1", 0), Front)
+            threading.Thread(target=front.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{front.server_port}"
+        elif getattr(server.context, "cafile", None):
+            extra = ["--ca", server.context.cafile]
+        path = os.path.join(folder, "state.json")
+        save_file(path, state)
+        with open(path, "rb") as before:
+            given = before.read()
+        env = {**os.environ, "BRIDGE_PUSH": str(MAX_PUSH), "BRIDGE_CRASH": crash or ""}
+        try:
+            done = subprocess.run([exe, "sync", "--openboard", upstream.exe, "--store", upstream.store, "--state", path,
+                                   "--server", base, *extra], capture_output=True, encoding="utf-8", env=env)
+        finally:
+            if front:
+                front.shutdown()
+                front.server_close()
+        with open(path, "rb") as after:
+            kept = after.read()
+        if kept != given:  # only what the connector itself saved
+            state.clear()
+            state.update(json.loads(kept))
+            save(state)
+    if done.returncode == 3:
+        raise SystemExit(3)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip())
+    return json.loads(done.stdout)
+
+
+def older_than_feed(feed, lines, export):
+    """What the first round sends besides `lines`, and `lines` without edits to rows that are gone.
+
+    Rows with no `create` in the feed go up as `create` lines at the oldest clock. An edit to such a row
+    that has since gone would reach the server with no row to land on, and it would refuse the page.
+    """
+    made = {x["entity_id"] for x in feed if x["op"] == "create"}
+    here = {row["id"] for entity in ENTITIES for row in export_rows(export, entity)}
+    lines = [x for x in lines if x["op"] == "delete" or not x["entity_id"] or x["entity_id"] in made | here]
+    tasks = {t["id"]: t["project_id"] for t in export["tasks"]}
+    base = []
+
+    def line(entity, entity_id, project_id, op, counter=0, **rest):
+        base.append({"clock": f"{1:013}-{counter:04x}-base", "entity": entity, "entity_id": entity_id,
+                     "project_id": project_id, "op": op, **rest})
+
+    old = [(entity, row) for entity in ENTITIES for row in export_rows(export, entity) if row["id"] not in made]
+    for entity, row in old:
+        project = row["id"] if entity == "project" else row.get("project_id") or tasks.get(
+            row.get("source_item") or row.get("task_id"), "")
+        line(entity, row["id"], project, "create", new=row, base=True, id=f"base:{row['id']}",
+             at=row.get("created_at") or 0)
+        if entity == "task" and row["label_ids"]:
+            line(entity, row["id"], project, "set", 1, field="label_ids", old=[], new=sorted(row["label_ids"]), at=0)
+    ordered = lambda rows: [x["id"] for x in sorted(rows, key=lambda x: x["sort_order"])]
+    for project in sorted({row["project_id"] for entity, row in old if entity == "lane"}):
+        line("project", project, project, "order", field="lanes",
+             new=ordered(x for x in export["lanes"] if x["project_id"] == project))
+    covered = {x["new"]["lane_id"] for x in lines if x["entity"] == "task" and x["op"] == "create"}
+    for lane in sorted({row["lane_id"] for entity, row in old if entity == "task"} - covered):
+        line("lane", lane, "", "order", field="tasks", new=ordered(x for x in export["tasks"] if x["lane_id"] == lane))
+    return base, lines
+
+
+def replaces(line):
+    """What a line writes: a newer one that writes the same makes a held one pointless."""
+    what = "archived" if line["op"] in ("archive", "restore") else line.get("field") or line["op"]
+    return line["entity"], line["entity_id"], line["op"] == "order", what
+
+
 def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
-    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": []}
+    if os.environ.get("BRIDGE_BIN"):
+        return _binary_sync(os.environ["BRIDGE_BIN"], upstream, server, state, save, crash)
+    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": [], "held": 0}
 
     # 1. Journal what upstream changed before any request, so a retry sends the same stamps.
     if state["pending"] is None:
-        lines = [json.loads(x) for x in upstream.run("changes", "--since", str(state["seq"])).splitlines()]
-        if lines:
-            state["seq"] = lines[-1]["seq"]
+        read = lambda since: [json.loads(x) for x in upstream.run("changes", "--since", str(since)).splitlines()]
+        first, since = not state.get("based"), state["seq"]
+        lines = read(since)
+        if lines or first:
+            if lines:
+                state["seq"] = lines[-1]["seq"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
             export = json.loads(upstream.run("export"))
-            state["pending"] = to_changes(state, archive_times(theirs, export) + lane_orders(theirs, export), export)
+            base = []
+            if first:
+                base, theirs = older_than_feed(read(0) if since else lines, theirs, export)
+                state["based"] = True
+            state["pending"] = to_changes(
+                state, base + archive_times(theirs, export) + lane_orders(theirs, export), export)
             save(state)
 
     while True:
@@ -559,33 +683,58 @@ def sync(upstream, server, state, save, crash=None):
 
         inbox = collect(state["inbox"], reply["changes"])
         through = reply["changes"].get("through") or {}
-        if reply["more"]:
+        # The reply is from before these changes: what the server does about a new project (a taken key is
+        # changed) is only in the next one, and applying the two apart would rename the wrong project.
+        if reply["more"] or any(c["t"] == "project" and c["c"] == "present" for c in changes["cells"]):
             # Held, not applied, until the last page. Saved with the cursor that asks for the next one.
             state["inbox"], state["pending"] = inbox, rest
             state["vector"].update(through)
             save(state)
             continue
 
-        lines = to_lines(state, {key: list(held.values()) for key, held in inbox.items()},
-                         json.loads(upstream.run("export")),
+        held = state.setdefault("held", {})
+        export = json.loads(upstream.run("export"))
+        for entry in held.values():  # a row whose create was refused still takes the server's edits
+            line = entry["line"]
+            if line["op"] == "create":
+                rows = export_rows(export, line["entity"])
+                if all(x["id"] != line["entity_id"] for x in rows):
+                    rows.append(dict(line["new"]))
+        lines = to_lines(state, {key: list(pages.values()) for key, pages in inbox.items()}, export,
                          {f"{o['t']}|{o['r']}" for o in (rest or nothing())["orders"]})
-        held = state.setdefault("held", {})  # link id -> the line upstream refused as a loop
-        for gone in inbox["tombstones"].values():
-            if gone["t"] == "item_link":
-                held.pop(gone["r"], None)
-        coming = {x["entity_id"] for x in lines}
-        lines += [x for link, x in held.items() if link not in coming]  # last: after what may break the loop
+        gone = {x["r"] for x in inbox["tombstones"].values()}
+        coming = {replaces(x) for x in lines}
+        for key, entry in list(held.items()):
+            if entry["line"]["entity_id"] in gone or replaces(entry["line"]) in coming:
+                del held[key]
+        now = int(time.time() * 1000)
+        again = [entry["line"] for entry in held.values() if entry["due"] <= now]
+        # A link refused as a loop goes last, after what may break the loop; a refused create goes first.
+        loop = lambda x: x["entity"] == "link"
+        lines = [x for x in again if not loop(x)] + lines + [x for x in again if loop(x)]
+        # A key is given up before another project arrives with it, so upstream renames nothing itself.
+        lines.sort(key=lambda x: not (x["entity"] == "project" and x["op"] == "set" and x["field"] == "key"))
         summary = {"refusals": []}
         if lines:
             save(state)  # the made-up device ids must survive a crash, or their lines echo back
+            if crash == "before-apply":
+                raise SystemExit(3)
             summary = json.loads(upstream.run("apply", stdin="".join(json.dumps(x) + "\n" for x in lines)))
             for key in ("applied", "older", "refused"):
                 counts[key] += summary[key]
             counts["refusals"] += summary["refusals"]
         if crash == "after-apply":
             raise SystemExit(3)
-        looped = {x["id"] for x in summary["refusals"] if "blocking cycle" in x["reason"]}
-        state["held"] = {x["entity_id"]: x for x in lines if x["entity"] == "link" and x["id"] in looped}
+        reasons = {x["id"]: x["reason"] for x in summary["refusals"]}
+        for line in lines:
+            entry = held.pop(line["id"], None)
+            if line["id"] not in reasons:
+                continue
+            tries = entry["tries"] + 1 if entry else 0
+            # Again next round, then ever less often: upstream writes a History row for each refusal.
+            wait = 0 if not tries or "blocking cycle" in reasons[line["id"]] else min(60_000 << tries - 1, 86_400_000)
+            held[line["id"]] = {"line": line, "tries": tries, "due": now + wait}
+        counts["held"] = len(held)
 
         # 2. Only now move the cursors. Revivals are queued in the same save.
         queued = revivals(state, json.loads(upstream.run("export"))) if state["deleted"] else None
