@@ -21,6 +21,7 @@ To try it: `cargo build --release` in `connector/`, put `connector.json` and `bi
 in a folder, then `openboard connector add FOLDER`. Set the server address and a code from your
 authenticator, then Validate (`openboard connector run server-sync --check`). The sign-in is kept in the
 Windows or macOS password store, or in a file only you can read on Linux, and lasts 90 days.
+In the last 7 the status asks you to sign in again: enter a new code, then Validate.
 
 It trusts the system's certificates, or the one given with `--ca`. A server certificate that is itself
 marked as a certificate authority (what plain `openssl req -x509` makes) is refused: use a certificate

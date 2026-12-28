@@ -4,9 +4,11 @@ Installs the Rust connector into upstream's own connector host and drives it fro
 connectors folder, the connector's state and every secret are temporary; no password store is used.
 """
 
+import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -115,6 +117,56 @@ def empty(folder, exes, url, claimed, fork, check):
     host("remove", "server-sync", "--yes")
 
 
+def sign_in_ages(folder, host, upstream, fork, claimed, titles, check):
+    """The last week of a sign-in, and after it. Ages the connector's and the server's records of it."""
+    token = next((folder / "home").rglob("*.token"))
+    since = token.with_suffix(".since")
+
+    def age(days):
+        then = time.time() - days * 24 * 60 * 60
+        since.write_text(str(int(then * 1000)))
+        with contextlib.closing(sqlite3.connect(folder / "server.sqlite")) as db, db:
+            db.execute("UPDATE obsync_http_token SET issued = ? WHERE device = ?",
+                       (int(then), token.with_suffix(".device").read_text()))
+
+    def validate():
+        time.sleep(30 - time.time() % 30 + 0.5)
+        host("set", "server-sync", "code", code(claimed["totp"]))
+        return host("run", "server-sync", "--check")
+
+    age(82)
+    done, out = host("run", "server-sync")
+    check("no warning with eight days left", done == 0 and "ign in again" not in out, out)
+    age(84)
+    done, out = host("run", "server-sync")
+    check("warns in the last week", done == 0 and "ign in again within 6 days" in out, out)
+    before = token.read_text()
+    done, out = validate()
+    check("a new code signs in again early", done == 0 and token.read_text() != before, out)
+    done, out = host("run", "server-sync")
+    check("which ends the warning", done == 0 and "ign in again" not in out, out)
+
+    age(91)
+    upstream.run("add", "SHR", "Made while signed out")
+    before = titles(upstream)
+    done, out = host("run", "server-sync")
+    check("an expired sign-in asks for a code", done != 0 and "sign-in ended" in out and not token.exists(), out)
+    done, out = validate()
+    check("a new code signs in", done == 0 and token.exists(), out)
+    done, out = host("run", "server-sync")
+    check("and what was waiting is sent once", done == 0 and titles(upstream) == before
+          and titles(fork).count("Made while signed out") == 1, [out, titles(upstream), titles(fork)])
+    check("with nothing duplicated", len(titles(fork)) == len(set(titles(fork))), titles(fork))
+
+    with contextlib.closing(sqlite3.connect(folder / "server.sqlite")) as db, db:
+        db.execute("UPDATE obsync_http_token SET revoked = 1 WHERE device = ?",
+                   (token.with_suffix(".device").read_text(),))
+    done, out = host("run", "server-sync")
+    check("a revoked sign-in asks for a code", done != 0 and "sign-in ended" in out and not token.exists(), out)
+    done, out = validate()
+    check("and a new code signs in", done == 0 and token.exists(), out)
+
+
 def main(server_exe, upstream_exe):
     failures = []
 
@@ -182,7 +234,9 @@ def main(server_exe, upstream_exe):
             check("nor in the log", token not in log, "token found")
 
             join(folder, exes, server, url, claimed, check)
+            sign_in_ages(folder, host, upstream, fork, claimed, titles, check)
 
+            token = next((folder / "home").rglob("*.token")).read_text()  # signed in again since
             done, out = host("remove", "server-sync", "--yes")
             check("removing signs out", done == 0 and not list((folder / "home").rglob("*.token")), out)
             status, _ = server("GET", "/v1/devices", {}, token)

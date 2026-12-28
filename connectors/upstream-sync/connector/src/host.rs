@@ -131,13 +131,19 @@ fn wants(setting: &'static str, message: &str) -> Failure {
     Failure { message: message.into(), setting: Some(setting) }
 }
 
+/// Whether `code` is one this computer has not sent: the setting keeps the last one entered.
+fn unsent(home: &Home, code: &str) -> bool {
+    let code = code.trim();
+    !code.is_empty() && home.read("tried").is_none_or(|x| x.split(' ').next() != Some(&hex16(code)))
+}
+
 fn sign_in(server: &Server, home: &Home, code: &str) -> Result<(), Failure> {
     let code = code.trim();
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
         return Err(wants("code", "Enter the six digits your authenticator app shows, then Validate."));
     }
     // Five wrong codes lock the server's sign-in, so the same one is never sent twice.
-    let tried = hex16(&format!("{code} {}", now_ms() / DAY));
+    let tried = format!("{} {}", hex16(code), now_ms() / DAY);
     if home.read("tried").as_deref() == Some(&tried) {
         return Err(wants("code", "That code was used already. Enter the one showing now."));
     }
@@ -158,10 +164,12 @@ fn sign_in(server: &Server, home: &Home, code: &str) -> Result<(), Failure> {
 fn check(server: &Server, home: &Home, code: &str) -> Result<(), Failure> {
     if let Some(token) = home.token()? {
         match server.request("GET", "/v1/devices", None, &token)?.0 {
-            200 => {
+            // A new code starts the 90 days again. If it is refused, the old sign-in stays.
+            200 if !unsent(home, code) => {
                 say(json!({ "ok": true, "message": "Signed in." }));
                 return Ok(());
             }
+            200 => {}
             401 => home.forget_token(),
             status => return Err(Failure::from(format!("The server answered {status}."))),
         }
@@ -315,7 +323,7 @@ fn run(upstream: &Upstream, server: &Server, home: &Home, merge: bool) -> Result
     let since: i64 = home.read("since").and_then(|x| x.parse().ok()).unwrap_or_else(now_ms);
     let left = SIGN_IN_DAYS - (now_ms() - since) / DAY;
     if left <= 7 {
-        parts.push(format!("sign in again within {} days", left.max(0)));
+        parts.push(format!("sign in again within {} days (enter a new code, then Validate)", left.max(0)));
     }
     let status = if parts.is_empty() { "up to date".into() } else { parts.join(", ") };
     say(json!({ "status": format!("{}{}", status[..1].to_uppercase(), &status[1..]) }));
