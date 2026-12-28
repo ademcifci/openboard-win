@@ -1,7 +1,7 @@
 //! One round: journal upstream's changes, push them, apply the server's, then move the cursors.
 
 use crate::changes::to_changes;
-use crate::io::{now_ms, save, Server, Upstream};
+use crate::io::{now_ms, random_hex, save, Server, Upstream};
 use crate::lines::{refs, tasks_of, to_lines};
 use crate::state::*;
 use serde::Serialize;
@@ -24,6 +24,8 @@ pub struct Counts {
     refused: i64,
     pub refusals: Vec<Value>,
     pub held: usize,
+    /// A backup was found restored, on either side.
+    pub restored: bool,
 }
 
 fn max_push() -> usize {
@@ -279,7 +281,7 @@ fn replaces(line: &Value) -> (String, String, bool, String) {
 }
 
 /// Step 1: what upstream changed is stamped and saved before any request, so a retry sends the same stamps.
-fn journal(upstream: &Upstream, state: &mut State, path: &str) -> Result<(), String> {
+fn journal(upstream: &Upstream, state: &mut State, path: &str, restored: &mut bool) -> Result<(), String> {
     let read = |since: i64| {
         upstream
             .run(&["changes", "--since", &since.to_string()], None)?
@@ -288,13 +290,28 @@ fn journal(upstream: &Upstream, state: &mut State, path: &str) -> Result<(), Str
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("openboard changes: {e}"))
     };
-    let (first, since) = (!state.based, state.seq);
-    let lines = read(since)?;
+    let mut since = state.seq;
+    let mut lines = read((since - 1).max(0))?;
+    if since > 0 {
+        // The last line read must still be there: a restored store has lost it, or has another in its place.
+        let kept = lines.first().is_some_and(|x| int(&x["seq"]) == since && (state.last.is_empty() || x["id"] == state.last.as_str()));
+        if kept {
+            lines.remove(0);
+        } else {
+            state.rewind();
+            // A new name for this side: what it sent before the backup must come back down.
+            state.instance = random_hex(4)?;
+            (*restored, since) = (true, 0);
+            lines = read(0)?;
+        }
+    }
+    let first = !state.based;
     if lines.is_empty() && !first {
         return Ok(());
     }
     if let Some(last) = lines.last() {
         state.seq = int(&last["seq"]);
+        state.last = text(&last["id"]).into();
     }
     let mut theirs: Vec<Value> =
         lines.iter().filter(|x| !state.ours.iter().any(|d| x["device"] == d.as_str())).cloned().collect();
@@ -320,9 +337,25 @@ pub fn sync(
     path: &str,
 ) -> Result<Counts, String> {
     let mut counts = Counts::default();
-    if state.pending.is_none() {
-        journal(upstream, state, path)?;
+    let request = |state: &State, changes: Value| {
+        let body = json!({ "protocol": PROTOCOL, "device": state.device, "vector": state.vector,
+            "changes": changes });
+        let (status, reply) = server.post("/v1/sync", &body, token)?;
+        if status != 200 {
+            return Err(format!("server {status}: {reply}"));
+        }
+        Ok(reply)
+    };
+    // Asked before anything is sent, which would put the mark back.
+    if state.mark > 0 && state.went_back(&request(state, json!(Changes::default()))?["vector"]) {
+        state.rewind();
+        counts.restored = true;
+        save(path, state)?;
     }
+    if state.pending.is_none() {
+        journal(upstream, state, path, &mut counts.restored)?;
+    }
+    let seen = state.vector.clone();
 
     loop {
         let (mut changes, mut rest) = split(state.pending.clone().unwrap_or_default(), max_push());
@@ -339,12 +372,7 @@ pub fn sync(
         }
         let sent = changes.len();
         let new_project = changes.cells.iter().any(|c| c["t"] == "project" && c["c"] == "present");
-        let body = json!({ "protocol": PROTOCOL, "device": state.device, "vector": state.vector,
-            "changes": changes });
-        let (status, reply) = server.post("/v1/sync", &body, token)?;
-        if status != 200 {
-            return Err(format!("server {status}: {reply}"));
-        }
+        let reply = request(state, json!(changes))?;
         crash("after-push");
         counts.pushed += sent;
 
@@ -448,6 +476,15 @@ pub fn sync(
         if state.pending.is_none() {
             state.split = false;
             save(path, state)?;
+            if counts.pushed > 0 || state.vector != seen {
+                // Left on the server after anything happened, so a later restore of an older copy shows.
+                let (mark, receipt) = state.next_mark(now_ms());
+                let mut changes = json!(Changes::default());
+                (changes["vector"], changes["through"]) = (receipt.clone(), receipt);
+                request(state, changes)?;
+                state.mark = mark;
+                save(path, state)?;
+            }
             return Ok(counts);
         }
     }

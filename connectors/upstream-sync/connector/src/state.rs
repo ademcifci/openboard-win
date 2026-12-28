@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 pub const PROTOCOL: u64 = 6;
 /// Starts the stamps any bridge pushes; `own` narrows it to one.
 const MINE: &str = "upstream:";
+const RELAY: &str = "@openboard-relay:";
 /// Hang off other rows, one per target.
 pub const ATTACHED: [&str; 3] = ["link", "outside", "pin"];
 /// Upstream names, parents first.
@@ -108,12 +109,49 @@ pub struct State {
     /// Line id -> {line, tries, due}: refused by upstream, to offer again.
     #[serde(default)]
     pub held: IndexMap<String, Value>,
+    /// The id of the feed line at `seq`: a restored store has lost it.
+    #[serde(default)]
+    pub last: String,
+    /// What we left on the server last: a restored server holds less.
+    #[serde(default)]
+    pub mark: i64,
 }
 
 impl State {
     /// What this bridge's stamps start with, so they alone are not sent back down to it.
     pub fn own(&self) -> String {
         format!("{MINE}{}:", self.instance)
+    }
+
+    /// Where the mark is kept. The server takes receipts for its relay keys only.
+    fn mark_key(&self) -> String {
+        format!("{RELAY}{}mark", self.own())
+    }
+
+    /// Records a new mark and returns it as the receipt to send.
+    pub fn next_mark(&self, now: i64) -> (i64, Value) {
+        let mark = now.max(self.mark + 1);
+        (mark, Value::Object([(self.mark_key(), Value::from(mark))].into_iter().collect()))
+    }
+
+    /// Whether the server holds less than it did: our mark, or its own count of changes, is lower.
+    pub fn went_back(&self, vector: &Value) -> bool {
+        (self.mark > 0 && int(&vector[self.mark_key()]) < self.mark)
+            || self.vector.iter().any(|(k, n)| k.starts_with(RELAY) && int(&vector[k]) < int(n))
+    }
+
+    /// Forgets what was sent and received, so the next round compares everything again. Stamps come from
+    /// the feed's own clocks, so what is sent twice changes nothing.
+    pub fn rewind(&mut self) {
+        *self = State {
+            instance: std::mem::take(&mut self.instance),
+            token: std::mem::take(&mut self.token),
+            device: std::mem::take(&mut self.device),
+            counters: std::mem::take(&mut self.counters),
+            ours: std::mem::take(&mut self.ours),
+            names: std::mem::take(&mut self.names),
+            ..State::default()
+        };
     }
 }
 

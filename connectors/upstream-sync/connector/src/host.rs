@@ -2,7 +2,7 @@
 //! the settings as JSON on stdin.
 
 use crate::changes::hex16;
-use crate::io::{now_ms, Server, Upstream};
+use crate::io::{now_ms, random_hex, Server, Upstream};
 use crate::state::{int, text, State, PROTOCOL};
 use crate::sync::sync;
 use serde_json::{json, Value};
@@ -103,12 +103,6 @@ impl Home {
         }
         let _ = std::fs::remove_file(self.path("token"));
     }
-}
-
-fn random_hex(bytes: usize) -> Result<String, String> {
-    let mut data = vec![0; bytes];
-    getrandom::fill(&mut data).map_err(|e| format!("No random numbers: {e}"))?;
-    Ok(data.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The name this computer signs in under, made once and kept: a sign-in replaces the one before it.
@@ -303,6 +297,9 @@ fn run(upstream: &Upstream, server: &Server, home: &Home, merge: bool) -> Result
         eprintln!("refused {}: {}", text(&refusal["id"]), text(&refusal["reason"]));
     }
     let mut parts = vec![];
+    if counts.restored {
+        parts.push("a backup was restored, so everything was compared again".to_string());
+    }
     if counts.pushed > 0 {
         parts.push("sent changes".to_string());
     }

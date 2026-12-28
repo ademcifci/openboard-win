@@ -121,7 +121,26 @@ def new_state(token, device):
             "deleted": {},  # server tombstones: id -> HLC
             "based": False,  # whether rows older than the feed have gone up
             "held": {},  # line id -> {line, tries, due}: refused by upstream, to offer again
-            "pairs": {}, "label_h": {}}  # newest label change pushed, per task|label and per task
+            "pairs": {}, "label_h": {},  # newest label change pushed, per task|label and per task
+            "last": "", "mark": 0}  # to notice a restored backup: the last feed line read, and our mark on the server
+
+
+def mark_key(state):
+    return "@openboard-relay:" + own(state) + "mark"  # the server takes receipts for relay keys only
+
+
+def went_back(state, vector):
+    """Whether the server holds less than it did: our mark, or its own count of changes, is lower."""
+    if state.get("mark") and vector.get(mark_key(state), 0) < state["mark"]:
+        return True
+    return any(k.startswith("@openboard-relay:") and vector.get(k, 0) < n for k, n in state["vector"].items())
+
+
+def rewind(state):
+    """Forgets what was sent and received, so the next round compares everything again. Stamps come from
+    the feed's own clocks, so what is sent twice changes nothing."""
+    state.update(vector={}, seq=0, last="", mark=0, based=False, pending=None, inbox=None, split=False,
+                 stamps={}, order_h={}, deleted={}, pairs={}, label_h={}, held={})
 
 
 def export_rows(export, entity):
@@ -642,16 +661,41 @@ def sync(upstream, server, state, save, crash=None):
     """One round. `save(state)` must be durable. `crash` names a point to fail at, for tests."""
     if os.environ.get("BRIDGE_BIN"):
         return _binary_sync(os.environ["BRIDGE_BIN"], upstream, server, state, save, crash)
-    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": [], "held": 0}
+    counts = {"pushed": 0, "applied": 0, "older": 0, "refused": 0, "refusals": [], "held": 0, "restored": False}
+
+    def request(changes):
+        status, reply = server("POST", "/v1/sync", {"protocol": PROTOCOL, "device": state["device"],
+                                                    "vector": state["vector"], "changes": changes}, state["token"])
+        if status != 200:
+            raise RuntimeError(f"server {status}: {reply}")
+        return reply
+
+    # Asked before anything is sent, which would put the mark back.
+    if state.get("mark") and went_back(state, request(nothing())["vector"]):
+        rewind(state)
+        counts["restored"] = True
+        save(state)
+    seen = dict(state["vector"])
 
     # 1. Journal what upstream changed before any request, so a retry sends the same stamps.
     if state["pending"] is None:
         read = lambda since: [json.loads(x) for x in upstream.run("changes", "--since", str(since)).splitlines()]
-        first, since = not state.get("based"), state["seq"]
-        lines = read(since)
+        since = state["seq"]
+        lines = read(max(since - 1, 0))
+        if since:
+            # The last line read must still be there: a restored store has lost it, or has another in its place.
+            if lines and lines[0]["seq"] == since and state.get("last") in (None, "", lines[0]["id"]):
+                lines = lines[1:]
+            else:
+                rewind(state)
+                # A new name for this side: what it sent before the backup must come back down.
+                state["instance"] = secrets.token_hex(4)
+                counts["restored"], since, seen = True, 0, {}
+                lines = read(0)
+        first = not state.get("based")
         if lines or first:
             if lines:
-                state["seq"] = lines[-1]["seq"]
+                state["seq"], state["last"] = lines[-1]["seq"], lines[-1]["id"]
             theirs = [x for x in lines if x["device"] not in state["ours"]]
             export = json.loads(upstream.run("export"))
             base = []
@@ -672,11 +716,7 @@ def sync(upstream, server, state, save, crash=None):
                 order["h"] = max(order["h"], int(time.time() * 1000) * 65536)
             key = f"{order['t']}|{order['r']}"
             state["order_h"][key] = max(order["h"], state["order_h"].get(key, 0))
-        status, reply = server("POST", "/v1/sync",
-                               {"protocol": PROTOCOL, "device": state["device"], "vector": state["vector"],
-                                "changes": changes}, state["token"])
-        if status != 200:
-            raise RuntimeError(f"server {status}: {reply}")
+        reply = request(changes)
         if crash == "after-push":
             raise SystemExit(3)
         counts["pushed"] += len(changes["cells"]) + len(changes["orders"]) + len(changes["tombstones"])
@@ -746,4 +786,11 @@ def sync(upstream, server, state, save, crash=None):
         if state["pending"] is None:
             state["split"] = False
             save(state)
+            if counts["pushed"] or state["vector"] != seen:
+                # Left on the server after anything happened, so a later restore of an older copy shows.
+                mark = max(state.get("mark", 0) + 1, int(time.time() * 1000))
+                held_mark = {mark_key(state): mark}
+                request({**nothing(), "vector": held_mark, "through": held_mark})
+                state["mark"] = mark
+                save(state)
             return counts
