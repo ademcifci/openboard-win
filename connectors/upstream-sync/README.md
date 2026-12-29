@@ -3,7 +3,8 @@
 Unofficial. Will let the unchanged [OpenBoard](https://github.com/igorsyrbu/openboard) apps for
 macOS, Windows and Linux sync with a self-hosted OpenBoard HTTP sync server.
 
-**There is no packaged release yet.** [`connector/`](connector/) is the connector, in Rust;
+**There is no published release yet.** The "Package upstream sync connector" workflow builds the zip;
+[`connector/README.md`](connector/README.md) is what goes in it. [`connector/`](connector/) is the connector, in Rust;
 [`spike/`](spike/) is the earlier Python bridge it follows, and the tests for both. Each
 `spike/test_*.py` takes a sync server's `openboard` command and the upstream one, and uses only new
 temporary stores. Set `BRIDGE_BIN` to the Rust binary, built with `--features test-hooks`, to run them
@@ -17,11 +18,9 @@ or **Not Now**, and Merge saves a copy of this computer's board first. A **Merge
 Two projects with the same key: the server gives the later one the next free key. Against a server that
 does not, the two sides end up with different keys and the status says which, until one is renamed.
 
-To try it: `cargo build --release` in `connector/`, put `connector.json` and `bin/openboard-http-sync`
-in a folder, then `openboard connector add FOLDER`. Set the server address and a code from your
-authenticator, then Validate (`openboard connector run server-sync --check`). The sign-in is kept in the
-Windows or macOS password store, or in a file only you can read on Linux, and lasts 90 days.
-In the last 7 the status asks you to sign in again: enter a new code, then Validate.
+To build a zip for this system only: `cargo build --release` in `connector/`, then
+`python package.py OUT-DIR windows=connector/target/release/openboard-http-sync.exe` (or `macos=`,
+`linux=`). Install and use it as [`connector/README.md`](connector/README.md) says.
 
 It trusts the system's certificates, or the one given with `--ca`. A server certificate that is itself
 marked as a certificate authority (what plain `openssl req -x509` makes) is refused: use a certificate

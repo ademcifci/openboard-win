@@ -24,12 +24,15 @@ HERE = Path(__file__).resolve().parent
 
 def package(folder):
     """The connector as it installs: the manifest and the program."""
-    (folder / "bin").mkdir(parents=True)
-    shutil.copy(HERE.parent / "connector" / "connector.json", folder)
+    manifest = HERE.parent / "connector" / "connector.json"
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    program = folder / json.loads(manifest.read_text(encoding="utf-8"))["run"][system]
+    program.parent.mkdir(parents=True)
+    shutil.copy(manifest, folder)
     binary = Path(os.environ["BRIDGE_BIN"])
     if os.name == "nt":
         binary = binary.with_suffix(".exe")  # CI passes the path without it
-    shutil.copy(binary, folder / "bin" / ("openboard-http-sync" + (".exe" if os.name == "nt" else "")))
+    shutil.copy(binary, program)
     return folder
 
 
