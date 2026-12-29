@@ -26,7 +26,7 @@ jobs:
       matrix:
         include:
           - system: macos
-            os: macos-latest
+            os: macos-15-intel
           - system: linux
             os: ubuntu-22.04 # an older glibc, so the program runs on newer systems too
           - system: windows
