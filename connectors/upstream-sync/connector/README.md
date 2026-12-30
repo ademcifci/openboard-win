@@ -3,8 +3,10 @@
 Unofficial. A connector that syncs the [OpenBoard](https://github.com/igorsyrbu/openboard) apps for
 macOS, Windows and Linux with your own OpenBoard HTTP sync server.
 
-You need OpenBoard (built from upstream commit `02d10af`, export format 15, or a release that matches),
-a sync server reachable over `https://`, and the server's authenticator code.
+**No released OpenBoard app has connectors yet** (the latest release, 0.2.0, does not). You need
+OpenBoard built from upstream's source; commit `02d10af` is the one tested.
+
+You also need a sync server reachable over `https://`, and its authenticator code.
 
 | System | Program in this folder |
 | --- | --- |
