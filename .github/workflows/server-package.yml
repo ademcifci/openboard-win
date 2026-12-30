@@ -1,0 +1,133 @@
+# Builds the web app and the sync server for each system, and zips them with their install guides.
+name: Package sync server
+
+on:
+  pull_request:
+    paths:
+      - "web/package.py"
+      - "web/install/**"
+      - "web/shared-hosting/**"
+      - ".github/workflows/server-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-package-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  web:
+    runs-on: ubuntu-latest # has clang, which sqlite-wasm-rs needs to compile SQLite
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/core-wasm
+      - name: Build the core for the browser
+        working-directory: web/core-wasm
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          cargo build --locked --release --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/openboard_core_wasm.wasm
+      - name: Build the web app
+        working-directory: web/app
+        run: npm ci && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/app/dist
+
+  program:
+    strategy:
+      matrix:
+        include:
+          - system: linux
+            os: ubuntu-latest
+          - system: windows
+            os: windows-latest
+          - system: macos
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: full
+      # Static, so it needs no particular glibc on the host.
+      - name: Build (Linux)
+        if: matrix.system == 'linux'
+        working-directory: full
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --release --features serve --bin openboard --target x86_64-unknown-linux-musl
+          mkdir out && cp target/x86_64-unknown-linux-musl/release/openboard out/
+      # A clean Windows has no Visual C++ runtime to load, so it goes inside the program.
+      - name: Build (Windows)
+        if: matrix.system == 'windows'
+        working-directory: full
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --locked --release --features serve --bin openboard
+          mkdir out && cp target/release/openboard.exe out/
+      - name: Build (macOS, Apple Silicon and Intel in one)
+        if: matrix.system == 'macos'
+        working-directory: full
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --locked --release --features serve --bin openboard --target $t; done
+          mkdir out && lipo -create target/*-apple-darwin/release/openboard -output out/openboard
+          codesign --force --sign - out/openboard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-${{ matrix.system }}
+          path: full/out
+
+  zip:
+    needs: [web, program]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web/app/dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: program-*
+          path: programs
+      - name: Zip
+        run: |
+          python web/package.py dist \
+            linux=programs/program-linux/openboard \
+            shared=programs/program-linux/openboard \
+            windows=programs/program-windows/openboard.exe \
+            macos=programs/program-macos/openboard
+      - name: Check the Linux and shared-hosting zips start
+        run: |
+          mkdir -p try/linux try/shared try/site && chmod 700 try/shared
+          unzip -q 'dist/*-linux-x86_64.zip' -d try/linux
+          unzip -q 'dist/*-shared-hosting.zip' -d try/shared
+          try/linux/private/openboard --store try/linux/store.sqlite serve --web-root try/linux/public &
+          sleep 3
+          curl -fsS http://127.0.0.1:8787/v1/status | grep -q '"claimed":false'
+          curl -fsS http://127.0.0.1:8787/ > /dev/null
+          kill $!
+          chmod 700 try/shared/private
+          php try/shared/private/host-check.php try/shared/private/openboard try/shared/private try/site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-packages
+          path: dist
