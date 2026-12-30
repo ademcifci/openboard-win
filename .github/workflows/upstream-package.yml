@@ -1,0 +1,77 @@
+# Builds the upstream sync connector for all three systems and zips them into one download.
+name: Package upstream sync connector
+
+on:
+  pull_request:
+    paths:
+      - "connectors/upstream-sync/connector/**"
+      - "connectors/upstream-sync/package.py"
+      - ".github/workflows/upstream-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-package-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  program:
+    strategy:
+      matrix:
+        include:
+          - system: macos
+            os: macos-15-intel
+          - system: linux
+            os: ubuntu-22.04 # an older glibc, so the program runs on newer systems too
+          - system: windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # No test-hooks: those are for the tests only.
+      - name: Build
+        if: matrix.system != 'macos'
+        working-directory: connectors/upstream-sync/connector
+        run: |
+          cargo build --locked --release
+          mkdir out && cp target/release/openboard-http-sync* out/
+          rm -f out/*.d
+      - name: Build (Apple Silicon and Intel in one)
+        if: matrix.system == 'macos'
+        working-directory: connectors/upstream-sync/connector
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --locked --release --target $t; done
+          mkdir out && lipo -create target/*-apple-darwin/release/openboard-http-sync -output out/openboard-http-sync
+          codesign --force --sign - out/openboard-http-sync
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-${{ matrix.system }}
+          path: connectors/upstream-sync/connector/out
+
+  zip:
+    needs: program
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: program-*
+          path: programs
+      - name: Zip
+        run: |
+          python connectors/upstream-sync/package.py dist \
+            macos=programs/program-macos/openboard-http-sync \
+            linux=programs/program-linux/openboard-http-sync \
+            windows=programs/program-windows/openboard-http-sync.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-sync
+          path: dist

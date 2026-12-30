@@ -3,7 +3,7 @@
   "name": "Server Sync",
   "version": "0.1.0",
   "author": "openboard-http-sync contributors",
-  "run": { "macos": "bin/openboard-http-sync", "linux": "bin/openboard-http-sync", "windows": "bin/openboard-http-sync.exe" },
+  "run": { "macos": "bin/macos/openboard-http-sync", "linux": "bin/linux/openboard-http-sync", "windows": "bin/windows/openboard-http-sync.exe" },
   "mode": "schedule",
   "every": "1m",
   "permissions": ["read", "apply", "network"],
