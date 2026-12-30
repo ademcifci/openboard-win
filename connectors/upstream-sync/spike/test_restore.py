@@ -60,6 +60,19 @@ def server_restored_then_busy(c, check):
     meet(c, check, ["Sent after the backup", "Busy 7"])
 
 
+def server_restored_after_receiving(c, check):
+    """What came from the server after the backup goes back to it, without undoing anything newer."""
+    c.settle()
+    backup = c.upstream.store + ".backup"
+    copy(c.fork.store, backup)
+    add(c.fork, "Received after the backup")
+    c.fork.run("edit", "SHR-1", "--title", "Renamed after the backup")
+    c.settle()
+    copy(backup, c.fork.store)
+    add(c.fork, "Made on the server after")
+    meet(c, check, ["Received after the backup", "Renamed after the backup", "Made on the server after"])
+
+
 def upstream_restored(c, check):
     c.settle()
     backup = c.upstream.store + ".backup"
@@ -82,7 +95,7 @@ def main(exes):
         if not ok:
             failures.append(name)
 
-    for case in (server_restored, server_restored_then_busy, upstream_restored):
+    for case in (server_restored, server_restored_then_busy, server_restored_after_receiving, upstream_restored):
         print(case.__name__.replace("_", " "), flush=True)
         with tempfile.TemporaryDirectory() as folder:
             try:

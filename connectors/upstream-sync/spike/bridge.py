@@ -673,6 +673,7 @@ def sync(upstream, server, state, save, crash=None):
     # Asked before anything is sent, which would put the mark back.
     if state.get("mark") and went_back(state, request(nothing())["vector"]):
         rewind(state)
+        state["resend"] = True  # the server was restored: what came from it goes back too
         counts["restored"] = True
         save(state)
     seen = dict(state["vector"])
@@ -696,7 +697,8 @@ def sync(upstream, server, state, save, crash=None):
         if lines or first:
             if lines:
                 state["seq"], state["last"] = lines[-1]["seq"], lines[-1]["id"]
-            theirs = [x for x in lines if x["device"] not in state["ours"]]
+            # Lines that came from the server are not echoed back, unless a restored server has lost them.
+            theirs = [x for x in lines if state.get("resend") or x["device"] not in state["ours"]]
             export = json.loads(upstream.run("export"))
             base = []
             if first:
@@ -704,6 +706,7 @@ def sync(upstream, server, state, save, crash=None):
                 state["based"] = True
             state["pending"] = to_changes(
                 state, base + archive_times(theirs, export) + lane_orders(theirs, export), export)
+            state["resend"] = False
             save(state)
 
     while True:

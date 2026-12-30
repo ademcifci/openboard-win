@@ -115,6 +115,9 @@ pub struct State {
     /// What we left on the server last: a restored server holds less.
     #[serde(default)]
     pub mark: i64,
+    /// The server was restored: the next journal sends what came from it too.
+    #[serde(default)]
+    pub resend: bool,
 }
 
 impl State {
@@ -150,6 +153,7 @@ impl State {
             counters: std::mem::take(&mut self.counters),
             ours: std::mem::take(&mut self.ours),
             names: std::mem::take(&mut self.names),
+            resend: self.resend,
             ..State::default()
         };
     }
