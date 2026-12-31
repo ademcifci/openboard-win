@@ -59,6 +59,19 @@ class Peers(Case):
         return sorted(t["title"] for t in self.export(side)["tasks"] if not t.get("archived_at"))
 
 
+def lanes(c, side):
+    """Each project's lanes as that side shows them."""
+    export = c.export(side)
+    return {p["name"]: [x["name"] for x in sorted(export["lanes"], key=lambda x: (x["sort_order"], x["id"]))
+                        if x["project_id"] == p["id"]] for p in export["projects"]}
+
+
+def lane_order(c, check, name):
+    boards = [lanes(c, side) for side in (c.upstream, c.other, c.fork)]
+    check(f"{name}: lanes in the order they were made", all(
+        order == ["Backlog", "To Do", "In Progress", "Done"] for board in boards for order in board.values()), boards)
+
+
 def same(c, check, name):
     boards = [full(c, side) for side in (c.upstream, c.other, c.fork)]
     for key in boards[0]:
@@ -75,6 +88,11 @@ def arrives(c, check):
     decorated(c, c.upstream, 8)
     c.settle()
     same(c, check, "one peer's board reaches the other")
+    lane_order(c, check, "first sync")
+    for side, name in ((c.upstream, "Later"), (c.other, "Theirs"), (c.fork, "Server's")):
+        side.run("project-add", name, "--key", name[:3].upper())
+        c.settle()
+    lane_order(c, check, "projects made since")
     quiet(c, check)
 
 

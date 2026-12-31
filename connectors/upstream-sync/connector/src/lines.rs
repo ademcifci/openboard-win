@@ -233,9 +233,7 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
             if let Some(rows) = here.get_mut(t) {
                 rows.insert(r.clone(), row.clone());
             }
-            if t == "task" {
-                born.insert(r.clone(), int(&newest["h"]));
-            }
+            born.insert(r.clone(), int(&newest["h"]));
             let project = project_of(&here, t, &row, &r);
             push(state, &mut lines, &newest, t, &r, &project, "create", json!({ "new": row }));
             continue;
@@ -364,7 +362,10 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
         if let Some(owner) = here[entity].get(id) {
             let project = if entity == "project" { id.to_string() } else { text(&owner["project_id"]).into() };
             let rest = json!({ "field": field, "old": [], "new": change["ids"] });
-            push(state, &mut lines, change, entity, id, &project, "order", rest);
+            // Upstream ignores an order older than the row it orders, and the server's can be.
+            let mut stamped = change.clone();
+            stamped["h"] = json!(int(&change["h"]).max(born.get(id).copied().unwrap_or(0) + 1));
+            push(state, &mut lines, &stamped, entity, id, &project, "order", rest);
         }
     }
     for tomb in &tombstones {
