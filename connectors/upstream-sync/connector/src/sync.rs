@@ -313,8 +313,12 @@ fn journal(upstream: &Upstream, state: &mut State, path: &str, restored: &mut bo
         state.seq = int(&last["seq"]);
         state.last = text(&last["id"]).into();
     }
-    let mut theirs: Vec<Value> =
-        lines.iter().filter(|x| !state.ours.iter().any(|d| x["device"] == d.as_str())).cloned().collect();
+    // Lines that came from the server are not echoed back, unless a restored server has lost them.
+    let mut theirs: Vec<Value> = lines
+        .iter()
+        .filter(|x| state.resend || !state.ours.iter().any(|d| x["device"] == d.as_str()))
+        .cloned()
+        .collect();
     let export = upstream.export()?;
     let mut all = vec![];
     if first {
@@ -326,6 +330,7 @@ fn journal(upstream: &Upstream, state: &mut State, path: &str, restored: &mut bo
     theirs.extend(lane_orders(&theirs, &export));
     all.append(&mut theirs);
     state.pending = Some(to_changes(state, &all, &export)?);
+    state.resend = false;
     save(path, state)
 }
 
@@ -349,6 +354,7 @@ pub fn sync(
     // Asked before anything is sent, which would put the mark back.
     if state.mark > 0 && state.went_back(&request(state, json!(Changes::default()))?["vector"]) {
         state.rewind();
+        state.resend = true;
         counts.restored = true;
         save(path, state)?;
     }
