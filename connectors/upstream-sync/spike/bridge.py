@@ -309,7 +309,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
     order is still waiting to go up: the server's order for them is about to be replaced."""
     here = {t: {row["id"]: row for row in export_rows(export, t)} for t in ENTITIES}
     lines, moved = [], {}  # moved: (order, project) -> a stamp that moved one of its rows
-    born = {}  # task created by these lines -> its clock, which its labels must follow
+    born = {}  # row created by these lines -> its clock, which its labels and orders must follow
     taken = {}  # pin or link entity -> clash key -> ids, so each new one is not compared with all of them
     for t in ATTACHED:
         taken[t] = {}
@@ -393,8 +393,7 @@ def to_lines(state, changes, export, unsent=frozenset()):
                 for key in clash_keys(t, row):
                     taken[t].setdefault(key, set()).add(r)
             here[t][r] = row
-            if t == "task":
-                born[r] = newest["h"]
+            born[r] = newest["h"]
             line(newest, t, r, project_of(t, row, r), "create", new=row)
             continue
         project = project_of(t, old, r)
@@ -467,7 +466,9 @@ def to_lines(state, changes, export, unsent=frozenset()):
         owner = here[entity].get(order["r"])
         if owner:
             project = order["r"] if entity == "project" else owner["project_id"]
-            line(order, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
+            # Upstream ignores an order older than the row it orders, and the server's can be.
+            stamped = {**order, "h": max(order["h"], born.get(order["r"], 0) + 1)}
+            line(stamped, entity, order["r"], project, "order", field=field, old=[], new=order["ids"])
     for tomb in changes["tombstones"]:
         if tomb["t"] in ENTITIES and not tomb["d"].startswith(own(state)):
             old = here[tomb["t"]].get(tomb["r"])
@@ -553,16 +554,22 @@ def archive_times(lines, export):
 
 
 def lane_orders(lines, export):
-    """An order line for each lane that new tasks went into.
+    """An order line for each lane that new tasks went into, and for each project that got new lanes.
 
-    Upstream records none for tasks that came in through `apply`, and without one the server makes up
-    an order and sends it back.
+    Upstream records none for tasks that came in through `apply`, or for a new project's lanes, and
+    without one the server makes up an order and sends it back.
     """
     lanes = {x["new"]["lane_id"] for x in lines if x["entity"] == "task" and x["op"] == "create"}
     newest = max((x["clock"] for x in lines), default="")
-    return [{"clock": newest, "entity": "lane", "entity_id": lane, "op": "order", "field": "tasks",
-             "new": [t["id"] for t in sorted(export["tasks"], key=lambda t: t["sort_order"]) if t["lane_id"] == lane]}
-            for lane in sorted(lanes)]
+    projects = {x["new"]["project_id"] for x in lines if x["entity"] == "lane" and x["op"] == "create"}
+
+    def orders(entity, field, owners, rows, key):
+        return [{"clock": newest, "entity": entity, "entity_id": owner, "op": "order", "field": field,
+                 "new": [x["id"] for x in sorted(export[rows], key=lambda x: x["sort_order"]) if x[key] == owner]}
+                for owner in sorted(owners)]
+
+    return (orders("project", "lanes", projects, "lanes", "project_id")
+            + orders("lane", "tasks", lanes, "tasks", "lane_id"))
 
 
 def _binary_sync(exe, upstream, server, state, save, crash):

@@ -172,27 +172,32 @@ fn archive_times(lines: &mut [Value], export: &Value) {
     }
 }
 
-/// An order line for each lane that new tasks went into.
+/// An order line for each lane that new tasks went into, and for each project that got new lanes.
 ///
-/// Upstream records none for tasks that came in through `apply`, and without one the server makes up
-/// an order and sends it back.
+/// Upstream records none for tasks that came in through `apply`, or for a new project's lanes, and
+/// without one the server makes up an order and sends it back.
 fn lane_orders(lines: &[Value], export: &Value) -> Vec<Value> {
-    let lanes: BTreeSet<&str> = lines
-        .iter()
-        .filter(|x| x["entity"] == "task" && x["op"] == "create")
-        .map(|x| text(&x["new"]["lane_id"]))
-        .collect();
     let newest = lines.iter().map(|x| text(&x["clock"])).max().unwrap_or("");
-    lanes
-        .into_iter()
-        .map(|lane| {
-            let mut tasks: Vec<&Value> =
-                export["tasks"].as_array().into_iter().flatten().filter(|t| t["lane_id"] == lane).collect();
-            tasks.sort_by(|a, b| order(&a["sort_order"], &b["sort_order"]));
-            json!({ "clock": newest, "entity": "lane", "entity_id": lane, "op": "order", "field": "tasks",
-                "new": tasks.iter().map(|t| &t["id"]).collect::<Vec<_>>() })
-        })
-        .collect()
+    let orders = |of: &str, key: &str, entity: &str, field: &str, rows: &str, owner: &str| {
+        let owners: BTreeSet<&str> = lines
+            .iter()
+            .filter(|x| x["entity"] == of && x["op"] == "create")
+            .map(|x| text(&x["new"][key]))
+            .collect();
+        owners
+            .into_iter()
+            .map(|id| {
+                let mut listed: Vec<&Value> =
+                    export[rows].as_array().into_iter().flatten().filter(|x| x[owner] == id).collect();
+                listed.sort_by(|a, b| order(&a["sort_order"], &b["sort_order"]));
+                json!({ "clock": newest, "entity": entity, "entity_id": id, "op": "order", "field": field,
+                    "new": listed.iter().map(|x| &x["id"]).collect::<Vec<_>>() })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut made = orders("lane", "project_id", "project", "lanes", "lanes", "project_id");
+    made.extend(orders("task", "lane_id", "lane", "tasks", "tasks", "lane_id"));
+    made
 }
 
 /// What the first round sends besides `lines`; drops from `lines` the edits to rows that are gone.
