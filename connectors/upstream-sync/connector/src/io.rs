@@ -117,7 +117,11 @@ impl Server {
     }
 
     pub fn request(&self, method: &str, path: &str, body: Option<&Value>, token: &str) -> Result<(u16, Value), String> {
-        let failed = |e: ureq::Error| format!("server: {e}");
+        // The person reads the sentence; the cause goes to the connector's log.
+        let failed = |e: ureq::Error| {
+            eprintln!("server: {e}");
+            format!("Can't reach your server at {}. Nothing is lost: changes sync once it answers.", self.base)
+        };
         let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
