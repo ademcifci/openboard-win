@@ -1968,6 +1968,7 @@ try {
             if (-not $task) { throw "The added item is not in the store." }
             $script:stepTasks += [pscustomobject]@{ id = $task.id; title = $title }
             if ($task.type -ne "bug" -or $task.priority -ne "high") { throw "The new item is type '$($task.type)', priority '$($task.priority)', not bug and high." }
+            Dismiss-TaskPanel # the new item opens in the panel, which folds the filter buttons into the Filter menu
             if (-not (Find-ToolbarButton "Type: Bug" 2000)) { throw "Adding an item cleared the Type filter." }
         } finally { Reset-BoardState; Clear-AllFilters; Remove-StepTasks }
     }
