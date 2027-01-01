@@ -716,6 +716,8 @@ fn history_ids(conn: &Connection, t: &str) -> Result<(), CoreError> {
 }
 
 /// Cells for rows that have none (data from before sync, or written while the triggers were missing).
+/// A column an upgrade added to a row that already has cells is stamped as old as the row (its `present` time), so a
+/// PC upgraded later cannot beat, with the column's default, a value set since on a PC upgraded earlier.
 fn backfill(conn: &Connection) -> Result<(), CoreError> {
     conn.execute(&format!("UPDATE obsync_self SET hlc = {HLC}"), [])?;
     let (dev, mut counter, hlc): (i64, i64, i64) =
@@ -736,8 +738,10 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
             if n > 0 {
                 conn.execute(
                     &format!(
-                        "INSERT INTO obsync_cell SELECT '{t}', {}, '{c}', ?1, ?2, ?3 + row_number() OVER () {missing}",
-                        rid(t, "x")
+                        "INSERT INTO obsync_cell SELECT '{t}', {row}, '{c}',
+                           coalesce((SELECT hlc FROM obsync_cell p WHERE p.tbl = '{t}' AND p.row_id = {row} AND p.col = 'present'), ?1),
+                           ?2, ?3 + row_number() OVER () {missing}",
+                        row = rid(t, "x")
                     ),
                     params![hlc, dev, counter],
                 )?;

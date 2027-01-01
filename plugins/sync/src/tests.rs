@@ -2235,3 +2235,43 @@ fn random_blocking_loops_on_three_stores_converge() {
         assert!(left.is_empty(), "loop remains, seed {seed}");
     }
 }
+
+/// A task column that refers to another task and is cleared, not cascaded, when that one is deleted, added to a
+/// synced store the way an upgrade adds it. Core has only cycle and module columns of this kind so far.
+fn add_task_reference(s: &ProjectStore) {
+    let conn = s.connection();
+    conn.execute_batch("ALTER TABLE task ADD COLUMN up TEXT REFERENCES task(id) ON DELETE SET NULL").unwrap();
+    super::after_migrations(&conn).unwrap();
+}
+
+#[test]
+fn a_delete_clears_a_set_null_reference_made_elsewhere_and_keeps_the_row() {
+    let p = pair();
+    add_task_reference(&p.a);
+    add_task_reference(&p.b);
+    let tasks = p.a.tasks(first_project(&p.a)).unwrap();
+    let (parent, child) = (tasks[3].id.clone(), tasks[4].id.clone());
+    p.a.delete_task(parent.clone()).unwrap();
+    tick();
+    p.b.connection().execute("UPDATE task SET up = ?1 WHERE id = ?2", [&parent, &child]).unwrap();
+    converge(&p.a, &p.b, "set null reference");
+    for s in [&p.a, &p.b] {
+        assert_eq!(count(s, &format!("SELECT count(*) FROM task WHERE id = '{parent}'")), 0);
+        assert_eq!(count(s, &format!("SELECT count(*) FROM task WHERE id = '{child}' AND up IS NULL")), 1);
+    }
+}
+
+#[test]
+fn a_later_upgrade_does_not_clear_a_value_set_in_a_new_column() {
+    let p = pair();
+    let tasks = p.a.tasks(first_project(&p.a)).unwrap();
+    let (parent, child) = (tasks[3].id.clone(), tasks[4].id.clone());
+    add_task_reference(&p.a);
+    p.a.connection().execute("UPDATE task SET up = ?1 WHERE id = ?2", [&parent, &child]).unwrap();
+    tick();
+    add_task_reference(&p.b);
+    converge(&p.a, &p.b, "staggered upgrade");
+    for s in [&p.a, &p.b] {
+        assert_eq!(count(s, &format!("SELECT count(*) FROM task WHERE id = '{child}' AND up = '{parent}'")), 1);
+    }
+}

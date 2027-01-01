@@ -306,8 +306,9 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
 
     delete_rows(tx, set, &mut s, &mut touched)?;
 
-    // Anything still pointing at a row that is gone goes the way a cascade would (a task keeps its place and loses
-    // a vanished cycle or module). Rows that dangled before this apply are not ours to remove.
+    // Anything still pointing at a row that is gone goes the way the delete itself would have taken it: an
+    // `ON DELETE SET NULL` column is cleared and the row stays, any other reference takes the row with it. Rows that
+    // dangled before this apply are not ours to remove.
     loop {
         let bad: Vec<_> =
             violations(tx)?.into_iter().filter(|(child, row, _)| !baseline.contains(&(child.clone(), *row))).collect();
@@ -322,11 +323,13 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
             }
             let mut fk = tx.prepare(&format!("PRAGMA foreign_key_list({child})"))?;
             let refs = fk
-                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(6)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut deleted_parent = false;
             let mut unknown_parent = false;
-            for (_, column) in refs.into_iter().filter(|(table, _)| table == &parent) {
+            let mut cascade = false;
+            let mut clear = vec![];
+            for (_, column, on_delete) in refs.into_iter().filter(|(table, ..)| table == &parent) {
                 let id: Option<String> = tx
                     .query_row(&format!("SELECT {column} FROM {child} WHERE rowid = ?1"), [row], |r| r.get(0))
                     .optional()?
@@ -339,16 +342,23 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
                     } else {
                         unknown_parent = true;
                     }
+                    if on_delete == "SET NULL" {
+                        clear.push(column);
+                    } else {
+                        cascade = true;
+                    }
                 }
             }
             if !deleted_parent || unknown_parent {
                 s.incomplete = true;
             }
             s.orphans_removed += 1;
-            if child == "task" && (parent == "cycle" || parent == "module") {
-                tx.execute(&format!("UPDATE task SET {parent}_id = NULL WHERE rowid = ?1"), [row])?;
-            } else {
+            if cascade || clear.is_empty() {
                 tx.execute(&format!("DELETE FROM {child} WHERE rowid = ?1"), [row])?;
+            } else {
+                for column in clear {
+                    tx.execute(&format!("UPDATE {child} SET {column} = NULL WHERE rowid = ?1"), [row])?;
+                }
             }
         }
     }
