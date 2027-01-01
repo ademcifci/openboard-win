@@ -1949,6 +1949,10 @@ try {
         Dismiss-TaskPanel
         $title = "Filtered add item"
         try {
+            # A board where nothing matches shows "No tasks match" instead of the lanes: keep one matching card.
+            $seed = & $script:cli --store $script:store add $script:key "Filtered add seed" --type bug --priority high | ConvertFrom-Json
+            $script:stepTasks += [pscustomobject]@{ id = $seed.id; title = $seed.title }
+            if ((Wait-ForCard $seed.title) -lt 0) { throw "The seed card did not appear." }
             Pick-FilterItem "Type" "Bug" "Type: Bug"
             Pick-FilterItem "Priority" "High" "Priority: High"
             Enter-Board
@@ -1965,7 +1969,7 @@ try {
             $script:stepTasks += [pscustomobject]@{ id = $task.id; title = $title }
             if ($task.type -ne "bug" -or $task.priority -ne "high") { throw "The new item is type '$($task.type)', priority '$($task.priority)', not bug and high." }
             if (-not (Find-ToolbarButton "Type: Bug" 2000)) { throw "Adding an item cleared the Type filter." }
-        } finally { Reset-BoardState; Clear-AllFilters }
+        } finally { Reset-BoardState; Clear-AllFilters; Remove-StepTasks }
     }
 
     Step "Filters are remembered for the project in preferences" {
