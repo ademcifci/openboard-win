@@ -219,6 +219,9 @@ def main(server_exe, upstream_exe):
             host("set", "server-sync", "code", code(claimed["totp"]))
             done, out = host("run", "server-sync", "--check")
             check("the right code signs in", done == 0 and "Signed in" in out, out)
+            done, out = host("show", "server-sync")
+            kept = [s for s in json.loads(out)["settings"] if s["key"] == "code"]
+            check("the used code is not shown", done == 0 and kept[0].get("value") == "saved", kept)
             done, out = host("run", "server-sync", "--check")
             check("checking again needs no new code", done == 0 and "Signed in" in out, out)
 
@@ -229,6 +232,15 @@ def main(server_exe, upstream_exe):
             check("and receives from the server", done == 0 and len(titles(upstream)) == 2, [out, titles(upstream)])
             done, out = host("run", "server-sync")
             check("then is up to date", done == 0 and "Up to date" in out, out)
+            port = serve.port
+            serve.stop()
+            upstream.run("add", "SHR", "While the server is down")
+            done, out = host("run", "server-sync")
+            check("a stopped server is said plainly", done != 0 and "Can't reach your server" in out, out)
+            serve = Serve(server_exe, folder / "server.sqlite", port)
+            done, out = host("run", "server-sync")
+            check("and the change goes when it returns", done == 0 and "While the server is down" in titles(fork),
+                  [out, titles(fork)])
             saved = "".join(p.read_text(errors="replace") for p in (folder / "home").rglob("*.json"))
             check("the token is not in the state file", '"token"' not in saved and saved, saved[:200])
 
