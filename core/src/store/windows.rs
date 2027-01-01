@@ -85,6 +85,7 @@ impl ProjectStore {
             kind: fields.kind,
             due_date: fields.due_date,
             module_id: fields.module_id,
+            parent_id: None,
             ..saved.clone()
         };
         db::upsert_task(&transaction, &edited)?;
@@ -157,6 +158,7 @@ impl ProjectStore {
             kind: fields.kind,
             cycle_id: None,
             module_id: fields.module_id,
+            parent_id: None,
             archived_at: None,
             commit_id: None,
             commit_date: None,
