@@ -289,13 +289,13 @@ fn errors_use_the_documented_statuses() {
     let a = claimed(&s, "a");
     let sync = |body: Value| call(&s, NOW, "POST", "/v1/sync", Some(&a), body);
     let (status, v) = sync(json!({ "protocol": 2, "device": "a", "vector": {}, "changes": {} }));
-    assert_eq!((status, v["error"]["code"].as_str(), v["protocol"].as_u64()), (409, Some("protocol"), Some(6)));
+    assert_eq!((status, v["error"]["code"].as_str(), v["protocol"].as_u64()), (409, Some("protocol"), Some(7)));
     assert!(v["error"]["message"].as_str().unwrap().contains("Update OpenBoard"));
-    assert_eq!(sync(json!({ "protocol": 6, "device": "a" })).0, 400);
+    assert_eq!(sync(json!({ "protocol": 7, "device": "a" })).0, 400);
     let empty = json!({ "vector": {}, "cells": [], "orders": [], "tombstones": [] });
-    let (status, v) = sync(json!({ "protocol": 6, "device": "b", "vector": {}, "changes": empty }));
+    let (status, v) = sync(json!({ "protocol": 7, "device": "b", "vector": {}, "changes": empty }));
     assert_eq!((status, v["error"]["code"].as_str()), (400, Some("bad_request")));
-    let (status, v) = sync(json!({ "protocol": 6, "device": "a", "vector": {}, "changes": empty }));
+    let (status, v) = sync(json!({ "protocol": 7, "device": "a", "vector": {}, "changes": empty }));
     assert_eq!(status, 200, "{v}");
     assert_eq!(call(&s, NOW, "GET", "/v1/sync", Some(&a), json!({})).0, 404);
     assert_eq!(call(&s, NOW, "GET", "/v1/devices", Some("nope"), json!({})).0, 401);
@@ -465,7 +465,7 @@ fn large_notes_fit_under_the_http_request_limit() {
     let token = claimed(&server, "large-notes");
     let project = client.create_project("Large notes".into()).unwrap();
     let lane = client.lanes(project.id.clone()).unwrap()[0].id.clone();
-    let note = "x".repeat(256 * 1024);
+    let note = "x".repeat(280 * 1024);
     for n in 0..55 {
         let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
         client.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();
@@ -486,7 +486,7 @@ fn large_notes_fit_under_the_http_response_limit() {
     let token = claimed(&server, "large-download");
     let project = server.create_project("Large download".into()).unwrap();
     let lane = server.lanes(project.id.clone()).unwrap()[0].id.clone();
-    let note = "x".repeat(256 * 1024);
+    let note = "x".repeat(280 * 1024);
     for n in 0..55 {
         let task = server.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
         server.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();
@@ -520,7 +520,7 @@ fn an_existing_large_store_backfill_can_be_paged_without_restamping() {
     let client = open(&path);
     let project = client.create_project("Existing data".into()).unwrap();
     let lane = client.lanes(project.id.clone()).unwrap()[0].id.clone();
-    let note = "x".repeat(256 * 1024);
+    let note = "x".repeat(280 * 1024);
     for n in 0..55 {
         let task = client.create_task(lane.clone(), format!("Card {n}"), false).unwrap();
         client.update_task(openboard_core::TaskItem { notes: note.clone(), ..task }).unwrap();

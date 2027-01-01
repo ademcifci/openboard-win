@@ -44,13 +44,14 @@ pub(crate) use apply::apply;
 pub(crate) use changes::{changes_since, vector};
 
 /// Parents first.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 13] = [
     "project",
     "lane",
     "label",
     "module",
     "cycle",
     "task",
+    "task_time_entry",
     "task_label",
     "item_link",
     "outside_link",
@@ -239,6 +240,11 @@ fn where_keys(t: &str) -> String {
 
 fn rid(t: &str, prefix: &str) -> String {
     keys(t).iter().map(|k| format!("{prefix}.{k}")).collect::<Vec<_>>().join(" || '|' || ")
+}
+
+/// A running timer stays on the device that started it: its row (alias `x`) gets no cells until it stops.
+fn shared_only(t: &str) -> &'static str {
+    if t == "task_time_entry" { " AND x.ended_at IS NOT NULL" } else { "" }
 }
 
 /// `present` plus every non-key column. `seq` is local; task and lane `sort_order` live in order cells.
@@ -618,9 +624,10 @@ fn stale(conn: &Connection) -> Result<bool, CoreError> {
     for t in existing(conn, &TABLES) {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM {t} x WHERE {} NOT EXISTS
-               (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = 'present'))",
+               (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = 'present'){})",
             if is_history(t) { "x.sync_id IS NULL OR" } else { "" },
-            rid(t, "x")
+            rid(t, "x"),
+            shared_only(t)
         );
         if conn.query_row(&sql, [], |r| r.get::<_, bool>(0))? {
             return Ok(true);
@@ -731,8 +738,9 @@ fn backfill(conn: &Connection) -> Result<(), CoreError> {
                 continue;
             }
             let missing = format!(
-                "FROM {t} AS x WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = '{c}')",
-                rid(t, "x")
+                "FROM {t} AS x WHERE NOT EXISTS (SELECT 1 FROM obsync_cell WHERE tbl = '{t}' AND row_id = {} AND col = '{c}'){}",
+                rid(t, "x"),
+                shared_only(t)
             );
             let n: i64 = conn.query_row(&format!("SELECT count(*) {missing}"), [], |r| r.get(0))?;
             if n > 0 {
@@ -859,22 +867,42 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
         } else {
             (String::new(), rid(t, "NEW"))
         };
+        let whole = format!(
+            "BEGIN {prefix}{} INSERT INTO obsync_cell SELECT '{t}', {row}, v.col, s.hlc, s.dev, s.counter - {n} + v.i \
+             FROM obsync_self s, ({values}) v WHERE s.applying = 0 {upsert}; END",
+            bump(n, "")
+        );
+        // A running timer (no `ended_at`) is not captured; stopping it stamps the whole row.
+        let timer = t == "task_time_entry";
+        let (on_insert, on_update, on_delete) = if timer {
+            (
+                " WHEN NEW.ended_at IS NOT NULL",
+                " AND OLD.ended_at IS NOT NULL AND NEW.ended_at IS NOT NULL",
+                " WHEN OLD.ended_at IS NOT NULL",
+            )
+        } else {
+            ("", "", "")
+        };
         out.push((
             format!("obsync_{t}_i"),
-            format!(
-                "CREATE TRIGGER obsync_{t}_i AFTER INSERT ON {t} BEGIN {prefix}{} \
-                 INSERT INTO obsync_cell SELECT '{t}', {row}, v.col, s.hlc, s.dev, s.counter - {n} + v.i \
-                 FROM obsync_self s, ({values}) v WHERE s.applying = 0 {upsert}; END",
-                bump(n, "")
-            ),
+            format!("CREATE TRIGGER obsync_{t}_i AFTER INSERT ON {t}{on_insert} {whole}"),
         ));
+        if timer {
+            out.push((
+                format!("obsync_{t}_stop"),
+                format!(
+                    "CREATE TRIGGER obsync_{t}_stop AFTER UPDATE OF ended_at ON {t} \
+                     WHEN OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL {whole}"
+                ),
+            ));
+        }
         let claim_cols = ["agent", "agent_session", "agent_claim"];
         let grouped_claim = t == "task" && claim_cols.iter().all(|name| cols.iter().any(|col| col == name));
         for c in cols.iter().filter(|c| *c != "present" && !(grouped_claim && claim_cols.contains(&c.as_str()))) {
             out.push((
                 format!("obsync_{t}_u_{c}"),
                 format!(
-                    "CREATE TRIGGER obsync_{t}_u_{c} AFTER UPDATE OF {c} ON {t} WHEN OLD.{c} IS NOT NEW.{c} BEGIN {} \
+                    "CREATE TRIGGER obsync_{t}_u_{c} AFTER UPDATE OF {c} ON {t} WHEN OLD.{c} IS NOT NEW.{c}{on_update} BEGIN {} \
                      INSERT INTO obsync_cell SELECT '{t}', {}, '{c}', hlc, dev, counter FROM obsync_self WHERE applying = 0 {upsert}; END",
                     bump(1, ""),
                     rid(t, "NEW")
@@ -912,7 +940,7 @@ fn triggers(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
         out.push((
             format!("obsync_{t}_d"),
             format!(
-                "CREATE TRIGGER obsync_{t}_d AFTER DELETE ON {t} BEGIN {cascaded} \
+                "CREATE TRIGGER obsync_{t}_d AFTER DELETE ON {t}{on_delete} BEGIN {cascaded} \
                  DELETE FROM obsync_cell WHERE tbl = '{t}' AND row_id = {}; {orders}{} \
                  INSERT INTO obsync_tombstone SELECT '{t}', {}, hlc, dev, counter FROM obsync_self WHERE applying = 0 \
                  ON CONFLICT (tbl, row_id) DO UPDATE SET hlc = excluded.hlc, dev = excluded.dev, counter = excluded.counter; END",

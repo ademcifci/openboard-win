@@ -1,6 +1,6 @@
 # OpenBoard sync protocol
 
-Protocol 5 runs over iroh and the HTTP binding. All participating devices and servers must use the same protocol.
+Protocol 7 runs over iroh and the HTTP binding. All participating devices and servers must use the same protocol.
 
 The code: change capture and merge are in `apply.rs`, `changes.rs` and `mod.rs`; the conversation (what each side
 says and checks) is in `exchange.rs`; the iroh transport, pairing and unpair are in `net.rs` (feature `sync-net`).
@@ -55,7 +55,8 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 4. A delete beats edits to the row, and cascades are captured. A row that a cascade removes while a change set is
    applied gets a tombstone dated just after its `present` cell, so a later edit of it is skipped, not refused, and
    a re-stamped (rescued) row still beats it.
-5. A task edited after its lane was deleted is rescued to Backlog.
+5. A task edited after its lane was deleted is rescued to Backlog. Logged time, like labels, links and pins, does not
+   by itself rescue a task of a deleted project.
 6. A unique clash (pins, links) keeps the lower id.
 7. A project's next task number is the larger of the two.
 8. Two tasks with one number: the later-created one is renumbered, by the device that created it.
@@ -70,12 +71,15 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 
 14. Two projects with one key: the later-created one gets the next free key (`WEB`, then `WEB2`), by whichever
     device applies the change set that brings them together.
+15. A change set that makes tasks parents of each other clears the oldest parent in the loop, with a History note.
+16. A running timer (a time entry with no end) stays on its device: it gets no cells until it stops, when the whole row
+    is stamped. A task that arrives done or archived stops the timer running on it.
 
 Applying also refuses, with "The other PC has a newer OpenBoard ... Update OpenBoard on this PC.", a change set naming
 a table, column or order this version does not know. The synced tables and columns are therefore tied to the protocol
 number: a test (`synced_schema_is_pinned_to_the_protocol`) fails when they change, as a reminder to bump `PROTOCOL`.
 
-## 2. Protocol 5 over iroh
+## 2. Protocol 7 over iroh
 
 One iroh endpoint per store, keyed by a secret key kept in the OS credential store. Two ALPNs:
 
@@ -101,7 +105,7 @@ exceed `MAX_MESSAGE` cannot sync (a known shortcut; see the paging question in p
 One bidirectional stream. The dialing side opens it; both sides then behave the same, so each can send before the
 other has finished reading.
 
-1. Each side sends `{"protocol": 6, "vector": {...}}` (Hello) with its vector.
+1. Each side sends `{"protocol": 7, "vector": {...}}` (Hello) with its vector.
 2. Each side reads the other's first frame and checks it (below). On failure the session ends with an error.
 3. Each side sends the change set for the other's vector, and reads the other's change set, at the same time
    (otherwise two large sets could fill each other's stream windows and both wait).
@@ -114,7 +118,7 @@ The first frame is checked in this order, with these user-facing texts:
 | Check | Text |
 | --- | --- |
 | `{"unpair": true}` | `The other device has unpaired this one.` |
-| `protocol` missing or not 5 | `The other device speaks sync protocol {theirs}, this one speaks 5. Update OpenBoard on both PCs.` |
+| `protocol` missing or not 7 | `The other device speaks sync protocol {theirs}, this one speaks 7. Update OpenBoard on both PCs.` |
 | not JSON of the expected shape | `The other device sent something this version does not understand: {reason}` |
 
 Timeouts: 20 s to connect, 30 minutes for a whole session (a vanished peer ends sooner by the connection's idle
@@ -157,7 +161,7 @@ Names from a peer are stripped of control characters and cut to 64 characters; a
 
 ### Version policy today
 
-`PROTOCOL` is 6 (6 adds the `outside_link` and `entity_change` tables, the latter keyed by a `sync_id` like `task_change`, and a clash on an outside item keeps the lower id like a pin; 3 added the agent claim fields; 4 renames `item_link.source_id` to `source_item` and adds `task.commit_id`, `task.commit_date` and `task_change.actor`, `old_raw`, `new_raw`. History's `device`, `clock`, `origin`, `outcome` and `reason` stay on each device). A different number is refused by both sides with the update message above. The wire format has no
+`PROTOCOL` is 7 (7 adds the `task_time_entry` table and `task.parent_id`; 6 adds the `outside_link` and `entity_change` tables, the latter keyed by a `sync_id` like `task_change`, and a clash on an outside item keeps the lower id like a pin; 3 added the agent claim fields; 4 renames `item_link.source_id` to `source_item` and adds `task.commit_id`, `task.commit_date` and `task_change.actor`, `old_raw`, `new_raw`. History's `device`, `clock`, `origin`, `outcome` and `reason` stay on each device). A different number is refused by both sides with the update message above. The wire format has no
 other negotiation.
 
 ### Rust version
@@ -256,13 +260,13 @@ server on the same schedule as iroh peers (after a local change, every 60 s, bac
 `POST /v1/sync`
 
 ```json
-{ "protocol": 6, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
+{ "protocol": 7, "device": "<client device id>", "vector": {"<device>": 12}, "changes": { ...change set... } }
 ```
 
 reply:
 
 ```json
-{ "protocol": 6, "vector": {"<device>": 15}, "changes": { ...change set... } }
+{ "protocol": 7, "vector": {"<device>": 15}, "changes": { ...change set... } }
 ```
 
 The server (1) checks `protocol` and that `device` is the token's device, (2) computes
