@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use super::{TABLES, exchange as x};
 use openboard_core::CoreError;
 use openboard_core::plugin_api as db;
-use openboard_core::{ImportMode, LinkKind, PinKind, ProjectStore, TaskStatus};
+use openboard_core::{ImportMode, LinkKind, PinKind, ProjectStore, TaskItem, TaskStatus};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -153,8 +153,12 @@ pub(super) fn dump(s: &ProjectStore) -> Vec<String> {
                 _ => format!("x.{c}"),
             })
             .collect();
-        let sql =
-            format!("SELECT {} FROM {t} x", exprs.iter().map(|e| format!("quote({e})")).collect::<Vec<_>>().join(", "));
+        // A running timer is each device's own.
+        let sql = format!(
+            "SELECT {} FROM {t} x WHERE true{}",
+            exprs.iter().map(|e| format!("quote({e})")).collect::<Vec<_>>().join(", "),
+            super::shared_only(t)
+        );
         let mut statement = conn.prepare(&sql).unwrap();
         let n = cols.len();
         for row in
@@ -1245,7 +1249,7 @@ fn a_change_set_with_an_unknown_column_says_to_update() {
 }
 
 #[cfg(feature = "sync-net")]
-const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);entity_change(present,entity,entity_id,project_id,at,field,old_value,new_value,actor,old_raw,new_raw);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order,archived);order:lane_tasks;order:project_lanes;outside_link(present,task_id,connector,outside_id,url,agreed,created_at,updated_at);pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present)";
+const EXPECTED: &str = "cycle(present,project_id,name,start_date,end_date,sort_order);entity_change(present,entity,entity_id,project_id,at,field,old_value,new_value,actor,old_raw,new_raw);item_link(present,source_item,kind,target_item,target_ref,created_at);label(present,project_id,name,color,sort_order);lane(present,project_id,name,status);module(present,project_id,name,description,sort_order,archived);order:lane_tasks;order:project_lanes;outside_link(present,task_id,connector,outside_id,url,agreed,created_at,updated_at);pin(present,project_id,task_id,cycle_id,module_id,sort_order);project(present,name,notes,archived,sort_order,created_at,key,icon,color,next_number,theme_colors,theme_mode,theme_intensity,theme_grain);task(present,project_id,lane_id,number,title,notes,status,priority,due_date,created_at,completed_at,kind,cycle_id,module_id,archived_at,agent,agent_session,agent_claim,commit_id,commit_date,parent_id);task_change(present,task_id,at,field,old_value,new_value,actor,old_raw,new_raw);task_label(present);task_time_entry(present,task_id,started_at,ended_at,seconds,note)";
 
 #[cfg(feature = "sync-net")]
 #[test]
@@ -1260,7 +1264,7 @@ fn synced_schema_is_pinned_to_the_protocol() {
     schema.sort();
     assert_eq!(
         (x::PROTOCOL, schema.join(";")),
-        (6, EXPECTED.to_string()),
+        (7, EXPECTED.to_string()),
         "The synced tables or columns changed. Bump PROTOCOL in plugins/sync/src/exchange.rs (older PCs will then say 'Update OpenBoard') and update this expected list."
     );
 }
@@ -1328,7 +1332,7 @@ fn two_stores_converge_through_the_functions_alone() {
 fn hello_is_protocol_and_vector_on_the_wire() {
     let p = pair();
     let v: serde_json::Value = serde_json::from_slice(&x::hello(&p.a).unwrap()).unwrap();
-    assert_eq!(v["protocol"], 6);
+    assert_eq!(v["protocol"], 7);
     assert!(v["vector"]["a"].is_number());
     assert_eq!(v.as_object().unwrap().len(), 2);
     assert_eq!(x::done(&p.a).unwrap(), format!(r#"{{"vector":{}}}"#, v["vector"]).into_bytes());
@@ -1337,7 +1341,7 @@ fn hello_is_protocol_and_vector_on_the_wire() {
 #[test]
 fn another_protocol_is_refused_with_the_update_message() {
     let e = x::check_hello(br#"{"protocol":3,"vector":{}}"#).err().unwrap().to_string();
-    assert!(e.contains("speaks sync protocol Some(3), this one speaks 6"), "{e}");
+    assert!(e.contains("speaks sync protocol Some(3), this one speaks 7"), "{e}");
     assert!(e.contains("Update OpenBoard on both PCs."), "{e}");
     let e = x::check_hello(br#"{"vector":{}}"#).err().unwrap().to_string();
     assert!(e.contains("None"), "{e}");
@@ -2274,4 +2278,182 @@ fn a_later_upgrade_does_not_clear_a_value_set_in_a_new_column() {
     for s in [&p.a, &p.b] {
         assert_eq!(count(s, &format!("SELECT count(*) FROM task WHERE id = '{child}' AND up = '{parent}'")), 1);
     }
+}
+
+// MARK: parent tasks and logged time (protocol 7)
+
+fn task_of(s: &ProjectStore, id: &str) -> TaskItem {
+    s.tasks(first_project(s)).unwrap().into_iter().find(|t| t.id == id).unwrap()
+}
+
+fn set_parent(s: &ProjectStore, child: &str, parent: &str) {
+    s.update_task(TaskItem { parent_id: Some(parent.into()), ..task_of(s, child) }).unwrap();
+}
+
+/// The first two tasks on the board of the template store.
+fn two_tasks(s: &ProjectStore) -> (String, String) {
+    let tasks = s.tasks(first_project(s)).unwrap();
+    (tasks[0].id.clone(), tasks[1].id.clone())
+}
+
+fn running(s: &ProjectStore) -> i64 {
+    count(s, "SELECT count(*) FROM task_time_entry WHERE ended_at IS NULL")
+}
+
+#[test]
+fn a_parent_deleted_on_one_device_and_assigned_on_another_keeps_the_child() {
+    let p = pair();
+    let (parent, child) = two_tasks(&p.a);
+    p.a.delete_task(parent.clone()).unwrap();
+    tick();
+    set_parent(&p.b, &child, &parent);
+    converge(&p.a, &p.b, "parent deleted and assigned");
+    for s in [&p.a, &p.b] {
+        assert_eq!(task_of(s, &child).parent_id, None);
+    }
+}
+
+#[test]
+fn two_tasks_made_parents_of_each_other_lose_the_oldest_parent() {
+    let p = pair();
+    let (x, y) = two_tasks(&p.a);
+    set_parent(&p.a, &x, &y);
+    tick();
+    set_parent(&p.b, &y, &x);
+    converge(&p.a, &p.b, "parent loop");
+    for s in [&p.a, &p.b] {
+        assert_eq!(task_of(s, &x).parent_id, None);
+        assert_eq!(task_of(s, &y).parent_id.as_ref(), Some(&x));
+        assert!(s.task_history(x.clone()).unwrap().iter().any(|c| c.field == "parent"));
+    }
+}
+
+#[test]
+fn a_page_brings_a_new_parent_numbered_after_the_link_to_it() {
+    let (a, _fa) = peer("a");
+    let (relay, _fb) = peer("b");
+    let (late, _fc) = peer("c");
+    let project = first_project(&a);
+    let child = a.tasks(project.clone()).unwrap().into_iter().map(|t| t.id).min().unwrap();
+    let lane = task_of(&a, &child).lane_id;
+    exchange(&a, &relay);
+    pull(&relay, &late, usize::MAX); // everything before the change, as on a PC already in sync
+    // A relay numbers what it received by row id, so a parent with the higher id comes after the child's link.
+    let parent = loop {
+        let task = a.create_task(lane.clone(), "parent".into(), false).unwrap();
+        if task.id > child {
+            break task.id;
+        }
+    };
+    set_parent(&a, &child, &parent);
+    exchange(&a, &relay);
+    pull(&relay, &late, 1);
+    assert_eq!(task_of(&late, &child).parent_id, Some(parent));
+}
+
+#[test]
+fn a_running_timer_stays_on_its_device_until_it_stops() {
+    let p = pair();
+    let (task, other) = two_tasks(&p.a);
+    p.a.start_timer(task.clone(), "a".into()).unwrap();
+    p.b.start_timer(task.clone(), "b".into()).unwrap();
+    converge(&p.a, &p.b, "running timers");
+    for s in [&p.a, &p.b] {
+        assert_eq!((s.time_entries(task.clone()).unwrap().len(), running(s)), (1, 1));
+    }
+
+    // Reopening (which re-captures what has no cells) leaves it alone.
+    add_task_reference(&p.a);
+    add_task_reference(&p.b);
+    {
+        let conn = p.a.connection();
+        assert!(!super::stale(&conn).unwrap(), "a running timer must not look uncaptured");
+        super::backfill(&conn).unwrap();
+    }
+    assert_eq!(count(&p.a, "SELECT count(*) FROM obsync_cell WHERE tbl = 'task_time_entry'"), 0);
+
+    // Deleting a running timer says nothing to the others.
+    p.a.start_timer(other.clone(), String::new()).unwrap(); // stops the first, which is then synced
+    let second = p.a.time_entries(other.clone()).unwrap()[0].id.clone();
+    p.a.delete_time_entry(second).unwrap();
+    assert_eq!(count(&p.a, "SELECT count(*) FROM obsync_tombstone WHERE tbl = 'task_time_entry'"), 0);
+
+    converge(&p.a, &p.b, "stopped timer");
+    assert_eq!((p.b.time_entries(task.clone()).unwrap().len(), running(&p.b)), (2, 1));
+
+    // A finished entry's delete goes over.
+    let done = p.a.time_entries(task.clone()).unwrap().into_iter().find(|e| e.note == "a").unwrap();
+    p.b.delete_time_entry(done.id).unwrap();
+    converge(&p.a, &p.b, "deleted entry");
+    assert!(p.a.time_entries(task).unwrap().is_empty());
+}
+
+#[test]
+fn a_task_finished_on_another_device_stops_the_timer_here() {
+    let p = pair();
+    let (task, _) = two_tasks(&p.a);
+    p.b.start_timer(task.clone(), String::new()).unwrap();
+    let project = first_project(&p.a);
+    let done = p.a.lanes(project).unwrap().into_iter().find(|l| l.status == TaskStatus::Done).unwrap();
+    tick();
+    p.a.move_task(task.clone(), done.id, 0).unwrap();
+    converge(&p.a, &p.b, "finished elsewhere");
+    assert_eq!(running(&p.b), 0);
+    for s in [&p.a, &p.b] {
+        assert_eq!(s.time_entries(task.clone()).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_rescued_task_keeps_its_logged_time() {
+    let p = pair();
+    let (task, _) = two_tasks(&p.a);
+    let entry = p.a.log_time(task.clone(), 60, "kept".into()).unwrap();
+    converge(&p.a, &p.b, "logged");
+    let project = first_project(&p.a);
+    p.a.delete_project(project).unwrap();
+    tick();
+    p.b.update_task(TaskItem { title: "kept".into(), ..task_of(&p.b, &task) }).unwrap();
+    converge(&p.a, &p.b, "rescued with time");
+    for s in [&p.a, &p.b] {
+        assert_eq!(s.time_entries(task.clone()).unwrap(), std::slice::from_ref(&entry));
+    }
+}
+
+#[test]
+fn a_synced_schema_24_store_upgrades_and_still_syncs() {
+    let path = fresh_path();
+    std::fs::copy(template(), &path).unwrap();
+    let files = Cleanup(vec![path.clone()]);
+    {
+        // Back to what the last release left: no parent column, no time table, no triggers or cells for either.
+        let c = Connection::open(&path).unwrap();
+        let triggers: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'obsync\\_%' ESCAPE '\\'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for t in triggers {
+            c.execute_batch(&format!("DROP TRIGGER {t}")).unwrap();
+        }
+        c.execute_batch(
+            "DROP TABLE task_time_entry; DROP INDEX task_by_parent; ALTER TABLE task DROP COLUMN parent_id;
+             DELETE FROM obsync_cell WHERE col = 'parent_id' OR tbl = 'task_time_entry';
+             PRAGMA user_version = 24;",
+        )
+        .unwrap();
+    }
+    let s = open(&path);
+    let (other, _other_files) = peer("b");
+    let (parent, child) = two_tasks(&s);
+    tick();
+    set_parent(&s, &child, &parent);
+    s.log_time(child.clone(), 60, String::new()).unwrap();
+    converge(&s, &other, "upgraded from schema 24");
+    assert_eq!(task_of(&other, &child).parent_id, Some(parent));
+    assert_eq!(other.time_entries(child).unwrap().len(), 1);
+    drop(s);
+    drop(files);
 }
