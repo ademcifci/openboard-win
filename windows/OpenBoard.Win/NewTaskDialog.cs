@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using OpenBoard_Win.Design;
 
 namespace OpenBoard_Win;
@@ -53,7 +54,8 @@ public sealed class NewTaskDialog : ContentDialog
         string projectId,
         BoardSnapshot board,
         ProjectContext context,
-        TaskSummary? editing = null)
+        TaskSummary? editing = null,
+        NewItemFields? defaults = null)
     {
         _storePath = storePath;
         _projectId = projectId;
@@ -72,14 +74,14 @@ public sealed class NewTaskDialog : ContentDialog
             Tag = DialogChrome.BorderlessTag,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_titleBox, "Title");
-        _titleBox.KeyDown += (_, e) =>
+        Ime.OnKeyDown(_titleBox, (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 e.Handled = true;
                 SubmitFromTitle();
             }
-        };
+        });
         DialogChrome.StyleField(_titleBox);
         _notesBox = new LiveMarkdownNotesControl { Text = editing?.Notes ?? string.Empty, ToolbarOnFocus = true };
         var notesHeader = DialogChrome.Section("Notes");
@@ -126,22 +128,22 @@ public sealed class NewTaskDialog : ContentDialog
                 value == "none" ? "No priority" : char.ToUpperInvariant(value[0]) + value[1..],
                 value,
                 (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ue8b7", FontSize = 14 }))),
-            editing?.Priority ?? "none");
+            editing?.Priority ?? defaults?.Priority ?? "none");
         _typePicker = PropertyPicker.Choice(
             "Type",
             new[] { "task", "bug", "feature", "improvement" }.Select(value => (
                 char.ToUpperInvariant(value[0]) + value[1..],
                 value,
                 (Func<FrameworkElement?>)(() => TaskChrome.KindIcon(value)))),
-            editing?.Kind ?? "task");
+            editing?.Kind ?? defaults?.Kind ?? "task");
         var modules = context.Modules.OrderBy(module => module.Name).ToList();
         _modulePicker = PropertyPicker.Choice(
             "Module",
             new[] { ("No module", string.Empty, (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ueadb", FontSize = 14 })) }
                 .Concat(modules.Select(module => (module.Name, module.Id, (Func<FrameworkElement?>)(() => new FontIcon { FontFamily = ProjectGlyph.FontFamilyResource, Glyph = "\ueadb", FontSize = 14 })))),
-            editing?.ModuleId ?? string.Empty);
+            editing?.ModuleId ?? defaults?.ModuleId ?? string.Empty);
 
-        _labels = new LabelChecklist(storePath, projectId, context.Labels, editing?.LabelIds ?? []);
+        _labels = new LabelChecklist(storePath, projectId, context.Labels, editing?.LabelIds ?? defaults?.LabelIds ?? []);
         _labels.Changed += _ => UpdateLabelsText();
         _labelsPicker = PropertyPicker.Custom(
             "Labels",

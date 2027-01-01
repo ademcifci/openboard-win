@@ -49,7 +49,15 @@ var sample = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sample-dat
 var merged = StoreClient.ImportJson(secondStore, sample, "merge");
 if (merged.Projects != 5 || merged.Tasks != 56 || StoreClient.LoadProjects(secondStore).Count() != 5)
     throw new Exception("Sample merge did not retain the existing project and import all sample projects.");
-var replaced = StoreClient.ImportJson(secondStore, sample, "replace");
+var beforeReplace = Backups.LastBackup(secondStore);
+var replaced = Backups.Import(secondStore, sample, "replace");
+if (Backups.LastBackup(secondStore) <= beforeReplace)
+    throw new Exception("Replace did not back up the store first.");
+var kept = Path.Combine(testDirectory, "kept.sqlite");
+StoreClient.ImportJson(kept, File.ReadAllText(Directory.GetFiles(Backups.Folder(secondStore), "*.json", SearchOption.AllDirectories)
+    .Where(path => Path.GetDirectoryName(path) != Backups.Folder(secondStore)).OrderBy(File.GetLastWriteTimeUtc).Last()), "replace");
+if (StoreClient.LoadProjects(kept).Count() != 5)
+    throw new Exception("The backup taken before Replace did not hold the replaced projects.");
 if (replaced.Projects != 5 || replaced.Tasks != 56 || StoreClient.LoadProjects(secondStore).Count() != 4)
     throw new Exception("Sample replace did not replace the existing projects.");
 // An unreadable data file must fail to load (the app shows its "Can't open your data" dialog) and stay untouched.

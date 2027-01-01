@@ -433,10 +433,10 @@ public sealed class ConnectorsDialog : ContentDialog
                 await SetEveryAsync(connector, box.Text);
             }
 
-            box.KeyDown += async (_, e) =>
+            Ime.OnKeyDown(box, async (_, e) =>
             {
                 if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Commit(); }
-            };
+            });
             box.LostFocus += async (_, _) => await Commit();
             panel.Children.Add(DialogChrome.EnsureLabeled(box));
             panel.Children.Add(DialogChrome.Hint(

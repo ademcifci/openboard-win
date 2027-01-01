@@ -114,10 +114,10 @@ public sealed class SyncDialog : ContentDialog
 
         var enterField = DialogChrome.EnsureLabeled(_enterBox);
         _pair.Click += async (_, _) => await PairAsync();
-        _enterBox.KeyDown += async (_, e) =>
+        Ime.OnKeyDown(_enterBox, async (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await PairAsync(); }
-        };
+        });
 
         _syncNow.Click += async (_, _) => await SyncNowAsync();
         _turnOff.Click += (_, _) => Ask(

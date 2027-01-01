@@ -439,28 +439,37 @@ public sealed partial class BoardPage : Page, IContentPage
         BeginStoreMutation();
         try
         {
-            var snapshot = await Task.Run(() =>
-                StoreClient.CreateTask(_args.StorePath, laneId, trimmed, AppPreferences.NewTasksAtTop));
+            var storePath = _args.StorePath;
+            var projectId = _args.Project.Id;
+            var fields = _filters.NewItem();
+            var request = new SaveTaskRequest
+            {
+                Title = trimmed,
+                Kind = fields.Kind,
+                Priority = fields.Priority,
+                ModuleId = fields.ModuleId,
+                LabelIds = fields.LabelIds,
+            };
+            var atTop = AppPreferences.NewTasksAtTop;
+            var (created, snapshot) = await Task.Run(() =>
+            {
+                var task = StoreClient.CreateTaskWithFields(storePath, projectId, laneId, request, atTop);
+                return (task, StoreClient.LoadBoard(storePath, projectId));
+            });
             await UiThread.InvokeAsync(DispatcherQueue, () =>
             {
-                ResetFilterToAll();
-                var created = snapshot.Tasks
-                    .Where(task => task.LaneId == laneId)
-                    .OrderByDescending(task => task.Number)
-                    .FirstOrDefault();
-                if (created is not null) ExpectBoardFocus(BoardFocus.Show, created.Id);
+                // Hide done and Due soon can't be satisfied by a field: drop the filters rather than lose the new item.
+                if (!VisibleTasks(snapshot).Any(task => task.Id == created.Id)) ResetFilterToAll();
+                ExpectBoardFocus(BoardFocus.Show, created.Id);
                 ApplyBoard(snapshot, reselect: false);
-                if (created is not null)
-                {
-                    SelectTask(created);
-                }
+                SelectTask(created);
 
                 if (laneComposer is not null)
                 {
                     laneComposer.Text = string.Empty;
                 }
 
-                ShowBoardStatus($"Created {created?.Label(_args.Project.Key) ?? trimmed}.", error: false);
+                ShowBoardStatus($"Created {created.Label(_args.Project.Key)}.", error: false);
             });
         }
         catch (Exception error)
@@ -715,7 +724,7 @@ public sealed partial class BoardPage : Page, IContentPage
             var status = (statusBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "doing";
             await CreateLaneAsync(nameBox.Text.Trim(), status);
         };
-        nameBox.KeyDown += async (_, e) =>
+        Ime.OnKeyDown(nameBox, async (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
@@ -730,7 +739,7 @@ public sealed partial class BoardPage : Page, IContentPage
                 reveal.UpdateLayout();
                 reveal.Focus(FocusState.Keyboard); // Esc puts focus back on "Add lane"
             }
-        };
+        });
         form.Children.Add(nameBox);
         form.Children.Add(statusBox);
         form.Children.Add(add);

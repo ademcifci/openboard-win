@@ -2,6 +2,8 @@ using OpenBoard.Core;
 
 namespace OpenBoard.Shell;
 
+public sealed record NewItemFields(string Kind, string Priority, string? ModuleId, List<string> LabelIds);
+
 public sealed record BoardFilterState(string[] Kinds, string[] Priorities, string[] LabelIds, string? ModuleId, bool HideDone, bool DueSoon);
 
 /// <summary>Board filters: OR inside a category, AND across categories (as on the Mac).</summary>
@@ -36,6 +38,18 @@ public sealed class BoardFilters
     }
 
     public bool ScopeIsActive => ModuleId is not null || LabelIds.Count > 0;
+
+    /// <summary>What a new work item starts with, so the filters do not hide it: what a new item has anyway when
+    /// that passes, else the first that does, in the menus' order (highest priority first). Takes the module and labels.</summary>
+    public NewItemFields NewItem() => new(
+        Pick(Kinds, "task", "bug", "feature", "improvement"),
+        Pick(Priorities, "none", "urgent", "high", "medium", "low"),
+        ModuleId,
+        [.. LabelIds]);
+
+    // menu[0] is the plain default.
+    private static string Pick(HashSet<string> filter, params string[] menu) =>
+        filter.Count == 0 ? menu[0] : menu.FirstOrDefault(filter.Contains) ?? menu[0];
 
     public void Clear()
     {

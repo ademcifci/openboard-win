@@ -34,7 +34,7 @@ public sealed class ImportJsonDialog : ContentDialog
                     "Choose how imported tasks and projects combine with your current data."),
                 _merge,
                 _replace,
-                DialogChrome.Hint("Replace removes every project and task before import. Export a backup first if you are unsure."),
+                DialogChrome.Hint("Replace removes every project and task before import. A backup is saved first."),
             },
         };
 

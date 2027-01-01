@@ -86,7 +86,6 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <TextBox
                     x:Name="NewModuleBox"
-                    KeyDown="OnNewModuleKeyDown"
                     PlaceholderText="New module"
                     Style="{StaticResource OpenBoardFieldStyle}" />
                 <Button

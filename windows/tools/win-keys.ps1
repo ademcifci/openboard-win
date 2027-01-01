@@ -1944,6 +1944,30 @@ try {
         } finally { Clear-AllFilters }
     }
 
+    Step "An item added while filtered takes the filters and stays in view" {
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        $title = "Filtered add item"
+        try {
+            Pick-FilterItem "Type" "Bug" "Type: Bug"
+            Pick-FilterItem "Priority" "High" "Priority: High"
+            Enter-Board
+            if ((Get-FocusedInfo).ClassName -ne "BoardLane") { Send "{ESC}" }
+            Send "{HOME}"
+            for ($i = 0; $i -lt 20 -and (Get-FocusedInfo).Name -ne "Add work item"; $i++) { Send "{DOWN}" }
+            Wait-ForFocusClass "" "Add work item" | Out-Null
+            Send "{ENTER}"
+            Send $title
+            Send "{ENTER}"
+            if ((Wait-ForCard $title) -lt 0) { throw "The added item is not on the filtered board." }
+            $task = (& $script:cli --store $script:store tasks $script:key | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.title -eq $title } | Select-Object -First 1
+            if (-not $task) { throw "The added item is not in the store." }
+            $script:stepTasks += [pscustomobject]@{ id = $task.id; title = $title }
+            if ($task.type -ne "bug" -or $task.priority -ne "high") { throw "The new item is type '$($task.type)', priority '$($task.priority)', not bug and high." }
+            if (-not (Find-ToolbarButton "Type: Bug" 2000)) { throw "Adding an item cleared the Type filter." }
+        } finally { Reset-BoardState; Clear-AllFilters }
+    }
+
     Step "Filters are remembered for the project in preferences" {
         Ensure-BoardOpen
         $prefFile = Join-Path $env:OPENBOARD_PREFERENCES_DIR "OpenBoard\preferences.json"

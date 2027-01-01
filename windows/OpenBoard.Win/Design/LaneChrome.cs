@@ -22,7 +22,7 @@ public static class LaneChrome
             Style = (Style)Application.Current.Resources["OpenBoardFieldStyle"],
             Visibility = Visibility.Collapsed,
         };
-        box.KeyDown += async (_, e) =>
+        Ime.OnKeyDown(box, async (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
@@ -36,7 +36,7 @@ public static class LaneChrome
                 add.UpdateLayout();
                 add.Focus(FocusState.Keyboard); // Esc puts focus back on the button that opened the composer
             }
-        };
+        });
         add = new Button
         {
             Content = new StackPanel
