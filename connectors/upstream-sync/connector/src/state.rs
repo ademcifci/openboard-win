@@ -5,20 +5,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
 
-pub const PROTOCOL: u64 = 6;
+pub const PROTOCOL: u64 = 7;
 /// Starts the stamps any bridge pushes; `own` narrows it to one.
 const MINE: &str = "upstream:";
 const RELAY: &str = "@openboard-relay:";
-/// Hang off other rows, one per target.
-pub const ATTACHED: [&str; 3] = ["link", "outside", "pin"];
+/// Hang off tasks: they stay on the archived copy of a deleted one.
+pub const ATTACHED: [&str; 4] = ["time", "link", "outside", "pin"];
 /// Upstream names, parents first.
-pub const ENTITIES: [&str; 9] = ["project", "lane", "label", "module", "cycle", "task", "link", "outside", "pin"];
+pub const ENTITIES: [&str; 10] =
+    ["project", "lane", "label", "module", "cycle", "task", "time", "link", "outside", "pin"];
 pub const PIN_KINDS: [&str; 3] = ["task", "cycle", "module"];
 
 pub fn table(entity: &str) -> &str {
     match entity {
         "link" => "item_link",
         "outside" => "outside_link",
+        "time" => "task_time_entry",
         other => other,
     }
 }
@@ -27,6 +29,7 @@ pub fn name_of(table: &str) -> &str {
     match table {
         "item_link" => "link",
         "outside_link" => "outside",
+        "task_time_entry" => "time",
         other => other,
     }
 }
@@ -35,6 +38,7 @@ pub fn export_key(entity: &str) -> String {
     match entity {
         "link" => "links".into(),
         "outside" => "outside_links".into(),
+        "time" => "time_entries".into(),
         other => format!("{other}s"),
     }
 }

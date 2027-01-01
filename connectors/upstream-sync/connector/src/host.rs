@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 /// The server's sign-in lasts this long.
 const SIGN_IN_DAYS: i64 = 90;
-const EXPORT_VERSION: i64 = 15;
+const EXPORT_VERSION: i64 = 17;
 
 fn say(message: Value) {
     println!("{message}");

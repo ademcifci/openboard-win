@@ -1,7 +1,6 @@
 """`python test_kill.py OPENBOARD-WITH-SYNC [UPSTREAM-OPENBOARD]`, on temporary stores only.
 
-The bridge runs as its own process and dies without any cleanup, then runs again until a run finishes.
-With BRIDGE_BIN set that process is the Rust connector, built with its `test-hooks` feature.
+The connector (BRIDGE_BIN, built with its `test-hooks` feature) runs as its own process and dies without any cleanup, then runs again until a run finishes.
 
 Every step: it exits just before or just after the Nth state save, `openboard` call or server request,
 for every N. Random kills: the process, or its whole tree, is terminated at moments that get later.
@@ -26,57 +25,21 @@ from test_paging import decorated, full
 DIED = 9
 
 
-def run_bridge(state_file, server_exe, server_store, upstream_exe, upstream_store):
-    """The child process: one `sync`. BRIDGE_DIE="3:after" exits after its third step."""
-    die_at, _, when = os.environ.get("BRIDGE_DIE", "0:").partition(":")
-    steps = [0]
-
-    def stepping(function):
-        def call(*args, **kwargs):
-            steps[0] += 1
-            if steps[0] == int(die_at) and when == "before":
-                os._exit(DIED)
-            result = function(*args, **kwargs)
-            if steps[0] == int(die_at) and when == "after":
-                os._exit(DIED)
-            return result
-        return call
-
-    def server(method, path, body, bearer=None):
-        request = {"method": method, "path": path, "bearer": bearer, "body": json.dumps(body)}
-        done = subprocess.run([server_exe, "--store", server_store, "sync", "http"], input=json.dumps(request),
-                              capture_output=True, encoding="utf-8")
-        if done.returncode:
-            raise RuntimeError(done.stderr)
-        response = json.loads(done.stdout)
-        return response["status"], json.loads(response["body"])
-
-    bridge.MAX_PUSH = int(os.environ.get("BRIDGE_PUSH", bridge.MAX_PUSH))
-    upstream = bridge.Upstream(upstream_exe, upstream_store)
-    upstream.run = stepping(upstream.run)
-    state = json.loads(Path(state_file).read_text(encoding="utf-8"))
-    bridge.sync(upstream, stepping(server), state, stepping(lambda s: bridge.save_file(state_file, s)))
-
-
 @contextlib.contextmanager
 def board(exes):
-    """A fresh case; the Rust connector also needs the server listening."""
+    """A fresh case, with the server listening."""
     with tempfile.TemporaryDirectory() as folder:
         c = Case(folder, exes)
-        c.serve = Serve(c.fork.exe, c.fork.store) if os.environ.get("BRIDGE_BIN") else None
+        c.serve = Serve(c.fork.exe, c.fork.store)
         try:
             yield c
         finally:
-            if c.serve:
-                c.serve.stop()  # before its store is removed
+            c.serve.stop()  # before its store is removed
 
 
 def command(c):
-    if c.serve:
-        return [os.environ["BRIDGE_BIN"], "sync", "--openboard", c.upstream.exe, "--store", c.upstream.store,
-                "--state", str(c.state_file), "--server", f"http://127.0.0.1:{c.serve.port}"]
-    return [sys.executable, __file__, "--run", str(c.state_file), c.fork.exe, c.fork.store, c.upstream.exe,
-            c.upstream.store]
+    return [os.environ["BRIDGE_BIN"], "sync", "--openboard", c.upstream.exe, "--store", c.upstream.store,
+            "--state", str(c.state_file), "--server", f"http://127.0.0.1:{c.serve.port}"]
 
 
 def finish(c, **env):
@@ -237,8 +200,5 @@ def main(exes):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--run":
-        run_bridge(*sys.argv[2:])
-    else:
-        exes = [str(Path(p).resolve()) for p in sys.argv[1:3]]
-        sys.exit(main((exes[0], exes[-1])))
+    exes = [str(Path(p).resolve()) for p in sys.argv[1:3]]
+    sys.exit(main((exes[0], exes[-1])))

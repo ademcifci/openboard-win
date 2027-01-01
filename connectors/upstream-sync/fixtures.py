@@ -36,6 +36,9 @@ def main(openboard, out):
         run("add", "FIX", "Publish it")
         run("add", "FIX", "Old idea")
         run("add", "FIX", "Mistake")
+        run("edit", "FIX-2", "--parent", "FIX-1")
+        run("time-log", "FIX-1", "1h30m", "--note", "Drafting")
+        run("time-start", "FIX-1")  # exported with no end
         run("link", "FIX-1", "blocks", "FIX-2")
         run("link", "FIX-1", "evidence", "https://example.com/proof")
         run("connect", "FIX-2", "fixture", "outside-1", "--url", "https://example.com/1")
