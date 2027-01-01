@@ -398,10 +398,14 @@ fn rule5_tasks_edited_after_a_delete_are_rescued_to_backlog() {
     p.a.delete_lane(lanes[1].clone(), lanes[0].clone()).unwrap();
     tick();
     let late = p.b.create_task(lanes[1].clone(), "late".into(), false).unwrap();
+    // A task elsewhere hangs under it: A drops the link with the orphan, and must get it back.
+    let child = lane_order(&p.b, &lanes[2])[1].clone();
+    set_parent(&p.b, &child, &late.id);
     let (_, on_b) = exchange(&p.a, &p.b);
     assert_eq!(on_b["rescued"], serde_json::json!([late.id]));
     converge(&p.a, &p.b, "rule 5 lane");
     for s in [&p.a, &p.b] {
+        assert_eq!(task_of(s, &child).parent_id.as_ref(), Some(&late.id));
         let t = s.tasks(first_project(s)).unwrap().into_iter().find(|t| t.id == late.id).unwrap();
         assert_eq!((t.lane_id.as_str(), t.status), (lanes[0].as_str(), TaskStatus::Backlog));
     }

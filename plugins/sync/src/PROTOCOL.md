@@ -55,7 +55,8 @@ Merge rules, in short (each has a test named `ruleN_...` in `tests.rs`):
 4. A delete beats edits to the row, and cascades are captured. A row that a cascade removes while a change set is
    applied gets a tombstone dated just after its `present` cell, so a later edit of it is skipped, not refused, and
    a re-stamped (rescued) row still beats it.
-5. A task edited after its lane was deleted is rescued to Backlog.
+5. A task edited after its lane was deleted is rescued to Backlog. Logged time, like labels, links and pins, does not
+   by itself rescue a task of a deleted project.
 6. A unique clash (pins, links) keeps the lower id.
 7. A project's next task number is the larger of the two.
 8. Two tasks with one number: the later-created one is renumbered, by the device that created it.

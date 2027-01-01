@@ -862,6 +862,10 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
             restamp(tx, t, &id)?;
             doomed.remove(&(TABLES.iter().position(|x| *x == t).expect("known"), t.into(), id));
         }
+        // The other side cleared its children's link when it dropped the task, and kept the stamp: stamp it anew.
+        for child in ids("SELECT id FROM task WHERE parent_id = ?1")? {
+            stamp(tx, "task", &child, "parent_id")?;
+        }
         rescued.insert(task.clone());
     }
     set_applying(tx, true)?;
