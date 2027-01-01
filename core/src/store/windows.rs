@@ -85,7 +85,6 @@ impl ProjectStore {
             kind: fields.kind,
             due_date: fields.due_date,
             module_id: fields.module_id,
-            parent_id: None,
             ..saved.clone()
         };
         db::upsert_task(&transaction, &edited)?;
@@ -305,6 +304,26 @@ mod tests {
         assert_eq!(updated.title, "After");
         assert_eq!(updated.lane_id, destination.id);
         assert_eq!(updated.status, TaskStatus::Done);
+    }
+
+    #[test]
+    fn saving_the_task_panel_keeps_the_parent() {
+        let store = store();
+        let project = store.create_project("Project".into()).unwrap();
+        let lane = lane(&store, &project, TaskStatus::Todo);
+        let parent = store.create_task(lane.id.clone(), "Parent".into(), false).unwrap();
+        let child = store.create_task_with_parent(lane.id, "Child".into(), false, Some(parent.id.clone())).unwrap();
+        let fields = NewTaskFields {
+            title: "Renamed".into(),
+            notes: String::new(),
+            priority: child.priority,
+            kind: child.kind,
+            due_date: None,
+            module_id: None,
+            label_ids: vec![],
+        };
+        let saved = store.save_task_with_fields(&project.id, &child.id, fields, None, None).unwrap();
+        assert_eq!(saved.parent_id, Some(parent.id));
     }
 
     #[test]
