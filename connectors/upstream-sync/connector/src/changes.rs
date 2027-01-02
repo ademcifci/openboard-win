@@ -147,7 +147,7 @@ impl Builder<'_> {
                 };
                 self.history(line, label, or_empty(old), or_empty(new), "", "")
             }
-            field @ ("lane_id" | "module_id" | "cycle_id") => {
+            field @ ("lane_id" | "module_id" | "cycle_id" | "parent_id") => {
                 let label = if field == "lane_id" { "status" } else { &field[..field.len() - 3] };
                 let (before, after) = (self.name(old), self.name(new));
                 self.history(line, label, before, after, &old.to_string(), &new.to_string())
@@ -290,6 +290,13 @@ pub fn to_changes(state: &mut State, lines: &[Value], export: &Value) -> Result<
         for x in export[key].as_array().into_iter().flatten() {
             state.names.insert(text(&x["id"]).to_string(), x["name"].clone());
         }
+    }
+    // A parent is named as people see it: `WEB-12`.
+    let keys: HashMap<&str, &str> =
+        export["projects"].as_array().into_iter().flatten().map(|p| (text(&p["id"]), text(&p["key"]))).collect();
+    for t in export["tasks"].as_array().into_iter().flatten() {
+        let key = keys.get(text(&t["project_id"])).copied().unwrap_or("");
+        state.names.insert(text(&t["id"]).to_string(), json!(format!("{key}-{}", t["number"])));
     }
     let mut builder =
         Builder { state, cells: vec![], orders: vec![], tombstones: vec![], typed: HashMap::new() };

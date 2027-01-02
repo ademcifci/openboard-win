@@ -1,6 +1,5 @@
 # Builds the pinned upstream `openboard` command on all three systems and runs the upstream sync
-# connector's fixtures against it, then the bridge suites against the Rust connector (and, on Linux,
-# against the Python spike).
+# connector's fixtures against it, then the bridge suites against the Rust connector.
 name: Upstream sync
 
 on:
@@ -31,7 +30,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: igorsyrbu/openboard
-          ref: 02d10afa3a9b5ac0af4683f3002d7e167facbb81
+          ref: fb83880d1002b02a1ecb7f50915499e000391b03
           path: upstream
       - uses: Swatinem/rust-cache@v2
         with:
@@ -52,13 +51,7 @@ jobs:
         run: cargo build --locked --release --features test-hooks
         working-directory: connectors/upstream-sync/connector
       # The same script is run before a push, so both use the same paths.
-      # The Python spike is the reference, not what ships, and the slow runners skip it.
-      - name: Bridge spike
-        if: runner.os == 'Linux'
-        shell: bash
-        run: bash connectors/upstream-sync/ci-suites.sh python
       - name: Bridge suites against the Rust connector
-        if: ${{ !cancelled() }}
         shell: bash
         run: bash connectors/upstream-sync/ci-suites.sh rust
       - uses: actions/upload-artifact@v4

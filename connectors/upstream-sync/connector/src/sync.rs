@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Bytes of changes in one request; the server refuses a body over 8 MiB.
 const MAX_PUSH: usize = 4 << 20;
 /// Server tables, parents first.
-const RANK: [&str; 11] = [
-    "project", "lane", "label", "module", "cycle", "task", "task_label", "item_link", "outside_link", "pin",
-    "task_change",
+const RANK: [&str; 12] = [
+    "project", "lane", "label", "module", "cycle", "task", "task_time_entry", "task_label", "item_link",
+    "outside_link", "pin", "task_change",
 ];
 
 #[derive(Serialize, Default)]
@@ -65,12 +65,17 @@ fn revivals(state: &mut State, export: &Value) -> Result<Option<Changes>, String
             }
             line
         };
-        // A module or cycle the server deleted must not come back as a pointer on the revived task.
+        // A module, cycle or parent the server deleted must not come back as a pointer on the revived task.
         let mut row = task.clone();
         for k in ["module_id", "cycle_id"] {
             if state.deleted.contains_key(text(&row[k])) {
                 row[k] = Value::Null;
             }
+        }
+        // A parent that is live here is revived too, so it stays.
+        let archived = |id: &Value| rows("tasks").any(|t| t["id"] == *id && truthy(&t["archived_at"]));
+        if state.deleted.contains_key(text(&row["parent_id"])) && archived(&row["parent_id"]) {
+            row["parent_id"] = Value::Null;
         }
         lines.push(line(json!({ "id": format!("revive:{id}:{wall}"), "entity": "task", "entity_id": id,
             "op": "create", "new": row, "revive": true })));
@@ -108,11 +113,14 @@ fn revivals(state: &mut State, export: &Value) -> Result<Option<Changes>, String
 
 /// The first request's worth of a change set, and the rest (None if it all fits).
 ///
-/// A row's cells stay together. Removed pins, links and labels go first, so a replacement does not clash
+/// A row's cells stay together, but for a task's parent: it goes after every row, since the server refuses a
+/// request naming a parent it has not got yet. Removed pins, links and labels go first, so a replacement does not clash
 /// with what it replaces; other deletes go last, after whatever moved out of the deleted row.
 fn split(changes: Changes, limit: usize) -> (Changes, Option<Changes>) {
     let mut rows: BTreeMap<(usize, String), Vec<Value>> = BTreeMap::new();
-    for c in changes.cells {
+    let (parents, cells): (Vec<Value>, Vec<Value>) =
+        changes.cells.into_iter().partition(|c| c["t"] == "task" && c["c"] == "parent_id" && !c["v"].is_null());
+    for c in cells {
         let rank = RANK.iter().position(|t| c["t"] == *t).unwrap_or(RANK.len());
         rows.entry((rank, text(&c["r"]).into())).or_default().push(c);
     }
@@ -128,6 +136,7 @@ fn split(changes: Changes, limit: usize) -> (Changes, Option<Changes>) {
         .into_iter()
         .map(|x| (Kind::Tombstones, vec![x]))
         .chain(rows.into_values().map(|cells| (Kind::Cells, cells)))
+        .chain(parents.into_iter().map(|x| (Kind::Cells, vec![x])))
         .chain(changes.orders.into_iter().map(|x| (Kind::Orders, vec![x])))
         .chain(last.into_iter().map(|x| (Kind::Tombstones, vec![x])));
 

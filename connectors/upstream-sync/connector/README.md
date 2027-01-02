@@ -3,8 +3,8 @@
 Unofficial. A connector that syncs the [OpenBoard](https://github.com/igorsyrbu/openboard) apps for
 macOS, Windows and Linux with your own OpenBoard HTTP sync server.
 
-**No released OpenBoard app has connectors yet** (the latest release, 0.2.0, does not). You need
-OpenBoard built from upstream's source; commit `02d10af` is the one tested.
+You need OpenBoard 0.3.0 (export format 17), the one tested. An older or newer format is refused. Your
+sync server must speak sync protocol 7.
 
 You also need a sync server reachable over `https://`, and its authenticator code.
 
@@ -33,7 +33,15 @@ Back up your board. Syncing changes it.
 
 ## Windows
 
-The Windows app has no connector screen. Use PowerShell. Set `$openboard` to the command inside the
+In the app:
+
+1. Settings › Connectors, put the `server-sync` folder's path in **Connector folder**, then **Review
+   installation** and **Install or update**.
+2. Open the **Server Sync** card, enter the **Server address** and the six-digit **Sign-in code**, save
+   them and check the connector.
+3. **Enable** it. It syncs while OpenBoard is open.
+
+Or use PowerShell. Set `$openboard` to the command inside the
 app's folder:
 
 ```powershell
@@ -75,7 +83,7 @@ A sign-in lasts 90 days. In the last 7 the status asks for a new code: set it, t
 
 ## What is not synced
 
-Attachments, agent claims, History, repository folders, and connector settings and secrets. Do not
+A running timer (its time goes once it stops), attachments, agent claims, History, repository folders, and connector settings and secrets. Do not
 run S3 Sync on the same board.
 
 ## Status, problems, removing

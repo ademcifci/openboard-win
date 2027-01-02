@@ -13,7 +13,7 @@ type Rows = HashMap<&'static str, IndexMap<String, Value>>;
 pub fn refs(entity: &str, row: &Value) -> Vec<(String, String)> {
     match entity {
         "pin" => vec![(text(&row["kind"]).into(), text(&row["item_id"]).into())],
-        "outside" => vec![("task".into(), text(&row["task_id"]).into())],
+        "outside" | "time" => vec![("task".into(), text(&row["task_id"]).into())],
         "link" => ["source_item", "target_item"]
             .iter()
             .filter(|k| truthy(&row[**k]))
@@ -31,6 +31,7 @@ pub fn tasks_of(entity: &str, row: &Value) -> BTreeSet<String> {
 fn clash_keys(entity: &str, row: &Value) -> Vec<String> {
     let key = |parts: &[&str]| json!(parts.iter().map(|k| &row[*k]).collect::<Vec<_>>()).to_string();
     match entity {
+        "time" => vec![],
         "outside" => ["outside_id", "task_id"].iter().map(|k| format!("{k}{}", key(&["connector", k]))).collect(),
         "pin" => vec![key(&["kind", "item_id"])],
         _ => vec![key(&["source_item", "kind", "target_item", "target_ref"])],
@@ -40,7 +41,7 @@ fn clash_keys(entity: &str, row: &Value) -> Vec<String> {
 fn project_of(here: &Rows, entity: &str, row: &Value, id: &str) -> String {
     match entity {
         "project" => id.into(),
-        "link" | "outside" => tasks_of(entity, row)
+        "link" | "outside" | "time" => tasks_of(entity, row)
             .iter()
             .next()
             .and_then(|task| here["task"].get(task))
@@ -113,6 +114,8 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
     let mut moved: IndexMap<(&str, String), Value> = IndexMap::new();
     // task created by these lines -> its clock, which its labels must follow
     let mut born: HashMap<String, i64> = HashMap::new();
+    // task -> the cell that gives it a parent, or takes it away
+    let mut parents: IndexMap<String, Value> = IndexMap::new();
     // pin or link entity -> clash key -> ids, so each new one is not compared with all of them
     let mut taken: HashMap<&str, HashMap<String, BTreeSet<String>>> = HashMap::new();
     for t in ATTACHED {
@@ -183,6 +186,11 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
             row.extend(values);
             if t == "task" {
                 row.insert("label_ids".into(), json!([]));
+                // Upstream drops a parent it has not got yet, so it follows once every task is there.
+                row.shift_remove("parent_id");
+                if let Some(c) = cells.iter().find(|c| c["c"] == "parent_id" && truthy(&c["v"])) {
+                    parents.insert(r.clone(), c.clone());
+                }
             }
             if t == "pin" {
                 let targets: Vec<(&str, Value)> = PIN_KINDS
@@ -193,11 +201,13 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
                 row.insert("kind".into(), json!(kind));
                 row.insert("item_id".into(), item);
             }
-            if t != "link" && t != "outside" {
+            if t != "link" && t != "outside" && t != "time" {
                 row.entry("sort_order").or_insert(json!(0));
             }
             let row = Value::Object(row);
-            let newest = newest(&cells).clone();
+            // The parent's own line takes its cell's id, so the create must not.
+            let own: Vec<Value> = cells.iter().filter(|c| c["c"] != "parent_id").cloned().collect();
+            let newest = newest(&own).clone();
             if ATTACHED.contains(&t) {
                 // Its target was deleted upstream meanwhile.
                 let gone = |(kind, id): &(String, String)| {
@@ -263,6 +273,10 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
             if field == "sort_order" || same(&before, value) {
                 continue;
             }
+            if field == "parent_id" {
+                parents.insert(r.clone(), c.clone());
+                continue;
+            }
             // Deleted upstream meanwhile: the reply can still point a task at it.
             if (field == "module_id" || field == "cycle_id")
                 && truthy(value)
@@ -286,6 +300,35 @@ pub fn to_lines(state: &mut State, inbox: &Inbox, export: &Value, unsent: &HashS
                 }
             }
         }
+    }
+
+    // A deleted parent lets go of its children on the server without a cell to say so.
+    let fresh: HashSet<&str> = tombstones.iter().filter(|x| !mine(x)).map(|x| text(&x["r"])).collect();
+    let now = now_ms() * 65536;
+    for (n, (id, task)) in here["task"].iter().enumerate() {
+        let parent = text(&task["parent_id"]);
+        let archived = here["task"].get(parent).is_some_and(|p| truthy(&p["archived_at"]));
+        if state.deleted.contains_key(parent)
+            && (archived || fresh.contains(parent))
+            && !state.deleted.contains_key(id)
+            && !parents.contains_key(id)
+        {
+            parents.insert(id.clone(), json!({ "h": now, "d": "orphan", "n": now + n as i64, "v": null }));
+        }
+    }
+    // Parents, after every task they name; the ones taken away first, so no loop forms on the way.
+    parents.sort_by(|_, a, _, b| truthy(&a["v"]).cmp(&truthy(&b["v"])));
+    for (id, cell) in &parents {
+        let (Some(task), value) = (here["task"].get(id), &cell["v"]) else { continue };
+        // Deleted upstream meanwhile.
+        if task["parent_id"] == *value || (truthy(value) && !here["task"].contains_key(text(value))) {
+            continue;
+        }
+        let mut stamped = cell.clone();
+        stamped["h"] = json!(int(&cell["h"]).max(born.get(id).copied().unwrap_or(0) + 1));
+        let project = text(&task["project_id"]).to_string();
+        let rest = json!({ "field": "parent_id", "old": task["parent_id"], "new": value });
+        push(state, &mut lines, &stamped, "task", id, &project, "set", rest);
     }
 
     // Labels, after the rows they join: the newest server add or remove of each pair.
