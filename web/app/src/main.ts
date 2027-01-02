@@ -1683,6 +1683,8 @@ function editTask(task: Task, project: Project) {
     timer = window.setTimeout(() => { settle(); autosave(name); }, AUTOSAVE_MS);
   };
   const cancel = async () => { settle(); await queue; editing = false; void refresh(); };
+  // The top-right Close does what its name says from the edit form too; Cancel edit is the way back to the details.
+  const close = async () => { await cancel(); await closeDetails(task.id); };
   const save = async (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -1701,7 +1703,7 @@ function editTask(task: Task, project: Project) {
       if (status) status.textContent = (error as Error).message;
     }
   };
-  render(html`<div class="detail-head"><p class="muted small">Editing ${project.key}-${task.number}</p>${closeButton(cancel)}</div><h2 id="task-heading" tabindex="-1">${task.title}</h2>
+  render(html`<div class="detail-head"><p class="muted small">Editing ${project.key}-${task.number}</p>${closeButton(close)}</div><h2 id="task-heading" tabindex="-1">${task.title}</h2>
     <form class="edit-form" @submit=${save} @input=${(event: Event) => { const name = (event.target as HTMLInputElement).name; if (name === "title") typed(name); }}
       @focusout=${(event: FocusEvent) => { const name = (event.target as HTMLInputElement).name; if (name === "title" && timer) { settle(); autosave(name); } }}>
       <label>Title <input name="title" .value=${task.title} required></label>

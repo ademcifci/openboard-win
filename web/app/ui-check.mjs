@@ -234,6 +234,9 @@ try {
   await m.waitForFunction(() => document.activeElement?.getAttribute("name") === "title", null, { timeout: 5000 }).catch(() => { throw new Error("Edit from the menu did not focus the title"); });
   await m.getByRole("button", { name: "Cancel edit" }).click();
   await closePanel(m);
+  await choose("Beta", "Edit");
+  await det.getByRole("button", { name: "Close", exact: true }).click(); // from the edit form, Close closes the panel, not just the form
+  await det.waitFor({ state: "hidden", timeout: 5000 }).catch(() => { throw new Error("Close in the edit form left the panel open"); });
   await choose("Beta", "Add link…");
   await m.waitForFunction(() => document.activeElement?.id === "link-target", null, { timeout: 5000 }).catch(() => { throw new Error("Add link from the menu did not focus the link target"); });
   await closePanel(m);
