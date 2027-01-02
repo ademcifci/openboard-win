@@ -51,6 +51,9 @@ struct SaveTaskPayload {
     move_to_lane_id: Option<String>,
     #[serde(default)]
     expected: Option<crate::store::TaskBaseline>,
+    /// Absent keeps the parent; empty clears it.
+    #[serde(default)]
+    parent_id: Option<String>,
 }
 
 /// # Safety
@@ -87,6 +90,7 @@ pub unsafe extern "C" fn openboard_create_task_json(
                 module_id: payload.module_id.filter(|id| !id.is_empty()),
                 due_date: payload.due_date.filter(|date| !date.is_empty()),
                 label_ids: payload.label_ids,
+                parent_id: payload.parent_id,
             };
             json_string(&store.create_task_with_fields(&project_id, &lane_id, fields, at_top)?)
         })())
@@ -107,6 +111,7 @@ fn apply_save_task(
         module_id: payload.module_id.filter(|id| !id.is_empty()),
         due_date: payload.due_date.filter(|date| !date.is_empty()),
         label_ids: payload.label_ids,
+        parent_id: payload.parent_id,
     };
     store.save_task_with_fields(
         project_id,

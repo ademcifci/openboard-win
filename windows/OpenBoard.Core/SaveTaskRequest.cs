@@ -25,6 +25,10 @@ public sealed class SaveTaskRequest
     [JsonPropertyName("label_ids")]
     public List<string> LabelIds { get; set; } = [];
 
+    /// <summary>Null keeps the parent; empty clears it.</summary>
+    [JsonPropertyName("parent_id")]
+    public string? ParentId { get; set; }
+
     [JsonPropertyName("move_to_lane_id")]
     public string? MoveToLaneId { get; set; }
 

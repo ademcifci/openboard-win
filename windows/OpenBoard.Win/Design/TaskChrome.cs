@@ -1,5 +1,6 @@
 ﻿using Microsoft.UI.Xaml;
 using OpenBoard.Core;
+using OpenBoard.Shell;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -149,6 +150,16 @@ public static class TaskChrome
     {
         var chip = CreateTextChip("Blocked", muted: false, glyph: "");
         var tip = $"Blocked by {blockers} open item{(blockers == 1 ? "" : "s")}";
+        ToolTipService.SetToolTip(chip, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, tip);
+        return chip;
+    }
+
+    /// <summary>"1/2" with a checklist icon; the tooltip and name say what it counts.</summary>
+    public static Border CreateSubtasksChip((int Done, int Total) progress)
+    {
+        var chip = CreateTextChip($"{progress.Done}/{progress.Total}", glyph: "\uf2b0");
+        var tip = Subtasks.ProgressText(progress);
         ToolTipService.SetToolTip(chip, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, tip);
         return chip;

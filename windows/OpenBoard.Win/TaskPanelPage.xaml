@@ -162,6 +162,19 @@
                         <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
                         <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
+                                <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xf2b0;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
+                                <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Parent" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <ComboBox
+                                x:Name="ParentBox"
+                                Grid.Column="1"
+                                AutomationProperties.Name="Parent"
+                                SelectionChanged="OnChoiceChanged"
+                                Style="{StaticResource OpenBoardFieldComboStyle}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource OpenBoardDividerBrush}" />
+                        <Grid ColumnDefinitions="104,*" ColumnSpacing="8" MinHeight="40" Padding="0,2">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" >
                                 <FontIcon Style="{StaticResource ObIconStyle}" Glyph="&#xe35e;" FontSize="14" Foreground="{StaticResource OpenBoardMutedBrush}" />
                                 <TextBlock FontSize="13" Foreground="{StaticResource OpenBoardMutedBrush}" Text="Due date" VerticalAlignment="Center" />
                             </StackPanel>
@@ -191,6 +204,24 @@
                             </StackPanel>
                             <StackPanel x:Name="LabelsPanel" Grid.Column="1" Margin="0,6" Spacing="6" />
                         </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SubtasksCard" Style="{StaticResource ObPanelStyle}" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock
+                                Style="{StaticResource OpenBoardSectionLabelStyle}"
+                                AutomationProperties.HeadingLevel="Level2"
+                                Text="Subtasks"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="SubtasksSummary"
+                                Grid.Column="1"
+                                FontSize="12"
+                                Foreground="{StaticResource OpenBoardMutedBrush}" />
+                        </Grid>
+                        <StackPanel x:Name="SubtasksHost" Spacing="4" />
                     </StackPanel>
                 </Border>
 

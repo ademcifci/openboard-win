@@ -95,6 +95,11 @@ public sealed partial class BoardPage
             }
         }
 
+        if (SubtaskProgress(task) is { Total: > 0 } progress)
+        {
+            meta.Children.Add(TaskChrome.CreateSubtasksChip(progress));
+        }
+
         foreach (var name in (Display.ShowLabels ? LabelNamesForTask(task) : []).Take(2))
         {
             meta.Children.Add(TaskChrome.CreateLabelChip(name));
@@ -128,7 +133,7 @@ public sealed partial class BoardPage
         item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
-            LabelNamesForTask(task), BlockedBy(task)));
+            LabelNamesForTask(task), BlockedBy(task), SubtaskProgress(task)));
         return item;
     }
 

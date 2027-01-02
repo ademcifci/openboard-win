@@ -93,6 +93,10 @@ public sealed class TaskSummary
     [JsonPropertyName("due_date")]
     public string? DueDate { get; set; }
 
+    /// <summary>The parent work item in the same project, or null. It may be archived, so not on the board.</summary>
+    [JsonPropertyName("parent_id")]
+    public string? ParentId { get; set; }
+
     [JsonPropertyName("completed_at")]
     public long? CompletedAt { get; set; }
 

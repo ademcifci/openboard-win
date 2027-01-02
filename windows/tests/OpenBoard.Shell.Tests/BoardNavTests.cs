@@ -295,6 +295,7 @@ public sealed class BoardNavTests
     public void LaneName_pluralises(int count, string expected) => Assert.Equal(expected, BoardNav.LaneName("Todo", count));
 
     [Fact] public void CardName_blocked() => Assert.Equal("W-1, T, Low, due 2026-01-01, a, blocked by 2", BoardNav.CardName("W-1", "T", "low", "2026-01-01", new[] { "a" }, 2));
+    [Fact] public void CardName_subtasks() => Assert.Equal("W-1, T, 1 of 2 subtasks done", BoardNav.CardName("W-1", "T", "", "", Array.Empty<string>(), 0, (1, 2)));
     [Fact] public void CardName_not_blocked_is_unchanged() => Assert.Equal("W-1, T", BoardNav.CardName("W-1", "T", "", "", Array.Empty<string>(), 0));
 
     // Removing a link: next row, else previous, else the Add link button (-1).

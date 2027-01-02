@@ -115,6 +115,7 @@ public sealed partial class TaskPanelPage : Page
                 var prev = _suppressAutosave;
                 _suppressAutosave = true;
                 PopulateMoveLanes(board, session.SelectedTask?.LaneId);
+                ShowFamily(session.SelectedTask!);
                 _suppressAutosave = prev;
             }
             _ = RefreshLinksAsync(); // a linked item may have changed elsewhere; rebuilds only on a difference
@@ -150,6 +151,8 @@ public sealed partial class TaskPanelPage : Page
         SetDue(task.DueDate);
 
         _checklist = null; // a failed load must not leave the previous task's labels to be saved
+        ParentBox.Items.Clear(); // nothing selected saves as "keep the parent"
+        _archivedParent = null;
         try
         {
             var context = await Task.Run(() =>
@@ -166,6 +169,12 @@ public sealed partial class TaskPanelPage : Page
                 ? "None"
                 : context.Modules.FirstOrDefault(module => module.Id == task.ModuleId)?.Name ?? "None";
             RebuildLabelChoices(project, context.Labels, task.LabelIds);
+            if (task.ParentId is { } parentId && session.Board?.Tasks.Any(other => other.Id == parentId) != true)
+            {
+                _archivedParent = (await Task.Run(() =>
+                    StoreClient.LoadArchivedTasks(project.StorePath, project.Project.Id)))
+                    .FirstOrDefault(other => other.Id == parentId);
+            }
         }
         catch (Exception error)
         {
@@ -173,6 +182,7 @@ public sealed partial class TaskPanelPage : Page
         }
 
         PopulateMoveLanes(session.Board, task.LaneId);
+        ShowFamily(task);
         MoveLaneBox.PlaceholderText =
             session.Board?.Lanes.FirstOrDefault(lane => lane.Id == task.LaneId)?.Name ?? "Lane";
         _loadedTaskId = task.Id;
@@ -225,6 +235,92 @@ public sealed partial class TaskPanelPage : Page
             {
                 MoveLaneBox.SelectedItem = item;
             }
+        }
+    }
+
+    private TaskSummary? _archivedParent;
+    private string? _subtasksKey;
+
+    /// <summary>The parent choices and the subtask rows. Each is rebuilt only when it differs, so focus stays put.</summary>
+    private void ShowFamily(TaskSummary task)
+    {
+        if (Shell?.Session is not { Board: { } board, Project: { } project })
+        {
+            return;
+        }
+
+        var key = project.Project.Key;
+        string Named(TaskSummary other) => $"{other.Label(key)} · {other.Title}";
+
+        var choices = Subtasks.ParentCandidates(board.Tasks, task.Id).Select(other => (other.Id, Text: Named(other))).ToList();
+        // The current parent must always be a choice, or saving would drop it.
+        if (task.ParentId is { } parent && choices.All(choice => choice.Id != parent))
+        {
+            var old = ParentBox.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == parent)?.Content as string;
+            choices.Add((parent, _archivedParent?.Id == parent ? $"{Named(_archivedParent)} (archived)" : old ?? "Archived work item"));
+        }
+
+        choices.Insert(0, (string.Empty, "None"));
+        var shown = ParentBox.Items.OfType<ComboBoxItem>().Select(item => ((string)item.Tag, (string)item.Content));
+        // While there are unsaved edits the selection is the user's, not the stored one.
+        if (!ParentBox.IsDropDownOpen && !_dirty && (!shown.SequenceEqual(choices) || SelectedComboTag(ParentBox) != (task.ParentId ?? string.Empty)))
+        {
+            ParentBox.Items.Clear();
+            foreach (var (id, text) in choices)
+            {
+                // Plain text content, so typing in the list jumps to an ID.
+                ParentBox.Items.Add(new ComboBoxItem { Content = text, Tag = id, Foreground = (Brush)Application.Current.Resources["OpenBoardPageTextBrush"] });
+            }
+
+            SelectComboTag(ParentBox, task.ParentId ?? string.Empty);
+        }
+
+        var children = Subtasks.Of(board, task.Id);
+        var lanes = board.Lanes.ToDictionary(lane => lane.Id);
+        var rows = string.Join('\n', children.Select(child => $"{child.Id}|{child.Title}|{child.LaneId}|{child.Label(key)}"));
+        SubtasksCard.Visibility = children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SubtasksSummary.Text = children.Count == 0 ? string.Empty : $"{Subtasks.Progress(board.Tasks, task.Id).Done} of {children.Count} done";
+        if (rows == _subtasksKey)
+        {
+            return;
+        }
+
+        _subtasksKey = rows;
+        var focused = SubtasksHost.Children.OfType<Button>().FirstOrDefault(row => row.FocusState != FocusState.Unfocused)?.Tag as string;
+        SubtasksHost.Children.Clear();
+        foreach (var child in children)
+        {
+            var lane = lanes.GetValueOrDefault(child.LaneId);
+            var grid = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new GridLength(1, GridUnitType.Star) } }, ColumnSpacing = 8 };
+            grid.Children.Add(TaskChrome.StatusIcon(lane?.Status ?? "todo", 14));
+            var text = new TextBlock { Text = Named(child), FontSize = 13, TextWrapping = TextWrapping.WrapWholeWords };
+            Grid.SetColumn(text, 1);
+            grid.Children.Add(text);
+            var row = new Button
+            {
+                Tag = child.Id,
+                Content = grid,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Style = (Style)Application.Current.Resources["ObSubtleButtonStyle"],
+            };
+            var name = $"Open subtask {child.Label(key)}, {child.Title}, {lane?.Name}";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, name);
+            ToolTipService.SetToolTip(row, $"{lane?.Name}: {child.Title}");
+            row.Click += async (_, _) => await OpenSubtaskAsync((string)row.Tag);
+            SubtasksHost.Children.Add(row);
+        }
+
+        SubtasksHost.Children.OfType<Button>().FirstOrDefault(row => (string)row.Tag == focused)?.Focus(FocusState.Programmatic);
+    }
+
+    private async Task OpenSubtaskAsync(string id)
+    {
+        if (!await FlushSaveIfNeededAsync()) return;
+        if (Shell?.Session is { } session && session.Board?.Tasks.FirstOrDefault(task => task.Id == id) is { } child)
+        {
+            session.SelectTask(child);
+            FocusTitleField(selectAll: false); // the row that had focus is gone
         }
     }
 
@@ -338,6 +434,7 @@ public sealed partial class TaskPanelPage : Page
             {
                 Id = b.Id, Title = r.Title, Notes = r.Notes, Priority = r.Priority, Kind = r.Kind,
                 LaneId = r.MoveToLaneId ?? b.LaneId, ModuleId = r.ModuleId, DueDate = r.DueDate, LabelIds = r.LabelIds,
+                ParentId = r.ParentId is null ? b.ParentId : r.ParentId.Length == 0 ? null : r.ParentId,
             });
         }
         catch (InvalidOperationException) { return false; } // empty title is an edit
@@ -759,6 +856,7 @@ public sealed partial class TaskPanelPage : Page
             Kind = SelectedComboTag(TypeBox) ?? task.Kind,
             ModuleId = string.IsNullOrEmpty(moduleTag) ? null : moduleTag,
             DueDate = DueText,
+            ParentId = SelectedComboTag(ParentBox),
             LabelIds = [.. _checklist?.SelectedIds ?? task.LabelIds],
             MoveToLaneId = moveLane is not null && moveLane != task.LaneId ? moveLane : null,
             Expected = _baseline,

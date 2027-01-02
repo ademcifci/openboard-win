@@ -152,7 +152,7 @@ public static class BoardNav
         return new(k, o.LaneId, o.TaskId, o.Pos);
     }
 
-    public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels, int blockedBy = 0)
+    public static string CardName(string id, string title, string priority, string? due, IReadOnlyList<string> labels, int blockedBy = 0, (int Done, int Total) subtasks = default)
     {
         var parts = new List<string> { id, title };
         if (!string.IsNullOrEmpty(priority) && !priority.Equals("none", StringComparison.OrdinalIgnoreCase))
@@ -160,6 +160,7 @@ public static class BoardNav
         if (!string.IsNullOrEmpty(due)) parts.Add($"due {due}");
         parts.AddRange(labels);
         if (blockedBy > 0) parts.Add($"blocked by {blockedBy}");
+        if (subtasks.Total > 0) parts.Add(Subtasks.ProgressText(subtasks));
         return string.Join(", ", parts);
     }
 
