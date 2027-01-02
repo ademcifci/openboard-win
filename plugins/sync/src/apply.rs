@@ -241,6 +241,8 @@ struct Touched {
     /// Labels and blocking links that came in: each may break a rule the app keeps (one label per name, no loop).
     labels: BTreeSet<String>,
     links: BTreeSet<String>,
+    /// Tasks that got a parent: each may close a loop.
+    parents: BTreeSet<String>,
     /// Assignments of a label since merged away: (task, the label that stayed).
     relabel: Vec<(String, String)>,
 }
@@ -306,8 +308,9 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
 
     delete_rows(tx, set, &mut s, &mut touched)?;
 
-    // Anything still pointing at a row that is gone goes the way a cascade would (a task keeps its place and loses
-    // a vanished cycle or module). Rows that dangled before this apply are not ours to remove.
+    // Anything still pointing at a row that is gone goes the way the delete itself would have taken it: an
+    // `ON DELETE SET NULL` column is cleared and the row stays, any other reference takes the row with it. Rows that
+    // dangled before this apply are not ours to remove.
     loop {
         let bad: Vec<_> =
             violations(tx)?.into_iter().filter(|(child, row, _)| !baseline.contains(&(child.clone(), *row))).collect();
@@ -322,11 +325,13 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
             }
             let mut fk = tx.prepare(&format!("PRAGMA foreign_key_list({child})"))?;
             let refs = fk
-                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(6)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut deleted_parent = false;
             let mut unknown_parent = false;
-            for (_, column) in refs.into_iter().filter(|(table, _)| table == &parent) {
+            let mut cascade = false;
+            let mut clear = vec![];
+            for (_, column, on_delete) in refs.into_iter().filter(|(table, ..)| table == &parent) {
                 let id: Option<String> = tx
                     .query_row(&format!("SELECT {column} FROM {child} WHERE rowid = ?1"), [row], |r| r.get(0))
                     .optional()?
@@ -339,16 +344,23 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
                     } else {
                         unknown_parent = true;
                     }
+                    if on_delete == "SET NULL" {
+                        clear.push(column);
+                    } else {
+                        cascade = true;
+                    }
                 }
             }
             if !deleted_parent || unknown_parent {
                 s.incomplete = true;
             }
             s.orphans_removed += 1;
-            if child == "task" && (parent == "cycle" || parent == "module") {
-                tx.execute(&format!("UPDATE task SET {parent}_id = NULL WHERE rowid = ?1"), [row])?;
-            } else {
+            if cascade || clear.is_empty() {
                 tx.execute(&format!("DELETE FROM {child} WHERE rowid = ?1"), [row])?;
+            } else {
+                for column in clear {
+                    tx.execute(&format!("UPDATE {child} SET {column} = NULL WHERE rowid = ?1"), [row])?;
+                }
             }
         }
     }
@@ -409,6 +421,7 @@ fn run(tx: &Connection, set: &ChangeSet) -> Result<Summary, CoreError> {
     rename_keys(tx)?;
     merge_labels(tx, &touched, &mut s)?;
     break_cycles(tx, &touched, &mut s)?;
+    settle_parents(tx, &touched, &mut s)?;
     Ok(s)
 }
 
@@ -505,6 +518,9 @@ fn apply_row(
                     touched.links.insert(r.to_string());
                 }
                 if t == "task" {
+                    if text("parent_id").is_some() {
+                        touched.parents.insert(r.to_string());
+                    }
                     touched.arrived.insert(r.to_string());
                     touched.lanes.extend(text("lane_id"));
                 } else if t == "lane" {
@@ -559,6 +575,9 @@ fn apply_row(
         }
         if t == "label" && c.c == "name" && old != new {
             touched.labels.insert(r.to_string());
+        }
+        if t == "task" && c.c == "parent_id" {
+            touched.parents.insert(r.to_string());
         }
         if t == "task" && c.c == "lane_id" {
             touched.arrived.insert(r.to_string());
@@ -698,6 +717,53 @@ fn break_cycles(tx: &Connection, touched: &Touched, s: &mut Summary) -> Result<(
     Ok(())
 }
 
+/// Two devices can each make one task the parent of the other. Together that is a loop no edit could leave, so the
+/// oldest parent in it goes, as in upstream's `apply`: every device drops the same one. Runs with capture on.
+fn settle_parents(tx: &Connection, touched: &Touched, s: &mut Summary) -> Result<(), CoreError> {
+    let mut up = tx.prepare("SELECT parent_id FROM task WHERE id = ?1")?;
+    for start in &touched.parents {
+        let mut chain = vec![start.clone()];
+        while let Some(next) = up.query_row([chain.last()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten() {
+            if next != *start {
+                if chain.contains(&next) {
+                    break; // a loop further up, which `start` is not part of
+                }
+                chain.push(next);
+                continue;
+            }
+            let mut oldest: Option<(Stamp, &String)> = None;
+            for id in &chain {
+                let stamp = cell_stamp(tx, "task", id, "parent_id")?.unwrap_or_default();
+                if oldest.as_ref().is_none_or(|(best, _)| stamp < *best) {
+                    oldest = Some((stamp, id));
+                }
+            }
+            let Some((_, id)) = oldest else { break };
+            let task = db::task(tx, id)?;
+            let parent = db::task(tx, task.parent_id.as_deref().unwrap_or_default())?;
+            let shown = format!("{}-{}", db::project(tx, &parent.project_id)?.key, parent.number);
+            db::upsert_task(tx, &TaskItem { parent_id: None, ..task })?;
+            db::record_change(
+                tx,
+                &openboard_core::TaskChange {
+                    task_id: id.clone(),
+                    at: db::now_millis(),
+                    field: "parent".into(),
+                    old_value: shown,
+                    new_value: String::new(),
+                    actor: String::new(),
+                    outcome: "cleared".into(),
+                    seq: 0,
+                },
+                true,
+            )?;
+            s.clashes.push(format!("task.parent_id {id}"));
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn new_text(v: &Value) -> Option<String> {
     if let Value::Text(s) = v { Some(s.clone()) } else { None }
 }
@@ -788,12 +854,17 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
             ("item_link", "SELECT id FROM item_link WHERE source_item = ?1 OR target_item = ?1"),
             ("outside_link", "SELECT id FROM outside_link WHERE task_id = ?1"),
             ("pin", "SELECT id FROM pin WHERE task_id = ?1"),
+            ("task_time_entry", "SELECT id FROM task_time_entry WHERE task_id = ?1"),
         ] {
             family.extend(ids(sql)?.into_iter().map(|id| (t, id)));
         }
         for (t, id) in family {
             restamp(tx, t, &id)?;
             doomed.remove(&(TABLES.iter().position(|x| *x == t).expect("known"), t.into(), id));
+        }
+        // The other side cleared its children's link when it dropped the task, and kept the stamp: stamp it anew.
+        for child in ids("SELECT id FROM task WHERE parent_id = ?1")? {
+            stamp(tx, "task", &child, "parent_id")?;
         }
         rescued.insert(task.clone());
     }
@@ -813,6 +884,7 @@ fn delete_rows(tx: &Connection, set: &ChangeSet, s: &mut Summary, touched: &mut 
                  UNION ALL SELECT 'task_label', task_id || '|' || label_id FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
                  UNION ALL SELECT 'item_link', id FROM item_link WHERE source_item IN (SELECT id FROM task WHERE project_id = ?1)
                  UNION ALL SELECT 'outside_link', id FROM outside_link WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
+                 UNION ALL SELECT 'task_time_entry', id FROM task_time_entry WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)
                  UNION ALL SELECT 'entity_change', sync_id FROM entity_change WHERE project_id = ?1
                  UNION ALL SELECT 'task_change', sync_id FROM task_change WHERE task_id IN (SELECT id FROM task WHERE project_id = ?1)",
             )?
@@ -890,7 +962,11 @@ fn fix_status(tx: &Connection) -> Result<(), CoreError> {
         db::upsert_task(tx, &db::with_status(db::task(tx, &task)?, status))?;
     }
     let finished: Vec<String> = tx
-        .prepare("SELECT id FROM task WHERE (status = 'done' OR archived_at IS NOT NULL) AND agent_session != ''")?
+        // Also a timer still running here: the core stops it with the claim.
+        .prepare(
+            "SELECT id FROM task WHERE (status = 'done' OR archived_at IS NOT NULL) AND (agent_session != ''
+               OR id IN (SELECT task_id FROM task_time_entry WHERE ended_at IS NULL))",
+        )?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     for id in finished {

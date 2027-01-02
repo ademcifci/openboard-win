@@ -141,6 +141,14 @@ pub(crate) fn changes_page(conn: &Connection, vector_json: &str, limit: usize) -
             created.extend(found.iter().filter(|f| f.0 == "label").map(|f| (f.0.clone(), f.1.clone())));
         }
         let mut pending: Vec<_> = created.iter().cloned().collect();
+        // A task's parent can be numbered after the link to it (a relay numbers what it received in id order).
+        pending.extend(
+            found
+                .iter()
+                .filter(|f| f.0 == "task" && f.2 == "parent_id")
+                .filter(|f| f.6 <= top || groups.contains(&(f.0.clone(), f.1.clone(), f.3, f.4.clone())))
+                .map(|f| (f.0.clone(), f.1.clone())),
+        );
         while let Some((table, row)) = pending.pop() {
             let mut statement = tx.prepare(&format!("PRAGMA foreign_key_list({table})"))?;
             let references = statement

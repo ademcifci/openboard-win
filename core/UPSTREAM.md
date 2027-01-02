@@ -1,6 +1,6 @@
 # Taking upstream changes
 
-**Baseline:** `core/` is synced to upstream `igorsyrbu/openboard` at `02d10af` (2026-12-24). Update this line in every intake.
+**Baseline:** `core/` is synced to upstream `igorsyrbu/openboard` at `24ebdf1` (2027-01-01). Update this line in every intake.
 
 `git merge-base` is not the baseline: intakes are single commits, not merges. Upstream is read-only: fetch only.
 
@@ -14,6 +14,7 @@
 
 ## Left out on purpose
 - `core/src/ffi.rs`: replaced by `ffi_windows.rs`. Expect a modify/delete each time.
+- `core/src/bin/openboard_thin.rs` and its `[[bin]]`: it calls `ob_cli_run` in upstream's `ffi.rs`.
 - `save_project_labels` in `store.rs`: only upstream's `ffi.rs` calls it.
 - Mac, Linux, site, CI and upstream's Windows app.
 

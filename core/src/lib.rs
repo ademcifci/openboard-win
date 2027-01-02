@@ -1,3 +1,4 @@
+#[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
 pub mod agent;
@@ -43,7 +44,7 @@ pub use git::{CommitDetails, GitCommit};
 pub use model::{
     AgentSession, Attachment, Cycle, ItemLink, Lane, LinkDirection, LinkKind, LinkView, Module, NewProject,
     OutsideLink, Pin, PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
-    ThemeMode,
+    ThemeMode, TimeEntry,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
@@ -52,7 +53,7 @@ pub use transfer::{BundleSummary, ImportMode, ImportSummary};
 // openboard-win: the browser build has no command line
 /// The `openboard` command, for the app's executable when it starts under that name.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-#[uniffi::export]
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn run_command_line(arguments: Vec<String>) -> i32 {
     cli::run(arguments)
 }
