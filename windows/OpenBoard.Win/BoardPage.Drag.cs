@@ -427,6 +427,11 @@ public sealed partial class BoardPage
             chips.Children.Add(TaskChrome.CreateAgentChip(task));
         }
 
+        if (SubtaskProgress(task) is { Total: > 0 } progress)
+        {
+            chips.Children.Add(TaskChrome.CreateSubtasksChip(progress));
+        }
+
         var priority = Display.ShowPriority ? TaskChrome.PriorityLabel(task.Priority) : string.Empty;
         if (priority.Length > 0)
         {
@@ -467,6 +472,9 @@ public sealed partial class BoardPage
     }
 
     private int BlockedBy(TaskSummary task) => _board?.Blocked.GetValueOrDefault(task.Id) ?? 0;
+
+    private (int Done, int Total) SubtaskProgress(TaskSummary task) =>
+        _board is null ? default : Subtasks.Progress(_board, task.Id);
 
     private string? ModuleNameForTask(TaskSummary task)
     {
@@ -524,7 +532,7 @@ public sealed partial class BoardPage
         item.IsSelectedItem = task.Id == _highlightedTaskId; // not in the visual tree yet, so StyleTaskCard cannot reach the item
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, BoardNav.CardName(
             task.Label(_args!.Project.Key), task.Title, TaskChrome.PriorityLabel(task.Priority), task.DueDate,
-            LabelNamesForTask(task), BlockedBy(task)));
+            LabelNamesForTask(task), BlockedBy(task), SubtaskProgress(task)));
         return item;
     }
 }

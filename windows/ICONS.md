@@ -87,7 +87,7 @@ Codepoints below are the literal values in the source. The Fluent resource key i
 | Full screen / page frame | `full_screen_maximize` | E951 | `CommandPaletteDialog.cs`, `TaskPanelPage.xaml` |
 | Warning / overdue / error | `warning` | F561 | `MainPage.xaml`, `OverviewPage.xaml.cs`, `ShellNoticeBar.xaml.cs` |
 | In progress | `hourglass` | EA48 | `MainPage.xaml` |
-| Task row (palette) | `task_list_ltr` | F2B0 | `CommandPaletteDialog.cs` |
+| Task row (palette); subtasks chip; Parent field | `task_list_ltr` | F2B0 | `CommandPaletteDialog.cs`, `Design/TaskChrome.cs`, `TaskPanelPage.xaml` |
 | Next lane | `arrow_right` | E141 | `CommandPaletteDialog.cs` |
 | Previous lane | `arrow_left` | E115 | `CommandPaletteDialog.cs` |
 | Expanded group | `chevron_down` | E488 | `MainWindow.xaml.cs` |

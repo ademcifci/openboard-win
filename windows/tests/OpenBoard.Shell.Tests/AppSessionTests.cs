@@ -74,6 +74,22 @@ public sealed class AppSessionTests
     }
 
     [Fact]
+    public void SetBoard_points_the_selection_at_the_new_copy()
+    {
+        var session = new AppSession();
+        var before = Board(1, "child");
+        before.Tasks[0].ParentId = "deleted-parent";
+        session.SetBoard(before);
+        session.SelectTask(before.Tasks[0]);
+
+        var after = Board(2, "child");
+        session.SetBoard(after);
+
+        Assert.Same(after.Tasks[0], session.SelectedTask);
+        Assert.Null(session.SelectedTask!.ParentId);
+    }
+
+    [Fact]
     public void SetBoard_clears_selection_when_task_missing()
     {
         var session = new AppSession();

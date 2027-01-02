@@ -9,6 +9,8 @@ pub(crate) struct NewTaskFields {
     pub due_date: Option<String>,
     pub module_id: Option<String>,
     pub label_ids: Vec<String>,
+    /// `None` leaves the parent as it is; empty clears it.
+    pub parent_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -21,6 +23,8 @@ pub(crate) struct TaskBaseline {
     module_id: Option<String>,
     label_ids: Vec<String>,
     lane_id: String,
+    #[serde(default)]
+    parent_id: Option<String>,
 }
 
 impl TaskBaseline {
@@ -38,6 +42,7 @@ impl TaskBaseline {
             && self.module_id == task.module_id
             && expected_labels == actual_labels
             && self.lane_id == task.lane_id
+            && self.parent_id == task.parent_id
     }
 }
 
@@ -78,7 +83,18 @@ impl ProjectStore {
         {
             return Err(CoreError::invalid("A task can only move to a lane in its own project."));
         }
+        let parent_id = match fields.parent_id {
+            None => saved.parent_id.clone(),
+            Some(id) => Some(id).filter(|id| !id.is_empty()),
+        };
+        // Checked only when it changes, as upstream does.
+        if let Some(parent) = &parent_id
+            && parent_id != saved.parent_id
+        {
+            validate_parent(&transaction, task_id, project_id, parent)?;
+        }
         let edited = TaskItem {
+            parent_id,
             title,
             notes: fields.notes,
             priority: fields.priority,
@@ -157,7 +173,7 @@ impl ProjectStore {
             kind: fields.kind,
             cycle_id: None,
             module_id: fields.module_id,
-            parent_id: None,
+            parent_id: fields.parent_id.filter(|id| !id.is_empty()),
             archived_at: None,
             commit_id: None,
             commit_date: None,
@@ -166,6 +182,9 @@ impl ProjectStore {
             agent_claim: String::new(),
         }
         .with_status(lane.status);
+        if let Some(parent) = &task.parent_id {
+            validate_parent(&transaction, &task.id, project_id, parent)?;
+        }
         if at_top {
             order.insert(0, task.id.clone());
         } else {
@@ -251,6 +270,7 @@ mod tests {
             due_date: Some("2026-12-05".into()),
             module_id: None,
             label_ids: labels,
+            parent_id: None,
         };
         assert!(store.create_task_with_fields(&project.id, &target.id, fields(vec![foreign_label.id]), false).is_err());
         assert!(store.tasks(project.id.clone()).unwrap().is_empty());
@@ -281,6 +301,7 @@ mod tests {
             due_date: None,
             module_id: None,
             label_ids: ids,
+            parent_id: None,
         };
         assert!(
             store
@@ -321,9 +342,28 @@ mod tests {
             due_date: None,
             module_id: None,
             label_ids: vec![],
+            parent_id: None,
         };
         let saved = store.save_task_with_fields(&project.id, &child.id, fields, None, None).unwrap();
-        assert_eq!(saved.parent_id, Some(parent.id));
+        assert_eq!(saved.parent_id.as_ref(), Some(&parent.id));
+
+        let set = |task: &TaskItem, parent: &str| NewTaskFields {
+            title: task.title.clone(),
+            notes: String::new(),
+            priority: task.priority,
+            kind: task.kind,
+            due_date: None,
+            module_id: None,
+            label_ids: vec![],
+            parent_id: Some(parent.into()),
+        };
+        let save = |task: &TaskItem, to: &str| {
+            store.save_task_with_fields(&project.id, &task.id, set(task, to), None, None)
+        };
+        assert!(save(&parent, &child.id).is_err(), "a loop");
+        assert!(save(&child, &child.id).is_err(), "its own parent");
+        assert_eq!(save(&saved, "").unwrap().parent_id, None);
+        assert_eq!(save(&saved, &parent.id).unwrap().parent_id, Some(parent.id));
     }
 
     #[test]
@@ -342,6 +382,7 @@ mod tests {
             due_date: None,
             module_id: None,
             label_ids: vec![],
+            parent_id: None,
         };
         assert!(store.save_task_with_fields(&project.id, &original.id, fields, None, Some(baseline)).is_err());
         let saved = store.tasks(project.id).unwrap().remove(0);

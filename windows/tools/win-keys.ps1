@@ -1110,6 +1110,28 @@ try {
             Send "{ESC}"
         }
 
+        Step "Subtasks: the Parent box and the subtask rows are on screen at narrow width" {
+            Ensure-BoardOpen
+            Dismiss-TaskPanel
+            $parent = Add-BoardTask "Narrow parent"
+            $child = Add-BoardTask "Narrow child"
+            & $cli --store $store edit $child.id --parent $parent.id | Out-Null
+            if (-not (Find-NameContains "0 of 1 subtask done" 8000)) { throw "The parent card's name has no subtask count." }
+            Click-Card "Narrow parent"
+            $row = Find-NameContains "Open subtask" 5000
+            if (-not $row) { throw "The task panel did not list the subtask." }
+            $box = Find-ByNameAndType "Parent" ([Windows.Automation.ControlType]::ComboBox) 3000
+            if (-not $box) { throw "The task panel has no Parent box." }
+            $window = $main.Current.BoundingRectangle
+            foreach ($element in $box, $row) {
+                $element.SetFocus(); Start-Sleep -Milliseconds 300
+                $r = $element.Current.BoundingRectangle
+                if ($r.X -lt $window.X -or $r.Right -gt ($window.Right + 1)) { throw "'$($element.Current.Name)' is outside the window." }
+            }
+            Dismiss-TaskPanel
+            Remove-StepTasks
+        }
+
         Step "Small round buttons (add labels, card menu) are square at narrow width" {
             Ensure-BoardOpen
             Dismiss-TaskPanel             # at 800px the open panel covers the lanes
@@ -2111,6 +2133,69 @@ try {
         if ((Get-FocusedInfo).Name -ne "Add link$([char]0x2026)") { throw "Focus after removing the last link is '$((Get-FocusedInfo).Name)', expected Add link..." }
         # Only "links": history still names the other item after a remove.
         if (((& $cli --store $store show $script:linkBlocked.id | ConvertFrom-Json).links | ConvertTo-Json -Depth 5) -match [regex]::Escape($script:linkBlocker.id)) { throw "The link is still stored." }
+    }
+
+    Step "Subtasks: choose a parent by keyboard, count it on the card and open it from the parent" {
+        Ensure-BoardOpen
+        Dismiss-TaskPanel
+        $parent = Add-BoardTask "Subtask parent"
+        $child = Add-BoardTask "Subtask child"
+        $parentKey = (& $cli --store $store show $parent.id | ConvertFrom-Json).id
+        Click-Card "Subtask child"
+        $box = Find-ByNameAndType "Parent" ([Windows.Automation.ControlType]::ComboBox) 5000
+        if (-not $box) { throw "The task panel has no Parent box." }
+        $box.SetFocus(); Start-Sleep -Milliseconds 300
+        Send "{ENTER}"; Start-Sleep -Milliseconds 400
+        Send $parentKey               # type-ahead by ID
+        Start-Sleep -Milliseconds 400
+        Send "{ENTER}"
+        $saved = $null
+        for ($i = 0; $i -lt 24 -and $saved -ne $parentKey; $i++) {
+            Start-Sleep -Milliseconds 500
+            $saved = (& $cli --store $store show $child.id | ConvertFrom-Json).parent
+        }
+        if ($saved -ne $parentKey) { throw "Choosing the parent did not save it (got '$saved')." }
+        # A later save from the panel must not drop the parent.
+        $title = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 3000
+        $title.SetFocus(); Send "{END} kept"
+        if (-not (Wait-TaskTitle $child.id "Subtask child kept")) { throw "The new title was not saved." }
+        if ((& $cli --store $store show $child.id | ConvertFrom-Json).parent -ne $parentKey) { throw "Saving the panel dropped the parent." }
+        Dismiss-TaskPanel
+        if (-not (Find-NameContains "0 of 1 subtask done" 5000)) { throw "The parent card's name has no subtask count." }
+        Click-Card "Subtask parent"
+        $row = Find-NameContains "Open subtask" 5000
+        if (-not $row) { throw "The task panel did not list the subtask." }
+        $row.SetFocus(); Send "{ENTER}"
+        Start-Sleep -Milliseconds 800
+        $focused = Get-FocusedInfo
+        $value = [Windows.Automation.AutomationElement]::FocusedElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($focused.Name -ne "Task title" -or $value -ne "Subtask child kept") { throw "Enter on the subtask row did not open it (focus '$($focused.Name)', value '$value')." }
+        # Restore the parent from History (the app's own write, not an outside one), then edit: it must still save.
+        & $cli --store $store edit $child.id --no-parent | Out-Null
+        for ($i = 0; $i -lt 30 -and (Find-NameContains "0 of 1 subtask done" 200); $i++) { Start-Sleep -Milliseconds 300 }
+        Start-Sleep -Milliseconds 800   # the panel reloads the cleared parent
+        $tab = Find-ByNameAndType "History" ([Windows.Automation.ControlType]::Button) 3000
+        $tab.SetFocus(); Send " "
+        $restore = Find-NameContains "Restore this value: Parent" 5000
+        if (-not $restore) { throw "History has no restore for the parent." }
+        # Newest first: the clear is listed above the entry that set the parent, which is the value to bring back.
+        $all = $main.FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+        $restore = @($all | Where-Object { $_.Current.Name -like "Restore this value: Parent*" })[-1]
+        $restore.SetFocus(); Send "{ENTER}"
+        $back = $null
+        for ($i = 0; $i -lt 20 -and $back -ne $parentKey; $i++) {
+            Start-Sleep -Milliseconds 300
+            $back = (& $cli --store $store show $child.id | ConvertFrom-Json).parent
+        }
+        if ($back -ne $parentKey) { throw "Restore did not bring the parent back." }
+        Start-Sleep -Milliseconds 800
+        $tab = Find-ByNameAndType "Details" ([Windows.Automation.ControlType]::Button) 3000
+        $tab.SetFocus(); Send " "
+        $title = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 3000
+        $title.SetFocus(); Send "{END} again"
+        if (-not (Wait-TaskTitle $child.id "Subtask child kept again")) { throw "An edit after restoring the parent was not saved." }
+        Dismiss-TaskPanel
+        Remove-StepTasks
     }
 
     Step "Ctrl+Shift+D collapses the Done lane to a rail and Enter opens it" {
