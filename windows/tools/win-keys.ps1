@@ -395,6 +395,7 @@ function Focus-NotesEditor() {
         if (-not $editor) { Start-Sleep -Milliseconds 200 }
     } while (-not $editor -and [DateTime]::Now -lt $end)
     if (-not $editor) { throw "Notes editor not found." }
+    $editor.SetFocus(); Start-Sleep -Milliseconds 300   # scrolls it into view: in a short window it sits below the fold
     $r = $editor.Current.BoundingRectangle
     if ($r.Width -le 1 -or $r.Height -le 1) { throw "Notes editor has no clickable bounds." }
     $x = [int]($r.X + [Math]::Min(40, $r.Width / 3))
@@ -851,7 +852,8 @@ function Wait-ForCard([string] $title, [int] $timeoutMs = 10000) {
 }
 
 function Add-BoardTask([string] $title) {
-    $task = & $script:cli --store $script:store add $script:key $title | ConvertFrom-Json
+    # In seedtwo $key holds both keys ("ST SP"): passing it whole would put "SP " in front of the title.
+    $task = & $script:cli --store $script:store add ($script:key -split ' ')[0] $title | ConvertFrom-Json
     $script:stepTasks += [pscustomobject]@{ id = $task.id; title = $title }
     if ((Wait-ForCard $title) -lt 0) { throw "Card '$title' did not appear after adding it." }
     return $task
@@ -1141,6 +1143,16 @@ try {
             foreach ($label in "Add or remove labels", "Task actions") {
                 $button = $main.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($name, $label)))
                 if (-not $button) { throw "Button '$label' not found." }
+                # A button half below the panel's edge measures short: scroll whatever holds it first.
+                $node = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($button)
+                for (; $node; $node = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node)) {
+                    $scroll = $null
+                    if ($node.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref] $scroll) -and $scroll.Current.VerticallyScrollable) {
+                        $scroll.Scroll([Windows.Automation.ScrollAmount]::NoAmount, [Windows.Automation.ScrollAmount]::SmallIncrement)
+                        $scroll.Scroll([Windows.Automation.ScrollAmount]::NoAmount, [Windows.Automation.ScrollAmount]::SmallIncrement)
+                        Start-Sleep -Milliseconds 300; break
+                    }
+                }
                 $r = $button.Current.BoundingRectangle
                 if ([Math]::Abs($r.Width - $r.Height) -gt 1.5) { throw "'$label' is $([int]$r.Width) x $([int]$r.Height) px, not square." }
             }
