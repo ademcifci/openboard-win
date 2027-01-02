@@ -168,7 +168,7 @@ const dueText = (date: string) => {
 };
 const projectEdits = new Map<string, { name: string; key: string; notes: string; color: string; icon: string; baseline: Project }>();
 type Lane = { id: string; name: string; status: string };
-type Task = { created_at: number; completed_at?: number | null; commit_id?: string | null; commit_date?: string | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; agent?: string; agent_session?: string; claim_tag?: string };
+type Task = { created_at: number; completed_at?: number | null; commit_id?: string | null; commit_date?: string | null; id: string; project_id: string; number: number; title: string; notes: string; lane_id: string; status: string; priority: string; kind: string; due_date?: string; label_ids: string[]; module_id?: string; parent_id?: string | null; agent?: string; agent_session?: string; claim_tag?: string };
 type Named = { id: string; name: string };
 type Label = Named & { color: string };
 type Module = Named & { description: string; archived: boolean };
@@ -803,10 +803,33 @@ async function refresh() {
       .flatMap((item) => Array.from(item.querySelectorAll<HTMLElement>(".board-lane-menu")));
     menus[menus.indexOf(button) + (event.key === "ArrowRight" ? 1 : -1)]?.focus();
   };
+  // Subtasks: unarchived direct ones, done by their lane's status, as the desktop counts them (filters don't change the count).
+  const subtasks = new Map<string, Task[]>();
+  for (const item of tasks) if (item.parent_id) subtasks.set(item.parent_id, [...(subtasks.get(item.parent_id) ?? []), item]);
+  const doneCount = (items: Task[]) => items.filter(isDone).length;
+  const subtaskChip = (items: Task[]) => html`<span class="chip"><span aria-hidden="true">${doneCount(items)}/${items.length} subtasks</span><span class="sr-only">${doneCount(items)} of ${items.length} ${items.length === 1 ? "subtask" : "subtasks"} done</span></span>`;
+  const taskRef = (item: Task) => html`<button type="button" class="link task-ref" @click=${() => openTask(item)}>${current?.key}-${item.number} ${item.title}</button>`;
+  // The task panel's parent row and subtask list, read only. An archived parent is named but cannot be opened.
+  const parentRow = (task: Task) => {
+    if (!task.parent_id) return null;
+    const parent = tasks.find((item) => item.id === task.parent_id), old = archived.find((item) => item.id === task.parent_id);
+    return html`<dt>Parent</dt><dd>${parent ? taskRef(parent) : old ? `${current?.key}-${old.number} ${old.title} (archived)` : "Archived work item"}</dd>`;
+  };
+  const subtaskSection = (task: Task) => {
+    const items = subtasks.get(task.id);
+    if (!items) return null;
+    const order = (item: Task) => lanes.findIndex((lane) => lane.id === item.lane_id);
+    return html`<section class="detail-section" aria-labelledby="subtasks-heading"><h3 id="subtasks-heading">Subtasks</h3>
+      <p class="muted small">${doneCount(items)} of ${items.length} done</p>
+      <ul class="plain rows">${[...items].sort((a, b) => order(a) - order(b)).map((item) => {
+        const lane = lanes.find((entry) => entry.id === item.lane_id)?.name ?? "";
+        return html`<li>${taskRef(item)}<span class="muted small">${lane}${isDone(item) && lane.toLowerCase() !== "done" ? " (done)" : ""}</span></li>`;
+      })}</ul></section>`;
+  };
   // Priority, type (when not a plain task), labels and due date, like the desktop card.
   const cardMeta = (task: Task) => {
     const module = display.module ? modules.find((item) => item.id === task.module_id) : undefined;
-    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${held(task) ? html`<span class="chip">Held: ${task.agent}</span>` : null}${display.priority && task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${module ? html`<span class="chip">${module.name}</span>` : null}${
+    return html`<span class="card-meta">${blocked[task.id] ? html`<span class="chip blocked">Blocked</span>` : null}${held(task) ? html`<span class="chip">Held: ${task.agent}</span>` : null}${subtasks.has(task.id) ? subtaskChip(subtasks.get(task.id)!) : null}${display.priority && task.priority !== "none" ? html`<span class="chip prio-${task.priority}">${capital(task.priority)}</span>` : null}${task.kind !== "task" ? html`<span class="chip">${capital(task.kind)}</span>` : null}${module ? html`<span class="chip">${module.name}</span>` : null}${
       display.labels ? labels.filter((label) => task.label_ids.includes(label.id)).map((label) => html`<span class="chip"><span class="chip-dot" aria-hidden="true" style=${`background: ${tokenColor(label.color)}`}></span>${label.name}</span>`) : null}${
       display.due && task.due_date ? html`<span class="due">Due ${dueText(task.due_date)}</span>` : null}</span>`;
   };
@@ -1326,6 +1349,7 @@ async function refresh() {
     </div>
     <h2 id="task-heading" tabindex="-1">${task.title}</h2>
     <dl>
+    ${parentRow(task)}
     <dt><label for="pick-lane">Lane</label></dt><dd><select id="pick-lane" @change=${(event: Event) => { const lane = lanes.find((item) => item.id === (event.target as HTMLSelectElement).value); if (lane) pick(task, { status: lane.name }, `Lane set to ${lane.name}`); }}>
       ${lanes.map((lane) => html`<option value=${lane.id} .selected=${live(lane.id === task.lane_id)}>${lane.name}</option>`)}</select></dd>
     <dt><label for="pick-priority">Priority</label></dt><dd><select id="pick-priority" @change=${(event: Event) => { const value = (event.target as HTMLSelectElement).value; pick(task, { priority: value }, `Priority set to ${capital(value)}`); }}>
@@ -1352,6 +1376,7 @@ async function refresh() {
     <section class="detail-section"><div class="notes-head"><h3 id="notes-heading">Notes</h3>${notesEdit?.id === task.id ? null
       : html`<button type="button" id="edit-notes" class="small" @click=${() => { void startNotes(task, current!); }}>${task.notes ? "Edit notes" : "Add notes"}</button>`}</div>
       ${notesEdit?.id === task.id ? notesEditor(notesEdit) : notesView(task, current!)}</section>
+    ${subtaskSection(task)}
     <details id="task-links" class="detail-section" ?open=${links.length > 0 || outside.length > 0}><summary>Links</summary>
       ${links.length ? html`<ul class="plain rows">${links.map((link) => {
         const target = link.kind === "evidence" ? link.target_ref : link.display_id;
