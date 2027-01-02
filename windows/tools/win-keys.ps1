@@ -2170,6 +2170,19 @@ try {
         $focused = Get-FocusedInfo
         $value = [Windows.Automation.AutomationElement]::FocusedElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
         if ($focused.Name -ne "Task title" -or $value -ne "Subtask child kept") { throw "Enter on the subtask row did not open it (focus '$($focused.Name)', value '$value')." }
+        # Restore the parent from History (the app's own write, not an outside one), then edit: it must still save.
+        $tab = Find-ByNameAndType "History" ([Windows.Automation.ControlType]::Button) 3000
+        $tab.SetFocus(); Send " "
+        $restore = Find-NameContains "Restore this value: Parent" 5000
+        if (-not $restore) { throw "History has no restore for the parent." }
+        $restore.SetFocus(); Send "{ENTER}"
+        if (-not (Find-TextContains "Restored Parent" 5000)) { throw "The panel did not say the parent was restored." }
+        if ((& $cli --store $store show $child.id | ConvertFrom-Json).parent) { throw "Restore did not remove the parent." }
+        $tab = Find-ByNameAndType "Details" ([Windows.Automation.ControlType]::Button) 3000
+        $tab.SetFocus(); Send " "
+        $title = Find-ByNameAndType "Task title" ([Windows.Automation.ControlType]::Edit) 3000
+        $title.SetFocus(); Send "{END} again"
+        if (-not (Wait-TaskTitle $child.id "Subtask child kept again")) { throw "An edit after restoring the parent was not saved." }
         Dismiss-TaskPanel
         Remove-StepTasks
     }

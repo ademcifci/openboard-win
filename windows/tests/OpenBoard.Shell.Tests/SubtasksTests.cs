@@ -6,15 +6,20 @@ namespace OpenBoard.Shell.Tests;
 
 public class SubtasksTests
 {
-    private static TaskSummary Item(string id, string? parent = null, bool done = false, string lane = "todo", int number = 0) =>
-        new() { Id = id, ParentId = parent, CompletedAt = done ? 1 : null, LaneId = lane, Number = number };
+    private static TaskSummary Item(string id, string? parent = null, string lane = "todo", int number = 0) =>
+        new() { Id = id, ParentId = parent, LaneId = lane, Number = number };
 
     [Fact]
     public void Progress_counts_direct_children_only()
     {
-        TaskSummary[] tasks = [Item("p"), Item("a", "p", done: true), Item("b", "p"), Item("c", "a", done: true)];
-        Assert.Equal((1, 2), Subtasks.Progress(tasks, "p"));
-        Assert.Equal((0, 0), Subtasks.Progress(tasks, "b"));
+        // Done by the lane's status, with no completion time (as an import can leave it).
+        var board = new BoardSnapshot
+        {
+            Lanes = [new LaneSummary { Id = "shipped", Status = "done" }, new LaneSummary { Id = "todo", Status = "todo" }],
+            Tasks = [Item("p"), Item("a", "p", lane: "shipped"), Item("b", "p"), Item("c", "a", lane: "shipped")],
+        };
+        Assert.Equal((1, 2), Subtasks.Progress(board, "p"));
+        Assert.Equal((0, 0), Subtasks.Progress(board, "b"));
         Assert.Equal("1 of 2 subtasks done", Subtasks.ProgressText((1, 2)));
         Assert.Equal("0 of 1 subtask done", Subtasks.ProgressText((0, 1)));
     }

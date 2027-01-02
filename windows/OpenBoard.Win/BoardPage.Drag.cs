@@ -474,7 +474,7 @@ public sealed partial class BoardPage
     private int BlockedBy(TaskSummary task) => _board?.Blocked.GetValueOrDefault(task.Id) ?? 0;
 
     private (int Done, int Total) SubtaskProgress(TaskSummary task) =>
-        _board is null ? default : Subtasks.Progress(_board.Tasks, task.Id);
+        _board is null ? default : Subtasks.Progress(_board, task.Id);
 
     private string? ModuleNameForTask(TaskSummary task)
     {

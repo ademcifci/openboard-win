@@ -14,15 +14,16 @@ public static class Subtasks
     }
 
     // ponytail: scans the board once per card; index by parent if a very large board draws slowly.
-    public static (int Done, int Total) Progress(IEnumerable<TaskSummary> tasks, string parentId)
+    public static (int Done, int Total) Progress(BoardSnapshot board, string parentId)
     {
         var done = 0;
         var total = 0;
-        foreach (var task in tasks)
+        foreach (var task in board.Tasks)
         {
             if (task.ParentId != parentId) continue;
             total++;
-            if (task.CompletedAt is not null) done++; // the core sets it exactly while a task is done
+            // Done is the lane's status: an imported done task can have no completion time.
+            if (board.Lanes.Any(lane => lane.Id == task.LaneId && lane.Status == "done")) done++;
         }
 
         return (done, total);

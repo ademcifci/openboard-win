@@ -149,10 +149,10 @@ public sealed class AppSession
         Board = board;
         DataVersion = board.DataVersion;
         _pendingExternalRefresh = false;
-        if (SelectedTask is not null
-            && board.Tasks.All(task => task.Id != SelectedTask.Id))
+        // The selection is the board's current copy, so an editor sees what the write changed; gone when the task is.
+        if (SelectedTask is not null)
         {
-            SelectedTask = null;
+            SelectedTask = board.Tasks.FirstOrDefault(task => task.Id == SelectedTask.Id);
         }
 
         BoardUpdated?.Invoke(board);

@@ -107,7 +107,7 @@ public sealed partial class TaskPanelPage : Page
             // Changed on another PC or by the CLI while open: show it, unless the user has unsaved edits here.
             if (!_dirty && ShellTaskCommands.ChangedElsewhere(_baseline, session!.SelectedTask!))
             {
-                _ = ReloadCoreAsync();
+                _reload = ReloadCoreAsync();
                 return;
             }
             if (!_dirty && session?.Board is { } board)
@@ -122,8 +122,11 @@ public sealed partial class TaskPanelPage : Page
             return;
         }
 
-        _ = ReloadCoreAsync();
+        _reload = ReloadCoreAsync();
     }
+
+    private Task _reload = Task.CompletedTask; // await it before setting a status or focus that a reload would undo
+    private int _loadGeneration;
 
     private async Task ReloadCoreAsync()
     {
@@ -139,11 +142,23 @@ public sealed partial class TaskPanelPage : Page
             await FlushSaveIfNeededAsync();
         }
 
+        // A later load, or a changed selection, makes this one stale: it must not apply anything after an await.
+        var generation = ++_loadGeneration;
+        bool Stale() => generation != _loadGeneration || session.SelectedTask?.Id != task.Id;
+        var sameTask = task.Id == _loadedTaskId;
+        if (!sameTask)
+        {
+            // The boxes are about to stop showing the old task; an abandoned load must not leave it "loaded".
+            _loadedTaskId = null;
+            _baseline = null;
+        }
+
         _suppressAutosave = true;
         InspectorIdText.Text = task.Label(project.Project.Key);
         InspectorTitleBox.Text = task.Title;
         NotesEditor.Text = task.Notes;
         await UpdatePinButtonAsync(project, task.Id);
+        if (Stale()) return;
         PriorityBox.PlaceholderText = Humanize(task.Priority);
         TypeBox.PlaceholderText = Humanize(task.Kind);
         SelectComboTag(PriorityBox, task.Priority);
@@ -157,6 +172,7 @@ public sealed partial class TaskPanelPage : Page
         {
             var context = await Task.Run(() =>
                 StoreClient.LoadProjectContext(project.StorePath, project.Project.Id));
+            if (Stale()) return;
             ModuleBox.Items.Clear();
             ModuleBox.Items.Add(Choice("(none)", string.Empty));
             foreach (var module in context.Modules.OrderBy(module => module.Name))
@@ -171,13 +187,15 @@ public sealed partial class TaskPanelPage : Page
             RebuildLabelChoices(project, context.Labels, task.LabelIds);
             if (task.ParentId is { } parentId && session.Board?.Tasks.Any(other => other.Id == parentId) != true)
             {
-                _archivedParent = (await Task.Run(() =>
-                    StoreClient.LoadArchivedTasks(project.StorePath, project.Project.Id)))
-                    .FirstOrDefault(other => other.Id == parentId);
+                var archived = await Task.Run(() =>
+                    StoreClient.LoadArchivedTasks(project.StorePath, project.Project.Id));
+                if (Stale()) return;
+                _archivedParent = archived.FirstOrDefault(other => other.Id == parentId);
             }
         }
         catch (Exception error)
         {
+            if (Stale()) return;
             SetSaveStatus(error.Message, error: true);
         }
 
@@ -191,7 +209,7 @@ public sealed partial class TaskPanelPage : Page
         Shell?.Session.SetInspectorDirty(false);
         _suppressAutosave = false;
         SaveButton.Visibility = Visibility.Collapsed;
-        SetSaveStatus(string.Empty);
+        if (!sameTask) SetSaveStatus(string.Empty);
         _linksKey = null;
         _ = RefreshLinksAsync();
         ShowFacts(task);
@@ -262,8 +280,8 @@ public sealed partial class TaskPanelPage : Page
 
         choices.Insert(0, (string.Empty, "None"));
         var shown = ParentBox.Items.OfType<ComboBoxItem>().Select(item => ((string)item.Tag, (string)item.Content));
-        // While there are unsaved edits the selection is the user's, not the stored one.
-        if (!ParentBox.IsDropDownOpen && !_dirty && (!shown.SequenceEqual(choices) || SelectedComboTag(ParentBox) != (task.ParentId ?? string.Empty)))
+        // While there are unsaved edits the selection is the user's, not the stored one. An empty box (a reload) always fills.
+        if (ParentBox.Items.Count == 0 || !ParentBox.IsDropDownOpen && !_dirty && (!shown.SequenceEqual(choices) || SelectedComboTag(ParentBox) != (task.ParentId ?? string.Empty)))
         {
             ParentBox.Items.Clear();
             foreach (var (id, text) in choices)
@@ -277,9 +295,10 @@ public sealed partial class TaskPanelPage : Page
 
         var children = Subtasks.Of(board, task.Id);
         var lanes = board.Lanes.ToDictionary(lane => lane.Id);
-        var rows = string.Join('\n', children.Select(child => $"{child.Id}|{child.Title}|{child.LaneId}|{child.Label(key)}"));
+        var rows = string.Join('\n', children.Select(child =>
+            $"{child.Id}|{child.Title}|{lanes.GetValueOrDefault(child.LaneId)?.Name}|{lanes.GetValueOrDefault(child.LaneId)?.Status}|{child.Label(key)}"));
         SubtasksCard.Visibility = children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        SubtasksSummary.Text = children.Count == 0 ? string.Empty : $"{Subtasks.Progress(board.Tasks, task.Id).Done} of {children.Count} done";
+        SubtasksSummary.Text = children.Count == 0 ? string.Empty : $"{Subtasks.Progress(board, task.Id).Done} of {children.Count} done";
         if (rows == _subtasksKey)
         {
             return;
@@ -502,10 +521,10 @@ public sealed partial class TaskPanelPage : Page
                 return false;
             var stillDirty = revision != _editRevision;
             _dirty = stillDirty;
-            session.SetBoard(snapshot);
             var updated = snapshot.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task;
-            _baseline = updated;
+            _baseline = updated; // before SetBoard: its Changed compares the selection with this
             _suppressAutosave = true;
+            session.SetBoard(snapshot);
             session.SelectTask(updated);
             _loadedTaskId = updated.Id;
             _suppressAutosave = false;
@@ -714,6 +733,7 @@ public sealed partial class TaskPanelPage : Page
     private async Task ReloadBoardAfterCommitAsync(ProjectNavigationArgs project, string status)
     {
         Shell?.Session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
+        await _reload;
         SetSaveStatus(status);
         CommitButton.Focus(FocusState.Programmatic);
     }
@@ -876,6 +896,7 @@ public sealed partial class TaskPanelPage : Page
         {
             await Task.Run(() => StoreClient.RestoreChange(project.StorePath, entry.Seq));
             session.SetBoard(await Task.Run(() => StoreClient.LoadBoard(project.StorePath, project.Project.Id)));
+            await _reload;
             await LoadHistoryAsync(task.Id);
             // The restore is a new edit at the top of History: put focus there, not on a button that is gone.
             if (HistoryHost.Children.OfType<Border>().FirstOrDefault()?.Child is StackPanel { Children: var parts })
