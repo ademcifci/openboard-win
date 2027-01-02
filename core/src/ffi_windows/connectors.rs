@@ -551,9 +551,10 @@ mod tests {
             "mode": "manual", "permissions": ["read"], "contract": 1 });
         std::fs::write(source.join("connector.json"), manifest.to_string()).unwrap();
         // The script starts a child that writes late.txt after 3 s, then waits: stopping must end that child too.
+        // `&&`: taskkill ends the child's ping first, and with `&` its cmd could still run the echo.
         let late = dir.join("late.txt");
         let script = format!(
-            "@echo off\r\nstart \"\" /b cmd /c \"ping -n 4 127.0.0.1 >nul & echo late> \"{}\"\"\r\nping -n 30 127.0.0.1 >nul\r\n",
+            "@echo off\r\nstart \"\" /b cmd /c \"ping -n 4 127.0.0.1 >nul && echo late> \"{}\"\"\r\nping -n 30 127.0.0.1 >nul\r\n",
             late.display()
         );
         std::fs::write(source.join("run.cmd"), script).unwrap();
