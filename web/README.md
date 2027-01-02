@@ -21,6 +21,9 @@ A project theme set on the desktop (up to three colours, intensity, grain) tints
 can be archived and restored, tasks can be deleted (details button or `Delete` on a focused task), and blocks, relates and evidence links can be
 added or removed. Project lanes, labels and modules can be created, renamed and deleted. A module can be archived and restored: archived ones sit in an Archived group on the Modules tab and leave the sidebar and pins, but stay in pickers, filters and search. Board lanes can be reordered, and dropping a card onto another places it above or below that card.
 Tasks and modules can be pinned and reordered in the project's pinned list.
+Parent items are read only: a parent's card shows how many of its direct subtasks are done (archived ones are not
+counted; done means a done lane), and the task details name the parent and list the subtasks. Setting a parent stays on
+the desktop and CLI.
 The interface follows the Windows app's look (`src/app.css`, values from `windows/OpenBoard.Win/Design`): a sidebar
 tinted with the project colour, rounded lanes, cards with priority, type, label and due chips, and the task details on
 the right. It follows the system's light or dark theme unless Appearance says otherwise; on phones the panes stack with the board after the project list.
@@ -134,6 +137,9 @@ npm run preview     # http://localhost:4173, plain static server
 `npm install` then `npx playwright install firefox`, `npm run build`, `npm run spike-check`. It serves `dist/` with
 `vite preview`, creates a project and two tasks, reloads, checks they are still listed and exports JSON, in Chrome,
 Edge (installed) and Firefox (Playwright's).
+
+`npm run parents-check` (after `npm run build`; Chrome, or set `OPENBOARD_TEST_BROWSER`) checks the subtask counts, the
+parent and subtask rows and that saving a task keeps its parent.
 
 For the sync check, build the native server (`cargo build --features serve` in `full/`), run `npm run wasm` and
 `npm run build`, then `npm run sync-check` in `web/app/`. It starts a local server and checks two isolated browser
