@@ -156,6 +156,7 @@ public sealed class LiveMarkdownNotesControl : UserControl
         italic.Invoked += (_, args) => { WrapSelection("*", "*"); args.Handled = true; };
         _editor.KeyboardAccelerators.Add(bold);
         _editor.KeyboardAccelerators.Add(italic);
+        _composing = Ime.Track(_editor);
         _editor.PreviewKeyDown += OnEditorPreviewKeyDown;
         _editor.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnEditorPointerReleased), true);
         AutomationProperties.SetHelpText(_editor, "Ctrl+Enter ticks a checklist item or opens the link at the cursor");
@@ -406,10 +407,14 @@ public sealed class LiveMarkdownNotesControl : UserControl
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
+    private readonly Func<bool> _composing;
+
     // Enter on a list or quote line continues it (or ends it when the item is empty), as in other Markdown
     // editors. Enter with Ctrl, Shift or Alt, a selection, or on any other line is left alone.
     private void OnEditorPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (_composing()) return;
+
         if (e.Key == VirtualKey.Enter && _editor.SelectionLength == 0
             && KeyIsDown(VirtualKey.Control) && !KeyIsDown(VirtualKey.Shift) && !KeyIsDown(VirtualKey.Menu))
         {

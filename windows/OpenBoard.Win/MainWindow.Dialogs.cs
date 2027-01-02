@@ -95,7 +95,7 @@ public sealed partial class MainWindow
             NewTaskDialog dialog;
             do
             {
-                dialog = new NewTaskDialog(_storePath, ShellNav.ActiveProject.Id, board, context)
+                dialog = new NewTaskDialog(_storePath, ShellNav.ActiveProject.Id, board, context, defaults: Session.Filters.NewItem())
                 {
                     XamlRoot = Content.XamlRoot,
                 };
@@ -589,7 +589,7 @@ public sealed partial class MainWindow
             var alsoOnPeers = await ReplaceAlsoOnPeersAsync();
             var confirm = DialogChrome.Confirm(
                 "Replace all data?",
-                "Every project and task in this store will be deleted before import. This cannot be undone."
+                "Every project and task in this store will be deleted before import. A backup is saved first (Settings, Show backups)."
                     + (alsoOnPeers.Length > 0 ? "\n\n" + alsoOnPeers : string.Empty),
                 "Replace everything",
                 destructive: true);
@@ -601,7 +601,17 @@ public sealed partial class MainWindow
         }
 
         if (!CanLeaveDirtyInspector()) return;
-        var summary = await Task.Run(() => StoreClient.ImportJson(_storePath, json, mode));
+        ImportSummary summary;
+        try
+        {
+            summary = await Task.Run(() => Backups.Import(_storePath, json, mode));
+        }
+        catch (Exception error)
+        {
+            ShowShellError("Import failed", error.Message);
+            return;
+        }
+
         await ReloadProjectsAsync();
         ShowHome();
         ShowShellNotice("Import complete", $"Imported {summary.Projects} project(s), {summary.Tasks} work item(s).");

@@ -46,6 +46,8 @@ public sealed partial class MainWindow : Window
     {
         ShellNav = new ShellNavigation(Session, ShellProjects);
         InitializeComponent();
+        Ime.OnKeyDown(NewProjectBox, OnNewProjectKeyDown);
+        Ime.OnKeyDown(NewProjectKeyBox, OnNewProjectKeyDown);
         FillNewProjectColors();
         SidebarColumn.Width = new GridLength(AppPreferences.SidebarWidth);
         _inspectorPreferredWidth = AppPreferences.InspectorWidth;

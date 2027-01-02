@@ -41,14 +41,14 @@ internal sealed class LabelChecklist : StackPanel
 
         var add = new Button { Content = "Add" };
         add.Click += async (_, _) => await CreateAsync();
-        _newName.KeyDown += async (_, e) =>
+        Ime.OnKeyDown(_newName, async (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 e.Handled = true;
                 await CreateAsync();
             }
-        };
+        });
         var create = new Grid
         {
             ColumnSpacing = 6,

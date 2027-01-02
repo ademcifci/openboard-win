@@ -15,6 +15,7 @@ public sealed partial class ModulesPage : Page
     public ModulesPage()
     {
         InitializeComponent();
+        Ime.OnKeyDown(NewModuleBox, OnNewModuleKeyDown);
         PageScroll.SizeChanged += PageLayout.FitContent;
         Loaded += OnLoaded;
         Unloaded += (_, _) => { if (App.MainWindowInstance is MainWindow shell) shell.Session.StoreWritten -= OnStoreWritten; };

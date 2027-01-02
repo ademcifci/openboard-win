@@ -339,7 +339,6 @@
                         Visibility="Collapsed">
                         <TextBox
                             x:Name="NewProjectBox"
-                            KeyDown="OnNewProjectKeyDown"
                             PlaceholderText="New project"
                             TextChanged="OnNewProjectNameChanged"
                             Style="{StaticResource SidebarTextBoxStyle}" />
@@ -347,7 +346,6 @@
                             x:Name="NewProjectKeyBox"
                             AutomationProperties.Name="Project key"
                             CharacterCasing="Upper"
-                            KeyDown="OnNewProjectKeyDown"
                             MaxLength="5"
                             PlaceholderText="Key"
                             TextChanged="OnNewProjectKeyChanged"
