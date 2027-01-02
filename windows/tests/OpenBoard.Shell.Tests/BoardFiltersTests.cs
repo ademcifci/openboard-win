@@ -24,6 +24,30 @@ public sealed class BoardFiltersTests
     }
 
     [Fact]
+    public void New_item_takes_the_filters_so_it_stays_in_view()
+    {
+        var f = new BoardFilters();
+        var plain = f.NewItem();
+        Assert.Equal(("task", "none", null), (plain.Kind, plain.Priority, plain.ModuleId));
+        Assert.Empty(plain.LabelIds);
+
+        f.Kinds.Add("improvement");
+        f.Kinds.Add("Bug");
+        f.Priorities.Add("low");
+        f.Priorities.Add("urgent");
+        f.ModuleId = "m1";
+        f.LabelIds.Add("l1");
+        var filtered = f.NewItem();
+        Assert.Equal(("bug", "urgent", "m1"), (filtered.Kind, filtered.Priority, filtered.ModuleId));
+        Assert.Equal(["l1"], filtered.LabelIds);
+        Assert.True(Match(f, Task(filtered.Kind, filtered.Priority, module: filtered.ModuleId, labels: [.. filtered.LabelIds])));
+
+        f.Kinds.Add("task");
+        f.Priorities.Add("none");
+        Assert.Equal(("task", "none"), (f.NewItem().Kind, f.NewItem().Priority));
+    }
+
+    [Fact]
     public void Or_within_a_category()
     {
         var f = new BoardFilters();

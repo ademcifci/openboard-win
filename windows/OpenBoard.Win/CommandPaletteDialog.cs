@@ -52,7 +52,7 @@ public sealed class CommandPaletteDialog : ContentDialog
             _debounce.Stop();
             _debounce.Start();
         };
-        _queryBox.KeyDown += OnQueryKeyDown;
+        Ime.OnKeyDown(_queryBox, OnQueryKeyDown);
 
         _results = new ListView
         {

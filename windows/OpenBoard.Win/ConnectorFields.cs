@@ -83,10 +83,10 @@ internal static class ConnectorFields
 
         box.LostFocus += async (_, _) => await Commit();
         if (!multiline)
-            box.KeyDown += async (_, e) =>
+            Ime.OnKeyDown(box, async (_, e) =>
             {
                 if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Commit(); }
-            };
+            });
         return DialogChrome.EnsureLabeled(box);
     }
 

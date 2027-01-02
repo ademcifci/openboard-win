@@ -47,6 +47,14 @@ internal static class Backups
         return destination;
     }
 
+    /// <summary>Import, backing up first when it replaces everything. A failed backup means nothing is replaced.</summary>
+    internal static ImportSummary Import(string storePath, string json, string mode)
+    {
+        if (mode == "replace")
+            Create(storePath);
+        return StoreClient.ImportJson(storePath, json, mode);
+    }
+
     // The export lists attachments but not their bytes. Files never change once stored, so copy only the new ones.
     // Never pruned: upstream's prune reads Backups/*.json, not our per-store folders, and would delete files still needed.
     private static void CopyAttachments(string storePath)

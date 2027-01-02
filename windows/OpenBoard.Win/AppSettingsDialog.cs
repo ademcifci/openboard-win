@@ -295,10 +295,10 @@ public sealed class AppSettingsDialog : ContentDialog
 
         // The search box stays above the scrolling list. Its visible label is the automation name (EnsureLabeled).
         _searchBox.TextChanged += (_, _) => ApplySearch();
-        _searchBox.KeyDown += (_, e) =>
+        Ime.OnKeyDown(_searchBox, (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Escape && ClearSearch()) e.Handled = true; // empty box: Esc closes the dialog as before
-        };
+        });
         var search = DialogChrome.EnsureLabeled(_searchBox);
         _searchBox.TabIndex = 0; // ContentDialog's initial-focus pass picks the first tab stop; otherwise it lands on the chrome's Close button
         Opened += (_, _) => _searchBox.Focus(FocusState.Programmatic); // as NewTaskDialog does
